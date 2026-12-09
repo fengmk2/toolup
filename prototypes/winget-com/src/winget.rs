@@ -43,7 +43,8 @@ pub fn report() -> Value {
         return report;
     };
 
-    // Added to the interface after its first version: an older WinGet answers with an error.
+    // Added to the interface after its first version: WinGet 1.11 answers "no such interface"
+    // (0x80004002). The message COM attaches to that error can be a stale one.
     report["version"] = match manager.Version() {
         Ok(version) => json!({ "ok": true, "value": text(&version) }),
         Err(error) => failure(&error),
@@ -69,11 +70,16 @@ fn metadata_next_to_program() -> bool {
 
 /// Creates WinGet's package manager in three steps, so the report shows which one fails: the
 /// object, its class name, and the interface this program calls.
+///
+/// Each of the first and the last step failed on a test machine, for the reason `hint` gives.
 fn activate() -> (Value, Option<PackageManager>) {
     let (object, ms) = timed(|| create::<IUnknown>(&PACKAGE_MANAGER));
     let object = match object {
         Ok(object) => object,
-        Err(error) => return (json!({ "ok": false, "object": failure(&error) }), None),
+        Err(error) => {
+            let activation = json!({ "ok": false, "object": failure(&error), "hint": hint(&error) });
+            return (activation, None);
+        }
     };
     let mut activation = json!({ "object": { "ok": true, "ms": ms } });
 
@@ -94,9 +100,22 @@ fn activate() -> (Value, Option<PackageManager>) {
         }
         Err(error) => {
             activation["interface"] = failure(&error);
+            activation["hint"] = json!(hint(&error));
             activation["ok"] = json!(false);
             (activation, None)
         }
+    }
+}
+
+/// What an activation error meant on the test machines.
+fn hint(error: &Error) -> Option<&'static str> {
+    match error.code().0 as u32 {
+        // "Class not registered": creating the object failed. Microsoft's fix is
+        // `Add-AppxPackage -RegisterByFamilyName -MainPackage Microsoft.DesktopAppInstaller_8wekyb3d8bbwe`.
+        0x8004_0154 => Some("App Installer, WinGet's package, is not registered for this user"),
+        // "The process has no package identity": asking for the interface failed.
+        0x8007_3D54 => Some("Microsoft.Management.Deployment.winmd is not next to this program"),
+        _ => None,
     }
 }
 
