@@ -4,10 +4,10 @@
 //! by class id and calls it through `bindings.rs`, which `gen.sh` writes from WinGet's metadata.
 //! It only reads: it installs nothing, changes no source and accepts no source agreement.
 //!
-//!   toolup-proto-winget-com [--medium] [--out <report.json>]
+//!   toolup-proto-winget-com [--limited] [--out <report.json>]
 //!
-//! `--medium` runs the same thing in a child process at medium integrity, the level of a program
-//! that was not started as administrator.
+//! `--limited` runs the same thing in a child process with the rights of a program that was not
+//! started as administrator.
 
 #[cfg(windows)]
 #[allow(
@@ -27,22 +27,22 @@ mod winget;
 
 #[cfg(windows)]
 fn main() {
-    let mut medium = false;
+    let mut limited = false;
     let mut out = format!("winget-com-{}.json", std::env::consts::ARCH);
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--medium" => medium = true,
+            "--limited" => limited = true,
             "--out" => out = args.next().unwrap_or_else(|| usage()),
             _ => usage(),
         }
     }
 
-    if medium {
-        match process::run_at_medium(&["--out".to_string(), out]) {
+    if limited {
+        match process::run_limited(&["--out".to_string(), out]) {
             Ok(code) => std::process::exit(code as i32),
             Err(error) => {
-                eprintln!("could not start at medium integrity: {error}");
+                eprintln!("could not start with limited rights: {error}");
                 std::process::exit(3);
             }
         }
@@ -61,7 +61,7 @@ fn main() {
 
 #[cfg(windows)]
 fn usage() -> ! {
-    eprintln!("usage: toolup-proto-winget-com [--medium] [--out <report.json>]");
+    eprintln!("usage: toolup-proto-winget-com [--limited] [--out <report.json>]");
     std::process::exit(2);
 }
 

@@ -1,8 +1,9 @@
 //! The rights this process runs with, and a way to run this program again with fewer.
 //!
-//! Windows gives each process an integrity level. A process started "as administrator" runs at
-//! high integrity, an ordinary one at medium. `run_at_medium` starts this program again at
-//! medium integrity from a high integrity process.
+//! A process started "as administrator" runs at high integrity with the Administrators group
+//! switched on. An ordinary one runs at medium integrity, and for an administrator's account
+//! Windows (UAC) leaves that group in the token only to deny access. `run_limited` starts this
+//! program again with such a token.
 
 use std::ffi::c_void;
 use std::io;
@@ -12,11 +13,12 @@ use std::ptr::{null, null_mut};
 use serde_json::{json, Value};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::Security::{
-    CreateWellKnownSid, DuplicateTokenEx, GetLengthSid, GetSidSubAuthority,
-    GetSidSubAuthorityCount, GetTokenInformation, SecurityImpersonation, SetTokenInformation,
-    TokenElevation, TokenElevationType, TokenIntegrityLevel, TokenPrimary, WinMediumLabelSid,
-    SID_AND_ATTRIBUTES, TOKEN_ADJUST_DEFAULT, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE,
-    TOKEN_ELEVATION, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
+    CreateRestrictedToken, CreateWellKnownSid, DuplicateTokenEx, EqualSid, GetLengthSid,
+    GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, SecurityImpersonation,
+    SetTokenInformation, TokenElevation, TokenElevationType, TokenGroups, TokenIntegrityLevel,
+    TokenPrimary, WinBuiltinAdministratorsSid, WinMediumLabelSid, LUA_TOKEN, SID_AND_ATTRIBUTES,
+    TOKEN_ADJUST_DEFAULT, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_ELEVATION, TOKEN_GROUPS,
+    TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
 };
 use windows_sys::Win32::System::Threading::{
     CreateProcessAsUserW, GetCurrentProcess, GetExitCodeProcess, OpenProcessToken,
@@ -24,8 +26,12 @@ use windows_sys::Win32::System::Threading::{
 };
 
 // From the Windows SDK (winnt.h).
+const SE_GROUP_ENABLED: u32 = 0x4;
+const SE_GROUP_USE_FOR_DENY_ONLY: u32 = 0x10;
 const SE_GROUP_INTEGRITY: u32 = 0x20;
 const MAXIMUM_ALLOWED: u32 = 0x0200_0000;
+/// Bytes that hold any SID (SECURITY_MAX_SID_SIZE), in `u32` units to keep it aligned.
+const SID_WORDS: usize = 17;
 
 /// The integrity level of this process and whether it runs elevated.
 pub fn describe() -> Value {
@@ -86,6 +92,7 @@ fn facts() -> io::Result<Value> {
             _ => "other",
         },
         "integrityLevel": format!("0x{level:04X}"),
+        "administrators": administrators(token.0)?,
         "elevated": elevation.TokenIsElevated != 0,
         // Whether Windows split the user's rights in two (UAC): "limited" and "full" are the two halves.
         "elevationType": match kind {
@@ -97,19 +104,75 @@ fn facts() -> io::Result<Value> {
     }))
 }
 
-/// Starts this program again with `args` at medium integrity, waits, and returns its exit code.
+/// How the Administrators group counts in a token: "enabled" gives the process an
+/// administrator's rights, "deny only" is what UAC leaves an ordinary process.
+fn administrators(token: HANDLE) -> io::Result<&'static str> {
+    let mut size = 0u32;
+    let mut group = [0u32; SID_WORDS];
+    let mut group_size = size_of_val(&group) as u32;
+    // SAFETY: the first call only asks for the size. `groups` then holds that many bytes, kept
+    // aligned by `u64`, and the list is read through a pointer to the whole buffer.
+    unsafe {
+        GetTokenInformation(token, TokenGroups, null_mut(), 0, &mut size);
+        let mut groups = vec![0u64; (size as usize).div_ceil(size_of::<u64>())];
+        check(GetTokenInformation(
+            token,
+            TokenGroups,
+            groups.as_mut_ptr().cast(),
+            size,
+            &mut size,
+        ))?;
+        check(CreateWellKnownSid(
+            WinBuiltinAdministratorsSid,
+            null_mut(),
+            group.as_mut_ptr().cast(),
+            &mut group_size,
+        ))?;
+        let list = groups.as_ptr().cast::<TOKEN_GROUPS>();
+        let first = std::ptr::addr_of!((*list).Groups).cast::<SID_AND_ATTRIBUTES>();
+        for index in 0..(*list).GroupCount as usize {
+            let entry = &*first.add(index);
+            if EqualSid(entry.Sid, group.as_mut_ptr().cast()) != 0 {
+                return Ok(if entry.Attributes & SE_GROUP_USE_FOR_DENY_ONLY != 0 {
+                    "deny only"
+                } else if entry.Attributes & SE_GROUP_ENABLED != 0 {
+                    "enabled"
+                } else {
+                    "disabled"
+                });
+            }
+        }
+    }
+    Ok("absent")
+}
+
+/// Starts this program again with `args` and an ordinary user's rights, waits, and returns its
+/// exit code.
 ///
-/// The child keeps this process's user and groups. Only the integrity level changes.
-pub fn run_at_medium(args: &[String]) -> io::Result<u32> {
+/// The child keeps this process's user. Its token is the one UAC would hand out: the
+/// Administrators group only denies, most privileges are gone, the integrity level is medium.
+pub fn run_limited(args: &[String]) -> io::Result<u32> {
     let own = own_token(TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ADJUST_DEFAULT | TOKEN_ASSIGN_PRIMARY)?;
+    let mut filtered = Handle(null_mut());
     let mut token = Handle(null_mut());
-    // The SID of the medium level (S-1-16-8192). 68 bytes hold any SID.
-    let mut sid = [0u32; 17];
+    // The SID of the medium level (S-1-16-8192).
+    let mut sid = [0u32; SID_WORDS];
     let mut sid_size = size_of_val(&sid) as u32;
     // SAFETY: every pointer refers to a local that outlives the call, with its size passed along.
     unsafe {
-        check(DuplicateTokenEx(
+        check(CreateRestrictedToken(
             own.0,
+            LUA_TOKEN,
+            0,
+            null(),
+            0,
+            null(),
+            0,
+            null(),
+            &mut filtered.0,
+        ))?;
+        check(DuplicateTokenEx(
+            filtered.0,
             MAXIMUM_ALLOWED,
             null(),
             SecurityImpersonation,

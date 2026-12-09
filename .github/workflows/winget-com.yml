@@ -61,20 +61,33 @@ jobs:
         run: cargo build --release --locked
 
       # WinGet belongs to the App Installer package, which Windows registers for each user.
-      - name: Is WinGet registered for this user
+      - name: How WinGet is registered
         shell: powershell
         run: |
           $ErrorActionPreference = 'Continue'
-          $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\winget.exe'
-          $started = Get-Date
-          for ($i = 0; $i -lt 36; $i++) {
-            $package = Get-AppxPackage -Name Microsoft.DesktopAppInstaller
-            $state = if ($package) { "$($package.Version) $($package.Architecture) $($package.Status)" } else { 'not registered' }
-            "{0,3:N0} s: package {1}, alias {2}" -f ((Get-Date) - $started).TotalSeconds, $state, (Test-Path $alias)
-            if ($package -and (Test-Path $alias)) { break }
-            Start-Sleep -Seconds 5
+          "--- the package, for this user"
+          Get-AppxPackage -Name Microsoft.DesktopAppInstaller | Format-List Name, Version, Architecture, Status, InstallLocation
+          "--- the package, for all users"
+          Get-AppxPackage -AllUsers -Name Microsoft.DesktopAppInstaller | ForEach-Object {
+            $users = ($_.PackageUserInformation | ForEach-Object { "$($_.UserSecurityId.Username)=$($_.InstallState)" }) -join ', '
+            "$($_.Version) $($_.Architecture): $users"
           }
-          if (Test-Path $alias) { & $alias --version }
+          "--- aliases in $env:LOCALAPPDATA\Microsoft\WindowsApps, as Windows PowerShell 5.1 sees them"
+          Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps') | ForEach-Object Name
+          "--- where the PackageManager class is registered"
+          $class = '{C53A4F16-787E-42A4-B304-29EFFB4BF597}'
+          foreach ($root in 'HKLM:\SOFTWARE\Classes', 'HKCU:\Software\Classes') {
+            $key = "$root\PackagedCom\ClassIndex\$class"
+            if (Test-Path $key) { "${key}: " + ((Get-ChildItem $key | ForEach-Object PSChildName) -join ', ') } else { "${key}: absent" }
+          }
+          exit 0
+
+      - name: Aliases as PowerShell 7 sees them
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps') | ForEach-Object Name
+          $winget = Get-Command winget -ErrorAction SilentlyContinue
+          if ($winget) { "winget: $($winget.Source)"; & $winget.Source --version } else { 'winget: not found' }
           exit 0
 
       # The runner starts every step as administrator. Each run below writes a report and none of
@@ -101,22 +114,23 @@ jobs:
           ./target/release/toolup-proto-winget-com.exe --out winget-com-3-administrator-again.json | Out-Null
           exit 0
 
-      # The level of a program that was not started as administrator.
-      - name: List at medium integrity
+      # The rights of a program that was not started as administrator.
+      - name: List with limited rights
         run: |
-          ./target/release/toolup-proto-winget-com.exe --medium --out winget-com-4-medium.json
+          ./target/release/toolup-proto-winget-com.exe --limited --out winget-com-4-limited.json
           exit 0
 
-      # Another way down from administrator, built into Windows.
-      - name: List through runas at the basic user level
+      # Microsoft's fix for a WinGet that does not answer. It comes last, so the runs above see
+      # the machine as the runner set it up.
+      - name: Register App Installer again, then list
         continue-on-error: true
+        shell: powershell
         run: |
-          $exe = (Resolve-Path ./target/release/toolup-proto-winget-com.exe).Path
-          $out = Join-Path $PWD winget-com-5-runas.json
-          runas /trustlevel:0x20000 "$exe --out $out"
-          # runas returns at once.
-          for ($i = 0; $i -lt 90 -and -not (Test-Path $out); $i++) { Start-Sleep -Seconds 1 }
-          Get-Content $out
+          $ErrorActionPreference = 'Continue'
+          Add-AppxPackage -RegisterByFamilyName -MainPackage Microsoft.DesktopAppInstaller_8wekyb3d8bbwe
+          ./target/release/toolup-proto-winget-com.exe --out winget-com-5-registered-administrator.json | Out-Null
+          ./target/release/toolup-proto-winget-com.exe --limited --out winget-com-6-registered-limited.json | Out-Null
+          exit 0
 
       - name: What each run found
         shell: bash
@@ -125,6 +139,7 @@ jobs:
             echo "== $report"
             jq -c '{
               integrity: .process.integrity,
+              administrators: .process.administrators,
               metadata: .metadataNextToProgram,
               object: (.activate.object | {ok, ms, hresult}),
               interface: (.activate.interface | {ok, hresult}),
