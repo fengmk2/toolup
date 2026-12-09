@@ -8,6 +8,8 @@ on:
     paths:
       - "prototypes/**"
       - "!prototypes/**/*.md"
+      # The WinGet COM prototype has a workflow of its own.
+      - "!prototypes/winget-com/**"
       - ".github/workflows/prototypes.yml"
   workflow_dispatch:
 

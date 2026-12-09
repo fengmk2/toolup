@@ -1,0 +1,8 @@
+[package]
+name = "toolup-proto-winget-com-gen"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+windows-bindgen = "0.103.1"

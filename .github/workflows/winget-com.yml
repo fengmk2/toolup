@@ -1,0 +1,43 @@
+name: WinGet COM
+
+# Lists the installed packages through WinGet's COM interface, from Rust (see prototypes/README.md).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "prototypes/winget-com/**"
+      - "!prototypes/winget-com/**/*.md"
+      - ".github/workflows/winget-com.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: winget-com-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bindings:
+    name: Generate the bindings
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Generate both styles
+        working-directory: prototypes/winget-com
+        run: |
+          mkdir -p out
+          OUT="$PWD/out/bindings.rs" sh gen.sh
+          OUT="$PWD/out/bindings-full.rs" sh gen.sh --full
+          wc -l -c out/*.rs
+          grep -o -h -E '\bwindows_[a-z_]+::' out/*.rs | sort | uniq -c
+
+      - name: Keep the bindings
+        uses: actions/upload-artifact@v7
+        with:
+          name: winget-com-bindings
+          path: prototypes/winget-com/out/*.rs
+          retention-days: 7
