@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use serde_json::{json, Value};
 use windows_collections::IVectorView;
-use windows_core::{Error, Interface, Result, RuntimeType, GUID, HSTRING};
+use windows_core::{Error, IInspectable, IUnknown, Interface, Result, RuntimeType, GUID, HSTRING};
 
 use crate::bindings::*;
 
@@ -16,12 +16,18 @@ const FIND_PACKAGES_OPTIONS: GUID = GUID::from_u128(0x572DED96_9C60_4526_8F92_EE
 const CREATE_COMPOSITE_PACKAGE_CATALOG_OPTIONS: GUID =
     GUID::from_u128(0x526534B8_7E46_47C8_8416_B1685C327D37);
 
+/// From the Windows SDK: a COM server that runs in a process of its own.
+const CLSCTX_LOCAL_SERVER: u32 = 0x4;
+
 /// How many packages a step shows in full.
 const SAMPLE: usize = 8;
 
 /// Everything this prototype finds out, as JSON.
 pub fn report() -> Value {
-    let mut report = json!({ "arch": std::env::consts::ARCH });
+    let mut report = json!({
+        "arch": std::env::consts::ARCH,
+        "process": crate::process::describe(),
+    });
 
     // SAFETY: called once, before any other COM call on this thread.
     let started = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED as u32) };
@@ -30,16 +36,10 @@ pub fn report() -> Value {
         return report;
     }
 
-    let (manager, ms) = timed(|| create::<PackageManager>(&PACKAGE_MANAGER));
-    let manager = match manager {
-        Ok(manager) => {
-            report["activate"] = json!({ "ok": true, "ms": ms });
-            manager
-        }
-        Err(error) => {
-            report["activate"] = failure(&error);
-            return report;
-        }
+    let (activation, manager) = activate();
+    report["activate"] = activation;
+    let Some(manager) = manager else {
+        return report;
     };
 
     // Added to the interface after its first version: an older WinGet answers with an error.
@@ -53,13 +53,47 @@ pub fn report() -> Value {
     report["withSource"] = step(|| with_source(&manager, false));
     report["withSourceAgain"] = step(|| with_source(&manager, false));
     report["withSourceOffline"] = step(|| with_source(&manager, true));
+    report["withAllSources"] = step(|| with_all_sources(&manager));
     report
+}
+
+/// Creates WinGet's package manager in three steps, so the report shows which one fails: the
+/// object, its class name, and the interface this program calls.
+fn activate() -> (Value, Option<PackageManager>) {
+    let (object, ms) = timed(|| create::<IUnknown>(&PACKAGE_MANAGER));
+    let object = match object {
+        Ok(object) => object,
+        Err(error) => return (json!({ "ok": false, "object": failure(&error) }), None),
+    };
+    let mut activation = json!({ "object": { "ok": true, "ms": ms } });
+
+    let name = object.cast::<IInspectable>().and_then(|object| object.GetRuntimeClassName());
+    activation["className"] = match name {
+        Ok(name) => json!(text(&name)),
+        Err(error) => failure(&error),
+    };
+
+    // COM needs a proxy for WinGet's interface in this process, because the object lives in
+    // another one.
+    let (manager, ms) = timed(|| object.cast::<PackageManager>());
+    match manager {
+        Ok(manager) => {
+            activation["interface"] = json!({ "ok": true, "ms": ms });
+            activation["ok"] = json!(true);
+            (activation, Some(manager))
+        }
+        Err(error) => {
+            activation["interface"] = failure(&error);
+            activation["ok"] = json!(false);
+            (activation, None)
+        }
+    }
 }
 
 /// Creates one of the COM server's objects.
 fn create<T: Interface>(class: &GUID) -> Result<T> {
     // SAFETY: `class` points at a GUID for the length of the call; no outer object is passed.
-    unsafe { CoCreateInstance(class, None, CLSCTX_ALL as u32) }
+    unsafe { CoCreateInstance(class, None, CLSCTX_LOCAL_SERVER) }
 }
 
 /// The sources WinGet knows (`winget source list`), and how many agreements each asks for.
@@ -88,6 +122,11 @@ fn sources(manager: &PackageManager) -> Result<Value> {
                 Ok(labels) => json!({ "ok": true, "count": labels.len(), "labels": labels, "ms": ms }),
                 Err(error) => failure(&error),
             },
+            // What WinGet does about the agreements when the caller says nothing.
+            "acceptsAgreementsByDefault": match reference.AcceptSourceAgreements() {
+                Ok(accepts) => json!(accepts),
+                Err(error) => failure(&error),
+            },
         }));
     }
     Ok(json!({ "count": list.len(), "list": list }))
@@ -105,16 +144,35 @@ fn installed(manager: &PackageManager) -> Result<Value> {
 /// `offline` asks the source only for what it recorded about packages installed from it, which
 /// WinGet's interface says needs no network.
 fn with_source(manager: &PackageManager, offline: bool) -> Result<Value> {
-    // Only the community source: it asks for no agreement. The Microsoft Store source does, and
-    // this prototype accepts none.
     let winget = manager.GetPredefinedPackageCatalog(PredefinedPackageCatalog::OpenWindowsCatalog)?;
+    // Accepting a source's agreements is the user's call, so this program accepts none.
+    winget.SetAcceptSourceAgreements(false)?;
     if offline {
         winget.SetInstalledPackageInformationOnly(true)?;
     }
+    composite(manager, &[winget])
+}
+
+/// The same against every source WinGet knows, the Microsoft Store source included, still
+/// without accepting an agreement. Where the user has not accepted them, the connection reports
+/// so instead of listing packages.
+fn with_all_sources(manager: &PackageManager) -> Result<Value> {
+    let references = items(&manager.GetPackageCatalogs()?)?;
+    for reference in &references {
+        reference.SetAcceptSourceAgreements(false)?;
+    }
+    composite(manager, &references)
+}
+
+/// Lists the installed packages matched against `sources`.
+fn composite(manager: &PackageManager, sources: &[PackageCatalogReference]) -> Result<Value> {
     let options =
         create::<CreateCompositePackageCatalogOptions>(&CREATE_COMPOSITE_PACKAGE_CATALOG_OPTIONS)?;
-    options.Catalogs()?.Append(&winget)?;
-    // Installed packages only, not everything the source offers.
+    let catalogs = options.Catalogs()?;
+    for source in sources {
+        catalogs.Append(source)?;
+    }
+    // Installed packages only, not everything the sources offer.
     options.SetCompositeSearchBehavior(CompositeSearchBehavior::LocalCatalogs)?;
     find(&manager.CreateCompositePackageCatalog(&options)?)
 }

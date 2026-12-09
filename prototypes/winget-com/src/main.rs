@@ -4,7 +4,10 @@
 //! by class id and calls it through `bindings.rs`, which `gen.sh` writes from WinGet's metadata.
 //! It only reads: it installs nothing, changes no source and accepts no source agreement.
 //!
-//!   toolup-proto-winget-com            # prints the report, writes winget-com-<arch>.json
+//!   toolup-proto-winget-com [--medium] [--out <report.json>]
+//!
+//! `--medium` runs the same thing in a child process at medium integrity, the level of a program
+//! that was not started as administrator.
 
 #[cfg(windows)]
 #[allow(
@@ -17,20 +20,49 @@
 mod bindings;
 
 #[cfg(windows)]
+mod process;
+
+#[cfg(windows)]
 mod winget;
 
 #[cfg(windows)]
 fn main() {
+    let mut medium = false;
+    let mut out = format!("winget-com-{}.json", std::env::consts::ARCH);
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--medium" => medium = true,
+            "--out" => out = args.next().unwrap_or_else(|| usage()),
+            _ => usage(),
+        }
+    }
+
+    if medium {
+        match process::run_at_medium(&["--out".to_string(), out]) {
+            Ok(code) => std::process::exit(code as i32),
+            Err(error) => {
+                eprintln!("could not start at medium integrity: {error}");
+                std::process::exit(3);
+            }
+        }
+    }
+
     let report = winget::report();
     let text = serde_json::to_string_pretty(&report).expect("a JSON report");
     println!("{text}");
-    let file = format!("winget-com-{}.json", std::env::consts::ARCH);
-    if let Err(error) = std::fs::write(&file, &text) {
-        eprintln!("could not write {file}: {error}");
+    if let Err(error) = std::fs::write(&out, &text) {
+        eprintln!("could not write {out}: {error}");
     }
     // The run counts as passed when the plain list of installed packages came back.
     let listed = report["installed"]["ok"].as_bool().unwrap_or(false);
     std::process::exit(if listed { 0 } else { 1 });
+}
+
+#[cfg(windows)]
+fn usage() -> ! {
+    eprintln!("usage: toolup-proto-winget-com [--medium] [--out <report.json>]");
+    std::process::exit(2);
 }
 
 #[cfg(not(windows))]

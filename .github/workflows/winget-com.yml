@@ -60,15 +60,35 @@ jobs:
       - name: Build
         run: cargo build --release --locked
 
-      - name: List through COM
-        run: ./target/release/toolup-proto-winget-com.exe
+      # The runner starts every step as administrator. A developer's terminal does not, so the
+      # run that counts is the one at medium integrity.
+      - name: List at medium integrity
+        run: ./target/release/toolup-proto-winget-com.exe --medium --out winget-com-medium.json
 
       # A second process: the COM server from the first run may still be up.
       - name: List again
         run: |
-          ./target/release/toolup-proto-winget-com.exe | Out-Null
-          $report = Get-Content (Get-ChildItem winget-com-*.json)[0] -Raw | ConvertFrom-Json
-          "activate $($report.activate.ms) ms, installed $($report.installed.ms) ms, with source $($report.withSource.ms) ms"
+          ./target/release/toolup-proto-winget-com.exe --medium --out winget-com-medium-again.json | Out-Null
+          $report = Get-Content winget-com-medium-again.json -Raw | ConvertFrom-Json
+          "activate $($report.activate.object.ms) ms, installed $($report.installed.ms) ms, with source $($report.withSource.ms) ms"
+
+      # Not expected to list anything: the report shows which step fails for an administrator.
+      - name: List as administrator
+        run: |
+          ./target/release/toolup-proto-winget-com.exe --out winget-com-elevated.json
+          "exit code: $LASTEXITCODE"
+          exit 0
+
+      # Another way down from administrator, built into Windows: for comparison only.
+      - name: List through runas at the basic user level
+        continue-on-error: true
+        run: |
+          $exe = (Resolve-Path ./target/release/toolup-proto-winget-com.exe).Path
+          $out = Join-Path $PWD winget-com-runas.json
+          runas /trustlevel:0x20000 "$exe --out $out"
+          # runas returns at once.
+          for ($i = 0; $i -lt 90 -and -not (Test-Path $out); $i++) { Start-Sleep -Seconds 1 }
+          Get-Content $out
 
       - name: Keep the report
         if: always()
