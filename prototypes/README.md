@@ -5,8 +5,8 @@
 | 原型 | 目录 | 状态 |
 |---|---|---|
 | 官方二进制直装 | [direct-install](direct-install) | macOS arm64、Linux x64、Linux arm64 跑通 |
-| TUI 打包 | [tui-app](tui-app) | macOS arm64 跑通，Linux 和 Windows 还没有验证 |
-| WinGet 读取 | [winget-read](winget-read) | 探测脚本已写好，还没有在 Windows 上运行 |
+| TUI 打包 | [tui-app](tui-app) | macOS arm64、Linux x64、Linux arm64 跑通。Windows x64 打包成功、程序能启动，细节待补 |
+| WinGet 读取 | [winget-read](winget-read) | 探测脚本在两台 GitHub 的 Windows 运行器上跑过，读取方式有了结论 |
 
 ## 1. 官方二进制直装
 
@@ -40,13 +40,14 @@ cargo run --release -- uninstall rg jq --root /tmp/toolup-proto
 | Debian bookworm arm64 容器（glibc） | 在容器里编译原型，跑完整流程 | 通过 |
 | Ubuntu 24.04 arm64 容器（glibc，镜像里没有 CA 证书） | 用上一步编译的二进制跑安装 | 通过，HTTPS 用程序自带的根证书 |
 | Alpine 3.21 arm64 容器（musl） | 运行装好的 rg 和 jq | 通过 |
-| Alpine 3.21 x64、Debian bookworm x64 容器 | 运行装好的 x64 版 rg 和 jq | 通过。这两项在 arm64 主机上经 Docker 的指令翻译运行，没有在真实的 x64 机器上跑 |
+| Alpine 3.21 x64、Debian bookworm x64 容器 | 运行装好的 x64 版 rg 和 jq | 通过。这两项在 arm64 主机上经 Docker 的指令翻译运行 |
+| Ubuntu 24.04 x64 和 arm64（GitHub Actions 的运行器，真实硬件架构） | 编译原型，跑完整流程，再把装好的文件放进 Alpine 容器运行 | 通过 |
 
 rg 和 jq 的 Linux 发布包都是静态链接，同一个文件在 musl 和 glibc 发行版上都能运行。
 
 ### 对设计的影响
 
-- **Toolup 自己的 Linux 二进制要静态链接。** 在 Debian 里编译出的原型放进 Alpine 无法启动。NSH 预编译的 TUI 宿主链接的是哪种 C 库，要在 Linux 阶段确认。
+- **Toolup 自己的 Linux 二进制要静态链接。** 在 Debian 里编译出的原型放进 Alpine 无法启动。NSH 预编译的 TUI 宿主动态链接 glibc（见第 2 节）。
 - **校验文件和发布包同源。** 它能发现下载损坏，挡不住发布页本身被篡改。要挡住后者，需要在我们签名的目录里按版本写入 SHA-256，代价是上游每发一个版本，目录都要先更新。这是一个待定的决策。
 - **自带根证书在企业代理下会失败。** 代理用自签证书时需要读取系统证书，设置里要有对应选项。
 - **压缩包里的链接条目。** 原型遇到符号链接或硬链接直接报错。rg 的包里没有，正式实现要决定是支持还是拒绝。
@@ -99,39 +100,66 @@ brew        Homebrew 7.0.19-2-g1cb0bdd         /opt/homebrew/bin/brew
 
 键盘、鼠标和截屏是在一个独立的 tmux 会话里做的。
 
+### Linux 和 Windows 上的结果
+
+GitHub Actions 在三台运行器上打包并运行了同一个应用（NSH 0.9.0，Rust 1.100.1）。工作流是 [prototypes.yml](../.github/workflows/prototypes.yml)。
+
+| 项目 | Linux x64（Ubuntu 24.04） | Linux arm64（Ubuntu 24.04） | Windows x64（Windows Server 2025） |
+|---|---|---|---|
+| `nsh package --target tui` | 成功，14.4 分钟，其中 12.4 分钟在编译宿主 | 成功，12.4 分钟，其中 10.7 分钟在编译宿主 | 成功，35.4 分钟 |
+| 可执行文件 | 83.9 MB，`tar.gz` 27.6 MB | 80.5 MB，`tar.gz` 28.3 MB | 没有拿到 |
+| 链接的库 | 动态链接 glibc：`libc.so.6`、`libm.so.6`、`libgcc_s.so.1` | 同左 | 没有拿到 |
+| 在终端里运行 | 通过：tmux 里出首屏，键盘按下按钮，Ctrl+C 退出，退出码 0 | 通过，同左 | 程序在独立的控制台里启动，8 秒后仍在运行。CI 读不到画面 |
+| `nsh test --target tui` | 通过，22.8 分钟：它又编译了一遍调试版宿主 | 通过，20 分钟，原因同左 | 没有跑完 |
+| NSH 预编译的 TUI 宿主 | 动态链接 glibc，库同上 | 同左 | 没有查 |
+
+Windows 那一列缺数据：测试步骤开始第二遍编译后，我们取消了那次运行，被取消的作业没有留下日志和打包产物。下一轮运行补上。
+
 ### 对设计的影响
 
-- **体积。** 可执行文件 73 MB，压缩后 24 MB；去掉符号表是 51.6 MB，压缩后 21.5 MB。NSH 的 TUI crate 固定带上了编辑器、富文本、语法高亮、图表和终端组件，应用这一侧裁不掉。对一个要装到远程服务器上的终端工具，这个体积偏大。
+- **体积。** macOS 上可执行文件 73 MB，压缩后 24 MB；去掉符号表是 51.6 MB，压缩后 21.5 MB。Linux 上是 80 到 84 MB，压缩后 28 MB。NSH 的 TUI crate 固定带上了编辑器、富文本、语法高亮、图表和终端组件，应用这一侧裁不掉。对一个要装到远程服务器上的终端工具，这个体积偏大。
 - **表格会接管 Tab。** 焦点进入 `DataTable` 后，Tab 和方向键在单元格之间移动，按 Escape 才离开。Toolup 的主界面以表格为主，快捷键要按这个行为设计。应用自己的快捷键优先级高于这些默认行为。
 - **Rust 侧的同步调用会拖慢首屏。** 原型同步执行 6 次 `--version`。正式实现里，检测要放进异步任务，界面先出来再填数据。
-- **每个平台各自构建。** 发布流程要在 macOS、Linux、Windows 的 x64 和 arm64 上各打包一次，首次构建约 2 分钟。
+- **Linux 版依赖 glibc。** 在 Ubuntu 24.04 上打包出的可执行文件动态链接 glibc，NSH 预编译的宿主也一样。按这种链接方式，它在 Alpine 这类 musl 系统上起不来，在 glibc 比构建机旧的发行版上也可能起不来。发布用的构建机决定最低 glibc 版本。musl 版本要在 Alpine 里构建，NSH 能否在 musl 上编译还没有验证。
+- **每个平台各自构建，首次构建慢。** 发布流程要在 macOS、Linux、Windows 的 x64 和 arm64 上各打包一次。NSH 要从源码编译它的全部 crate：首次构建在本机（macOS arm64）约 2.5 分钟，在 GitHub 的 Linux 运行器上 12 到 14 分钟，在 Windows 运行器上 35 分钟。CI 要缓存构建目录。
+- **测试加 `--release`。** `nsh test --target tui` 默认再编译一遍调试版宿主，在 Linux 运行器上多花 20 分钟。加上 `--release`，它复用打包时编译的宿主：本机在打包之后跑，15 秒完成。
 - **每次运行留一个日志文件。** 宿主在系统临时目录写 `nsh-tui-host-<进程号>.log`，原型的两次运行留下两个空文件。正式版要指定日志位置并清理。
 
 ### 没有覆盖
 
-- Linux 和 Windows 上的打包和运行。设计稿要求三个平台各跑一次，目前只有 macOS arm64。
+- Windows 上的细节：可执行文件的大小、控制台里的画面、`nsh test --target tui`。Windows arm64 没有跑。
+- Linux 版要求的最低 glibc 版本，以及放进 Alpine 运行的实际结果。工作流里这一步的输出被 `head` 截掉了，已修正，下一轮运行才有结果。
 - 真实的终端模拟器（Terminal.app、iTerm2、Windows Terminal）和 SSH 会话。
 - 中文和其他宽字符的显示。
-- NSH 预编译的 Linux TUI 宿主链接的 C 库（见第 1 节）。
 - 应用怎样读取命令行参数。`toolup list --json` 这类子命令要和 TUI 共用一个可执行文件，文档说宿主把命令行留给应用，没有验证。
 
 ## 3. WinGet 读取
 
-[probe.ps1](winget-read/probe.ps1) 是一个只读的探测脚本，在 Windows 上依次尝试四种读取方式并写出一份 JSON 报告：
+[probe.ps1](winget-read/probe.ps1) 是一个只读的探测脚本：它不安装东西，不接受任何协议。它依次尝试五种读取方式，写出一份 JSON 报告。
 
-1. `winget list` 的表格输出：表头是否随系统语言变化，单元格是否被截断。
-2. `winget list --output json`：微软文档里没有这个参数，脚本确认它是否存在。
-3. `winget export`：文档化的 JSON，但只包含某个源认识的包。
-4. PowerShell 模块 `Microsoft.WinGet.Client` 的 `Get-WinGetPackage`（只在模块已安装时运行，脚本不会安装它）。
-5. 从普通进程激活 WinGet 的 COM 接口。脚本里的类 ID 是凭记忆写的，失败不代表接口不可用。
+GitHub Actions 在两台运行器上各用 Windows PowerShell 5.1 和 PowerShell 7.6 运行了它。运行前，工作流在运行器上装了 `Microsoft.WinGet.Client` 模块 1.29.380。
 
-在一台 Windows 机器上用两种 PowerShell 各运行一次：
+| 读取方式 | Windows 11 arm64（winget 1.29.380） | Windows Server 2025 x64（winget 1.11.510） |
+|---|---|---|
+| `winget list` 的表格 | 失败，退出码 `0x8A150046`：还没有接受 `msstore` 源的协议 | 同样失败，输出里还混着源更新的进度条 |
+| `winget list --output json` | 没有这个参数 | 没有这个参数 |
+| `winget export` | 被同一个协议挡住，导出 0 个包 | 同左 |
+| 模块的 `Get-WinGetPackage` | 两种 PowerShell 都成功：105 个包，48 个有来源，24 个有更新。5.1 用 7.6 秒，7.6 用 1.2 秒 | 两种 PowerShell 都失败，错误 `0x800706BA`（RPC 服务器不可用） |
+| 从普通进程激活 COM 接口 | 成功 | 成功 |
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File probe.ps1
-pwsh -NoProfile -File probe.ps1
-```
+`Get-WinGetPackage` 返回的字段：`Id`、`Name`、`InstalledVersion`、`Source`、`IsUpdateAvailable`、`AvailableVersions`。没有来源的程序，`Id` 形如 `ARP\Machine\Arm64\Mozilla Firefox`。
 
-这个脚本没有在 Windows 上运行过，本机也没有 PowerShell，语法都没有检查。报告里每种方式带最多 5 个包名作为样例，发出来之前先看一眼。
+### 结论
 
-模块对 PowerShell 版本的要求有两种说法：PowerShell Gallery 上写最低 5.1，一个第三方文档站写只支持 7.2 以上。两次运行的报告能回答这个问题。
+- **不解析命令行输出。** `winget list` 没有 JSON 输出，新机器上会被源协议挡住，输出里还有进度条。
+- **模块对 PowerShell 版本的要求有了答案。** 1.29.380 在 Windows PowerShell 5.1 和 PowerShell 7.6 上都能用。
+- **模块不能当主路径。** 它要先从 PowerShell Gallery 安装，而且在 Windows Server 那台运行器上直接失败。那台机器的 winget 是 1.11.510，模块是 1.29.380，版本差距可能是原因，没有验证。
+- **走 COM 接口。** 模块是 COM 接口 `Microsoft.Management.Deployment` 的封装。两台机器上，普通进程都能激活它的 `PackageManager`。Toolup 的 Rust 核心直接调用这个接口，就不依赖 PowerShell 和模块。
+- **模块读取时没有要求接受源协议，命令行要求。** 安装和更新如果走命令行，Toolup 要把协议展示给用户，由用户决定是否接受。
+
+### 没有覆盖
+
+- 用 Rust 经 COM 接口列出已安装的包。目前只验证了对象能创建，下一步要写这个原型。Windows Server 上模块的失败说明，那里的 COM 服务可能也列不出包。
+- 真实的 Windows 11 x64 开发机。GitHub 的运行器是服务器系统或 arm64，预装软件和普通开发机不同。
+- 非英文系统。两台运行器的界面语言都是 en-US。
+- Windows 11 arm64 上，Windows PowerShell 5.1 找不到 `winget` 命令，PowerShell 7 能找到（在 `%LOCALAPPDATA%\Microsoft\WindowsApps`）。原因没有查。Toolup 自己定位 winget 时要按完整路径找。

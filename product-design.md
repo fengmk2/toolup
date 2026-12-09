@@ -1,6 +1,6 @@
 # Toolup：用户需求与产品设计 v1.0
 
-状态：v1 范围已定稿（2026-12-09），进入实现，第一步是第 10 节的三个原型。原型进展见 `prototypes/README.md`：直装和 macOS 上的 TUI 打包已通过，Linux 和 Windows 上的 TUI 打包、WinGet 读取还没有验证。全部决策记录在第 11 节。
+状态：v1 范围已定稿（2026-12-09），进入实现，第一步是第 10 节的三个原型。原型进展见 `prototypes/README.md`：直装已通过；TUI 打包在 macOS 和 Linux 上已通过，Windows 上打包成功、细节待补；WinGet 读取选定走 COM 接口，用 Rust 调用它的原型还没有做。全部决策记录在第 11 节。
 
 ## 1. 前提：nsh 是什么
 
@@ -17,7 +17,7 @@ NSH 里和本产品直接相关的能力：
 三个限制：
 
 - TUI 有官方打包：`nsh package --target tui` 产出一个可执行文件（终端宿主），旁边的 `nsh/` 目录放界面 bundle、资源和 `app.json`，另有同内容的 `tar.gz`。带 Rust crate 的应用得到用这些 crate 编译的专属宿主，纯 TSX 应用用预编译宿主。每个操作系统和处理器架构要各自打包一次。GUI 和 TUI 共用同一份界面代码。本文 v0.8 及之前写的是"`nsh package` 没有 TUI 目标"，2026-12-09 核对 v0.9.0 的文档和源码后更正。
-- Linux GUI 依赖目标机器上的 GTK 4.14 及以上版本，Ubuntu 22.04 自带的 GTK 4 低于这个版本。TUI 走 ratatui，按文档不依赖 GTK（在原型里确认）。
+- Linux GUI 依赖目标机器上的 GTK 4.14 及以上版本，Ubuntu 22.04 自带的 GTK 4 低于这个版本。TUI 走 ratatui，不依赖 GTK：原型在 Linux 上打包出的可执行文件只链接 glibc 的 `libc`、`libm` 和 `libgcc_s`。
 - NSH 还没到 1.0，仓库只有两个月历史，API 可能变动。
 
 ## 2. 要解决的问题
@@ -248,6 +248,7 @@ NSH 的签名包机制（密钥、校验、撤销、防回滚）是为应用代�
 **TUI 的交付方式：**
 
 - `nsh package --target tui` 的产物：一个可执行文件加旁边的 `nsh/` 目录。它不依赖 GUI 应用，可以单独装在没有桌面环境的机器上。安装时把整个目录放进数据目录，再把可执行文件链接到 bin 目录（宿主经符号链接也能找到 `nsh/` 目录；Windows 上的做法在原型里确认）。
+- Linux 版动态链接 glibc，发布用的构建机决定最低 glibc 版本。是否另外提供 musl 版本见第 11 节。
 - 分发渠道：GitHub Releases、安装脚本、Homebrew tap、Scoop bucket。
 - GUI 安装包里附带同一个二进制。设置页提供"安装终端命令"的入口，由用户决定是否把它加入 PATH。
 - 每个页面在设计时同时给出窗口布局和终端布局。表格列数、弹窗、快捷键按终端的字符网格单独适配。
@@ -348,6 +349,7 @@ NSH 的签名包机制（密钥、校验、撤销、防回滚）是为应用代�
 - Windows 代码签名证书。
 - Node.js、Python、Go、Java、Git、Docker 的配方，在目录初稿里确认。
 - 直装的 SHA-256 以谁为准：上游随发布包提供的校验文件（和发布包同源），还是我们在签名目录里按版本写入的值（更安全，但上游每次发版目录都要先更新）。直装原型提出的问题。
+- Linux 上 TUI 的构建环境：在哪个发行版上构建（决定最低 glibc 版本），是否提供给 Alpine 用的 musl 版本。TUI 原型提出的问题。
 
 ## 12. 风险
 
@@ -367,11 +369,14 @@ NSH 的签名包机制（密钥、校验、撤销、防回滚）是为应用代�
 | GitHub API 匿名访问每小时 60 次，批量检查更新会触发限流 | 最新版本号通过发布页的 `releases/latest` 跳转获取，下载地址按规则拼出，全程不调用 API。直装原型已验证（2026-12-09，见 `prototypes/README.md`）。本地缓存和可选的 token 留给需要 API 的场景 |
 | 直装让我们和 aqua、mise 的核心能力重叠 | v1 只装最新稳定版，不做按项目切换和 shim。直装是配方的一种渠道，何时使用由 7.1 的规则决定 |
 | 各渠道的命令输出格式变化 | 优先解析结构化输出；每个渠道配一组基于真实输出样本的测试 |
-| `winget list` 没有文档化的 JSON 输出，表格输出受系统语言和列宽影响 | 候选方案是 WinGet 的 COM API 或 PowerShell 模块 `Microsoft.WinGet.Client`，实现前做原型选定 |
+| `winget list` 没有 JSON 输出，表格输出受系统语言和列宽影响 | 走 WinGet 的 COM 接口 `Microsoft.Management.Deployment`，不解析命令行输出，不依赖 PowerShell 模块。探测脚本在两台 Windows 运行器上确认了接口能激活（2026-12-09，见 `prototypes/README.md`）；用 Rust 经它列出已安装的包还要再做一个原型 |
+| WinGet 的 `msstore` 源要求先接受协议，接受前 `winget list` 和 `winget export` 拒绝工作 | Toolup 不替用户接受协议。读取走 COM 接口；安装和更新如果走命令行，先把协议展示给用户 |
 | Windows 上经 `cmd.exe` 执行 `.cmd` shim 时参数转义出错 | 核心统一封装命令执行，参数始终走数组；为带空格和特殊字符的参数写测试 |
 | 未签名的 Windows 可执行文件触发 SmartScreen 警告，会调用安装程序的应用更容易被安全软件拦截 | 发布前取得代码签名证书或使用云签名服务 |
 | 渠道归属判断错误 | 归属不了就标"未知"，只读，不提供卸载 |
-| TUI 是硬范围。NSH v0.9.0 有官方的 TUI 打包，但每个系统和架构要各自打包，产物是可执行文件加 `nsh/` 目录 | TUI 打包原型在 macOS arm64 上已通过（2026-12-09，见 `prototypes/README.md`）。Linux 和 Windows、常见终端模拟器和 SSH 会话还没有验证；发布流程按系统和架构分别构建 |
-| TUI 可执行文件 73 MB（压缩后 24 MB），NSH 的 TUI crate 固定带上编辑器、富文本、图表等组件，应用一侧裁不掉 | 发布时去掉符号表（51.6 MB，压缩后 21.5 MB）；向 NSH 上游确认能否按特性裁剪 |
+| TUI 是硬范围。NSH v0.9.0 有官方的 TUI 打包，但每个系统和架构要各自打包，产物是可执行文件加 `nsh/` 目录 | TUI 打包原型在 macOS arm64、Linux x64、Linux arm64 上已通过，Windows x64 上打包成功、程序能启动（2026-12-09，见 `prototypes/README.md`）。Windows 上的画面、常见终端模拟器和 SSH 会话还没有验证；发布流程按系统和架构分别构建 |
+| TUI 可执行文件在 macOS 上 73 MB（压缩后 24 MB），在 Linux 上 80 到 84 MB（压缩后 28 MB）。NSH 的 TUI crate 固定带上编辑器、富文本、图表等组件，应用一侧裁不掉 | 发布时去掉符号表（51.6 MB，压缩后 21.5 MB）；向 NSH 上游确认能否按特性裁剪 |
+| Linux 版 TUI 动态链接 glibc，在 Alpine 这类 musl 系统上起不来，最低 glibc 版本由构建机决定 | 在较旧的发行版上构建发布包；musl 版本要先验证 NSH 能否在 musl 上编译 |
+| NSH 从源码编译全部 crate，首次构建在 GitHub 的 Linux 运行器上 12 到 14 分钟，在 Windows 运行器上 35 分钟 | CI 缓存构建目录；测试用 `--release` 复用打包时编译的宿主 |
 | 同一套页面要同时适配窗口和字符网格，设计和测试量增加 | 每个页面的验收包含 GUI 和 TUI 两份截图；用 `nsh test --target tui` 跑终端下的界面测试 |
 | 和 UniGetUI 功能重叠，Windows 上尤其明显 | 聚焦第 3 节的四个空白 |

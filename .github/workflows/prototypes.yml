@@ -7,6 +7,7 @@ on:
     branches: [main]
     paths:
       - "prototypes/**"
+      - "!prototypes/**/*.md"
       - ".github/workflows/prototypes.yml"
   workflow_dispatch:
 
@@ -74,7 +75,7 @@ jobs:
   tui:
     name: TUI package (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
@@ -83,8 +84,29 @@ jobs:
       run:
         shell: bash
         working-directory: prototypes/tui-app
+    env:
+      # Less build output to cache. The packaged executable is a release build, which these leave as it is.
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@v7
+
+      # NSH builds a terminal host of its own for an app with Rust crates: every NSH crate, from
+      # source. A first build takes 12 to 35 minutes on these runners; with this cache a run only
+      # builds the app's own crates again.
+      - name: Restore the build cache
+        id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            prototypes/tui-app/.nsh
+            prototypes/tui-app/target
+          key: tui-${{ matrix.os }}-nsh-${{ env.NSH_VERSION }}-${{ hashFiles('prototypes/tui-app/nsh.json', 'prototypes/tui-app/nsh.lock', 'prototypes/tui-app/ext/**/Cargo.toml') }}
+          restore-keys: |
+            tui-${{ matrix.os }}-nsh-${{ env.NSH_VERSION }}-
 
       - name: Install NSH
         if: runner.os != 'Windows'
@@ -105,13 +127,25 @@ jobs:
           rustc --version
           cargo --version
 
+      # -v shows cargo's output. Without it a build of many minutes prints nothing.
       - name: Package for the terminal
-        run: nsh package . --target tui -o out
+        id: package
+        timeout-minutes: 60
+        run: nsh package . --target tui -o out -v
 
       - name: What the package holds
         run: |
           find out -maxdepth 3 -exec ls -ld {} +
           du -sh out/* || true
+
+      # Uploaded here, before the slow steps: a job that is cancelled later keeps its package.
+      - name: Keep the package
+        uses: actions/upload-artifact@v7
+        with:
+          name: tui-${{ matrix.os }}
+          path: prototypes/tui-app/out/*.tar.gz
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: How the executable is linked (Linux)
         if: runner.os == 'Linux'
@@ -119,6 +153,8 @@ jobs:
           exe="out/Toolup Proto/toolupproto"
           file "$exe"
           ldd "$exe" || true
+          # The newest glibc symbol version it asks for: it runs on that glibc and later ones.
+          objdump -T "$exe" | grep -o 'GLIBC_[0-9.]*' | sort -V | uniq | tail -1
 
       - name: Run it in a terminal (Linux)
         if: runner.os == 'Linux'
@@ -130,6 +166,7 @@ jobs:
         if: runner.os == 'Linux'
         continue-on-error: true
         run: |
+          docker pull -q alpine:3.21
           # "not found" means the executable needs glibc; a terminal error means it ran.
           timeout 20 docker run --rm -v "$PWD/out/Toolup Proto:/app:ro" alpine:3.21 /app/toolupproto 2>&1 | head -5 || true
 
@@ -142,6 +179,7 @@ jobs:
             echo "--- $host"
             file "$host"
             ldd "$host" || true
+            objdump -T "$host" | grep -o 'GLIBC_[0-9.]*' | sort -V | uniq | tail -1
           done
 
       - name: Run it in a console (Windows)
@@ -149,18 +187,29 @@ jobs:
         shell: pwsh
         run: ./ci-run.ps1 "out\Toolup Proto\toolupproto.exe"
 
+      # --release runs the tests on the host the package step built, so nothing is built twice.
       - name: Tests through the terminal host
-        if: always()
-        run: nsh test --target tui < /dev/null
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        timeout-minutes: 30
+        run: nsh test --target tui --release -v < /dev/null
 
-      - name: Keep the package
+      - name: Size of the build output
         if: always()
-        uses: actions/upload-artifact@v7
+        run: du -sh .nsh/* target ~/.cargo/registry ~/.cargo/git 2>/dev/null || true
+
+      # A build that timed out keeps what it finished under a key of its own, so the next run goes
+      # on from there instead of starting over.
+      - name: Save the build cache
+        if: ${{ always() && steps.cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
         with:
-          name: tui-${{ matrix.os }}
-          path: prototypes/tui-app/out/*.tar.gz
-          if-no-files-found: warn
-          retention-days: 7
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            prototypes/tui-app/.nsh
+            prototypes/tui-app/target
+          key: ${{ steps.package.outcome == 'success' && steps.cache.outputs.cache-primary-key || format('{0}-partial-{1}', steps.cache.outputs.cache-primary-key, github.run_id) }}
 
   winget:
     name: WinGet read (${{ matrix.os }})
