@@ -1,0 +1,91 @@
+name: TUI on Linux
+
+# Which Linux distributions the packaged terminal app runs on, and how to build it for older
+# ones (see prototypes/README.md).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "prototypes/tui-linux/**"
+      - "!prototypes/tui-linux/**/*.md"
+      - ".github/workflows/tui-linux.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tui-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NSH_VERSION: v0.9.0
+  # Oldest to newest C library, then one without glibc.
+  IMAGES: >-
+    almalinux:8 debian:11 ubuntu:20.04 almalinux:9 amazonlinux:2023 ubuntu:22.04 debian:12
+    opensuse/leap:15.6 ubuntu:24.04 debian:13 fedora:latest alpine:3.21
+
+jobs:
+  as-built:
+    name: Built on the runner (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    defaults:
+      run:
+        shell: bash
+        working-directory: prototypes/tui-app
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v7
+
+      # The Prototypes workflow saved this build: with it, packaging takes seconds.
+      - name: Restore the build cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            prototypes/tui-app/.nsh
+            prototypes/tui-app/target
+          key: tui-${{ matrix.os }}-nsh-${{ env.NSH_VERSION }}-${{ hashFiles('prototypes/tui-app/nsh.json', 'prototypes/tui-app/nsh.lock', 'prototypes/tui-app/ext/**/Cargo.toml') }}
+          restore-keys: tui-${{ matrix.os }}-nsh-${{ env.NSH_VERSION }}-
+
+      - name: Install NSH
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Package for the terminal
+        timeout-minutes: 30
+        run: nsh package . --target tui -o out -v
+
+      # Whether `nsh` itself could run on an older distribution, to build there.
+      - name: What NSH's own tool needs
+        run: |
+          nsh_bin=$(readlink -f "$(command -v nsh)")
+          file "$nsh_bin"
+          ldd "$nsh_bin" || true
+          echo "newest glibc it asks for: $(objdump -T "$nsh_bin" | grep -o 'GLIBC_[0-9.]*' | sort -V | uniq | tail -1)"
+          ldd --version | head -1
+
+      - name: Which symbols ask for a new glibc
+        run: |
+          exe="out/Toolup Proto/toolupproto"
+          objdump -T "$exe" | sed -n 's/.*(\(GLIBC_[0-9.]*\))[[:space:]]*\(.*\)$/\1 \2/p' | sort -V > symbols.txt
+          echo "--- symbols per glibc version"
+          cut -d' ' -f1 symbols.txt | uniq -c
+          echo "--- symbols from a glibc newer than 2.28"
+          awk '{ split($1, v, /[_.]/); if (v[2] > 2 || v[3] > 28) print }' symbols.txt
+
+      - name: Run it on other distributions
+        run: |
+          # shellcheck disable=SC2086  # one argument per image
+          sh ../tui-linux/distros.sh "out/Toolup Proto" toolupproto $IMAGES
