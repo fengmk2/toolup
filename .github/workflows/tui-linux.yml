@@ -93,7 +93,7 @@ jobs:
   relinked:
     name: Linked against an older glibc (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -110,7 +110,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # A cache of its own: a build with another linker shares nothing with the Prototypes one.
       - name: Restore the build cache
+        id: cache
         uses: actions/cache/restore@v6
         with:
           path: |
@@ -119,8 +121,8 @@ jobs:
             ~/.cargo/git/db
             prototypes/tui-app/.nsh
             prototypes/tui-app/target
-          key: tui-${{ matrix.os }}-nsh-${{ env.NSH_VERSION }}-${{ hashFiles('prototypes/tui-app/nsh.json', 'prototypes/tui-app/nsh.lock', 'prototypes/tui-app/ext/**/Cargo.toml') }}
-          restore-keys: tui-${{ matrix.os }}-nsh-${{ env.NSH_VERSION }}-
+          key: tui-zig-${{ matrix.os }}-nsh-${{ env.NSH_VERSION }}-${{ hashFiles('prototypes/tui-app/nsh.json', 'prototypes/tui-app/nsh.lock', 'prototypes/tui-app/ext/**/Cargo.toml') }}
+          restore-keys: tui-zig-${{ matrix.os }}-nsh-${{ env.NSH_VERSION }}-
 
       - name: Install NSH
         run: |
@@ -136,30 +138,29 @@ jobs:
           "$RUNNER_TEMP/zig/bin/cargo-zigbuild" --version
           "$RUNNER_TEMP/zig/bin/python3" -m ziglang version
 
-      - name: Package for the terminal
-        timeout-minutes: 30
-        run: |
-          nsh package . --target tui -o out -v
-          find target .nsh -type f -name 'nsh-app-*-tui-host' -exec ls -l {} +
-
+      # The first version builds every crate, the others only link.
       - name: Link against each glibc version
+        id: link
+        timeout-minutes: 50
         run: |
           for version in $GLIBC_VERSIONS; do
             echo "::group::glibc $version"
+            started=$(date +%s)
             if sh ../tui-linux/relink.sh "$version" "out-$version" > "relink-$version.log" 2>&1; then
               exe="out-$version/Toolup Proto/toolupproto"
-              echo "glibc $version: linked, asks for $(objdump -T "$exe" | grep -o 'GLIBC_[0-9.]*' | sort -V | uniq | tail -1), $(stat -c %s "$exe") bytes"
-              tail -4 "relink-$version.log"
+              tail -5 "relink-$version.log"
+              echo "::endgroup::"
+              echo "glibc $version: linked in $(( $(date +%s) - started )) s, $(grep -c -E '^\s*Compiling ' "relink-$version.log") crates compiled, asks for $(objdump -T "$exe" | grep -o 'GLIBC_[0-9.]*' | sort -V | uniq | tail -1), $(stat -c %s "$exe") bytes"
             else
-              echo "glibc $version: failed"
-              grep -n -i -E 'error|undefined|unsupported|unrecognized|cannot find' "relink-$version.log" | head -30
+              grep -n -i -E 'error|undefined|unsupported|unrecognized|cannot find' "relink-$version.log" | head -40
               echo "--- last lines"
-              tail -25 "relink-$version.log"
+              tail -30 "relink-$version.log"
+              echo "::endgroup::"
+              echo "glibc $version: failed after $(( $(date +%s) - started )) s, $(grep -c -E '^\s*Compiling ' "relink-$version.log") crates compiled"
               rm -rf "out-$version"
             fi
-            echo "::endgroup::"
           done
-          ls -d out-* 2>/dev/null || echo "no version linked"
+          ls -d out-* 2>/dev/null || { echo "no version linked"; exit 1; }
 
       - name: Run each on other distributions
         run: |
@@ -169,3 +170,21 @@ jobs:
             # shellcheck disable=SC2086  # one argument per image
             sh ../tui-linux/distros.sh "out-$version/Toolup Proto" toolupproto $IMAGES
           done
+
+      - name: Size of the build output
+        if: always()
+        run: du -sh target ~/.cargo/registry 2>/dev/null || true
+
+      # Also after a failure, under a key of its own: the next run starts from the crates
+      # that did compile.
+      - name: Save the build cache
+        if: ${{ always() && steps.cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            prototypes/tui-app/.nsh
+            prototypes/tui-app/target
+          key: ${{ steps.link.outcome == 'success' && steps.cache.outputs.cache-primary-key || format('{0}-partial-{1}', steps.cache.outputs.cache-primary-key, github.run_id) }}
