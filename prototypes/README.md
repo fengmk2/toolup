@@ -5,7 +5,7 @@
 | 原型 | 目录 | 状态 |
 |---|---|---|
 | 官方二进制直装 | [direct-install](direct-install) | macOS arm64、Linux x64、Linux arm64 跑通 |
-| TUI 打包 | [tui-app](tui-app) | macOS arm64、Linux x64、Linux arm64、Windows x64 跑通。Windows 控制台里的画面还没有人看过 |
+| TUI 打包 | [tui-app](tui-app)、[tui-linux](tui-linux) | macOS arm64、Linux x64、Linux arm64、Windows x64 跑通。Windows 控制台里的画面还没有人看过。Linux 包对着 glibc 2.17 链接后在 13 个 glibc 发行版镜像上运行，musl 静态构建在 Alpine 上运行 |
 | WinGet 读取 | [winget-read](winget-read)、[winget-com](winget-com) | 读取方式选定为 COM 接口。Rust 原型在 Windows 11 arm64 和 Windows Server 2025 x64 上列出了已安装的包 |
 
 ## 1. 官方二进制直装
@@ -47,7 +47,7 @@ rg 和 jq 的 Linux 发布包都是静态链接，同一个文件在 musl 和 gl
 
 ### 对设计的影响
 
-- **Toolup 自己的 Linux 二进制要静态链接。** 在 Debian 里编译出的原型放进 Alpine 无法启动。NSH 预编译的 TUI 宿主动态链接 glibc（见第 2 节）。
+- **Toolup 自己的 Linux 二进制要静态链接。** 在 Debian 里编译出的原型放进 Alpine 无法启动。NSH 预编译的 TUI 宿主动态链接 glibc。TUI 应用的 musl 静态构建已经验证（见第 2 节）。
 - **校验文件和发布包同源。** 它能发现下载损坏，挡不住发布页本身被篡改。要挡住后者，需要在我们签名的目录里按版本写入 SHA-256，代价是上游每发一个版本，目录都要先更新。这是一个待定的决策。
 - **自带根证书在企业代理下会失败。** 代理用自签证书时需要读取系统证书，设置里要有对应选项。
 - **压缩包里的链接条目。** 原型遇到符号链接或硬链接直接报错。rg 的包里没有，正式实现要决定是支持还是拒绝。
@@ -123,12 +123,44 @@ GitHub Actions 在三台运行器上打包并运行了同一个应用（NSH 0.9.
 - 第一轮的测试没有加 `--release`，在 Linux 上用了 20 到 23 分钟：`nsh test` 又编译了一遍调试版宿主。加上之后，宿主复用打包时的构建，只要 3 到 8 秒。剩下的几分钟花在另一遍编译上：这一步在 `dev` 配置下编译了 176 个 crate，打包那一步用的是 NSH 自己的 `describe` 配置，两边的产物不共用。
 - 恢复缓存用 40 到 50 秒。之后 cargo 只重新编译应用自己的三个 crate（应用的 crate、`describe` 程序、宿主），打包在 Linux 上用 17 到 20 秒，在 Windows 上用 72 秒。
 
+### 降低 glibc 要求，以及 musl 构建
+
+工作流是 [tui-linux.yml](../.github/workflows/tui-linux.yml)，脚本在 [tui-linux](tui-linux)。每种包都放进 14 个发行版的容器，用 [ci-run.sh](tui-app/ci-run.sh) 跑一遍：tmux 里出首屏，键盘按下按钮，Ctrl+C 退出，退出码 0。x64 在 Ubuntu 26.04 的运行器上构建，arm64 在 Ubuntu 24.04 的运行器上构建。
+
+镜像按 C 库从旧到新：CentOS 7（glibc 2.17）、Amazon Linux 2（2.26）、AlmaLinux 8（2.28）、Debian 11 和 Ubuntu 20.04（2.31）、AlmaLinux 9 和 Amazon Linux 2023（2.34）、Ubuntu 22.04（2.35）、Debian 12（2.36）、openSUSE Leap 15.6（2.38）、Ubuntu 24.04（2.39）、Debian 13（2.41）、Fedora（2.44）、Alpine 3.21（musl）。
+
+| 包 | 要求 | 可执行文件（x64 / arm64） | 能运行的镜像 |
+|---|---|---|---|
+| 在运行器上直接打包，x64 | glibc 2.43 | 83.9 MB | 只有 Fedora |
+| 在运行器上直接打包，arm64 | glibc 2.39 | 80.5 MB | Ubuntu 24.04、Debian 13、Fedora |
+| 用 zig 对着 glibc 2.28 链接 | glibc 2.28 | 62.2 MB / 56.0 MB | AlmaLinux 8 起的 11 个 |
+| 用 zig 对着 glibc 2.17 链接 | glibc 2.17 | 62.2 MB / 56.0 MB | 全部 13 个 glibc 镜像 |
+| musl 静态构建 | 不依赖系统的 C 库 | 59.1 MB / 53.3 MB | 全部 14 个，包括 Alpine |
+
+**构建搬不进旧发行版。** NSH 0.9.0 的 `nsh` 工具自己要求 glibc 2.39，`nsh package --target tui` 只为本机构建，没有指定目标的选项。下面两种做法都把构建留在运行器上。
+
+**抬高要求的符号很少。** 直接打包的可执行文件里，版本高于 2.28 的符号在 arm64 上有 32 个，在 x64 上有 38 个：数学函数（`exp`、`log`、`pow`、`hypot`，x64 上还有 glibc 2.43 的 `acosf` 等 6 个）、glibc 2.34 并入 `libc` 的 pthread 函数、`fstat` 一类，以及 `gettid`、`pidfd_spawnp` 等几个新函数。对着 2.17 链接时没有报缺符号。
+
+**glibc 版：只换链接器。** [relink.sh](tui-linux/relink.sh) 设置 `CARGO_TARGET_<三元组>_LINKER`，指向 [zig-link.sh](tui-linux/zig-link.sh)，后者调用 `cargo-zigbuild zig cc -- -target <架构>-linux-gnu.<版本>`。NSH 启动的 cargo 继承环境变量，`nsh package` 照常跑完，产出完整的包和 `tar.gz`。链接出的文件加载 `libc`、`libm`、`libpthread`、`libdl`，不再加载 `libgcc_s`。用的是 zig 0.17.1 和 cargo-zigbuild 0.24.1，都用 pip 安装。
+
+- cargo 把链接器的路径算进重新编译的判断。换了链接器，第一次要全部重新编译：x64 用了 19 分钟，arm64 用了 13 分钟。恢复缓存后，链接一次 10 到 40 秒，整个作业 3 到 3.5 分钟。构建目录 2.6 GB，缓存压缩后约 670 MB。
+- 链接器脚本的路径要固定，glibc 版本从环境变量 `TOOLUP_GLIBC` 读。每个版本配一个脚本，就是每个版本一次完整编译。
+- cargo 不知道 `TOOLUP_GLIBC` 变了。换版本时，`relink.sh` 更新宿主 `main.rs` 的修改时间，让 cargo 重新链接。第一版脚本按文件名删除可执行文件，没有生效，四个版本得到的是同一个文件。工作流现在打印每个文件的 SHA-256。
+- C 代码（QuickJS、Oniguruma、zstd、ring）仍由系统的 gcc 对着运行器的 glibc 头文件编译，只有最后的链接走 zig。以后某个依赖用到新头文件才有的符号，链接会报错。备选做法是和 musl 版一样用 `cargo zigbuild --target <架构>-unknown-linux-gnu.2.17`，让 zig 也编译 C 代码，没有试。
+- 对着旧版 glibc 链接的文件比直接打包的小 22 到 25 MB，原因没有查。
+
+**musl 版：对 NSH 生成的工作区直接跑 cargo。** [musl.sh](tui-linux/musl.sh) 先要一次正常的 `nsh package`，它生成宿主的 Cargo 工作区（`.nsh/rust-describe/tui`）和包里的 `nsh/` 目录。然后脚本跑 NSH 那条构建命令的 musl 版：`cargo zigbuild --manifest-path <工作区>/Cargo.toml -p <宿主包名> --release --target <架构>-unknown-linux-musl`，把得到的可执行文件换进包目录的副本。包里的可执行文件就是 cargo 编出的宿主，CI 用 `cmp` 确认两者逐字节相同，所以可以这样换。
+
+- 产物静态链接。编译约 378 个 crate，x64 用了 12.5 分钟，arm64 用了 10.3 分钟。
+- 构建目录 5.1 GB（含本机的 glibc 构建），缓存压缩后约 1270 MB。仓库现在有 7 份缓存，共约 6.7 GB，上限是 10 GB。
+- NSH 生成的 `tar.gz` 里还是 glibc 版，发布流程要自己重新压缩。NSH 读环境变量 `CARGO` 来找 cargo（源码 `rust_app.rs`），用一个包装脚本也许能让 `nsh package` 直接产出 musl 版，没有试。
+
 ### 对设计的影响
 
 - **体积。** macOS 上可执行文件 73 MB，压缩后 24 MB；去掉符号表是 51.6 MB，压缩后 21.5 MB。Linux 上是 80 到 84 MB，压缩后 28 MB。NSH 的 TUI crate 固定带上了编辑器、富文本、语法高亮、图表和终端组件，应用这一侧裁不掉。对一个要装到远程服务器上的终端工具，这个体积偏大。
 - **表格会接管 Tab。** 焦点进入 `DataTable` 后，Tab 和方向键在单元格之间移动，按 Escape 才离开。Toolup 的主界面以表格为主，快捷键要按这个行为设计。应用自己的快捷键优先级高于这些默认行为。
 - **Rust 侧的同步调用会拖慢首屏。** 原型同步执行 6 次 `--version`。正式实现里，检测要放进异步任务，界面先出来再填数据。
-- **Linux 版依赖 glibc，要求的版本跟着构建机走。** 在 Ubuntu 26.04 上打包的可执行文件要求 glibc 2.43，在 Ubuntu 24.04 上打包的要求 2.39，NSH 预编译的宿主也要求 2.39。Ubuntu 22.04（2.35）、Debian 12（2.36）、RHEL 9（2.34）都低于这个版本，Alpine（musl）上直接起不来。远程开发机常常比 Ubuntu 24.04 旧，所以发布包要在更旧的发行版上构建，构建机的 glibc 版本就是支持的下限。musl 版本要在 Alpine 里构建，NSH 能否在 musl 上编译还没有验证。
+- **Linux 发布包在 GitHub 的运行器上构建，不需要旧发行版的构建机。** 直接打包的可执行文件要求的 glibc 跟着构建机走（Ubuntu 26.04 上 2.43，Ubuntu 24.04 上 2.39），远程开发机常常比这旧。用 zig 对着 glibc 2.17 链接后，同一个包在 CentOS 7 到 Fedora 的 13 个镜像上都能运行。musl 静态构建在 Alpine 上运行，也在这 13 个镜像上运行。建议两个都出：glibc 版给主流发行版，musl 版给 Alpine，安装脚本按系统的 C 库选包。每个架构因此多一次完整编译和一份缓存。只出 musl 版可以少一次构建，但 musl 的内存分配器和域名解析与 glibc 不同，性能和企业网络下的表现没有量过。
 - **每个平台各自构建，首次构建慢。** 发布流程要在 macOS、Linux、Windows 的 x64 和 arm64 上各打包一次。NSH 要从源码编译它的全部 crate：首次构建在本机（macOS arm64）约 2.5 分钟，在 GitHub 的 Linux 运行器上 12 到 18 分钟，在 Windows 运行器上 21 到 35 分钟。CI 要缓存构建目录：每个平台约 4 GB，压缩后约 1 GB，GitHub 每个仓库的缓存上限是 10 GB。恢复缓存后，整个作业在 Linux 上约 1.5 分钟，在 Windows 上 3 分钟。
 - **测试加 `--release`。** `nsh test --target tui` 默认再编译一遍调试版宿主。加上 `--release`，它复用打包时编译的宿主：Linux 运行器上这一步从 20 多分钟降到 6 到 9 分钟，本机在打包之后跑只要 15 秒。
 - **每次运行留一个日志文件。** 宿主在系统临时目录写 `nsh-tui-host-<进程号>.log`，原型的两次运行留下两个空文件。正式版要指定日志位置并清理。
@@ -136,7 +168,7 @@ GitHub Actions 在三台运行器上打包并运行了同一个应用（NSH 0.9.
 ### 没有覆盖
 
 - Windows 控制台里的画面。CI 只确认了程序能启动并保持运行。Windows arm64 没有跑。
-- 在旧发行版上构建（降低 glibc 要求）和 musl 构建。
+- 旧 glibc 和 musl 上只跑了启动、一次按键和退出。联网（TLS、域名解析）和性能没有验证。zig 和 cargo-zigbuild 的版本没有固定。
 - 真实的终端模拟器（Terminal.app、iTerm2、Windows Terminal）和 SSH 会话。
 - 中文和其他宽字符的显示。
 - 应用怎样读取命令行参数。`toolup list --json` 这类子命令要和 TUI 共用一个可执行文件，文档说宿主把命令行留给应用，没有验证。
