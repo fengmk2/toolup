@@ -89,3 +89,83 @@ jobs:
         run: |
           # shellcheck disable=SC2086  # one argument per image
           sh ../tui-linux/distros.sh "out/Toolup Proto" toolupproto $IMAGES
+
+  relinked:
+    name: Linked against an older glibc (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    defaults:
+      run:
+        shell: bash
+        working-directory: prototypes/tui-app
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      # glibc versions to link against: RHEL 7, RHEL 8, Ubuntu 20.04 and Debian 11, RHEL 9.
+      GLIBC_VERSIONS: 2.17 2.28 2.31 2.34
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Restore the build cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            prototypes/tui-app/.nsh
+            prototypes/tui-app/target
+          key: tui-${{ matrix.os }}-nsh-${{ env.NSH_VERSION }}-${{ hashFiles('prototypes/tui-app/nsh.json', 'prototypes/tui-app/nsh.lock', 'prototypes/tui-app/ext/**/Cargo.toml') }}
+          restore-keys: tui-${{ matrix.os }}-nsh-${{ env.NSH_VERSION }}-
+
+      - name: Install NSH
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # cargo-zigbuild wraps zig as a linker for Rust; its Python package brings zig along.
+      - name: Install zig and cargo-zigbuild
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/pip" install --quiet cargo-zigbuild ziglang
+          echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/zig/bin/cargo-zigbuild" --version
+          "$RUNNER_TEMP/zig/bin/python3" -m ziglang version
+
+      - name: Package for the terminal
+        timeout-minutes: 30
+        run: |
+          nsh package . --target tui -o out -v
+          find target .nsh -type f -name 'nsh-app-*-tui-host' -exec ls -l {} +
+
+      - name: Link against each glibc version
+        run: |
+          for version in $GLIBC_VERSIONS; do
+            echo "::group::glibc $version"
+            if sh ../tui-linux/relink.sh "$version" "out-$version" > "relink-$version.log" 2>&1; then
+              exe="out-$version/Toolup Proto/toolupproto"
+              echo "glibc $version: linked, asks for $(objdump -T "$exe" | grep -o 'GLIBC_[0-9.]*' | sort -V | uniq | tail -1), $(stat -c %s "$exe") bytes"
+              tail -4 "relink-$version.log"
+            else
+              echo "glibc $version: failed"
+              grep -n -i -E 'error|undefined|unsupported|unrecognized|cannot find' "relink-$version.log" | head -30
+              echo "--- last lines"
+              tail -25 "relink-$version.log"
+              rm -rf "out-$version"
+            fi
+            echo "::endgroup::"
+          done
+          ls -d out-* 2>/dev/null || echo "no version linked"
+
+      - name: Run each on other distributions
+        run: |
+          for version in $GLIBC_VERSIONS; do
+            [ -d "out-$version" ] || continue
+            echo "=== linked against glibc $version"
+            # shellcheck disable=SC2086  # one argument per image
+            sh ../tui-linux/distros.sh "out-$version/Toolup Proto" toolupproto $IMAGES
+          done
