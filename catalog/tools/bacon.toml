@@ -1,0 +1,22 @@
+format = 1
+id = "bacon"
+name = "bacon"
+homepage = "https://dystroy.org/bacon/"
+category = "build"
+bins = ["bacon"]
+
+[description]
+en = "Background code checker for Rust"
+zh = "Rust 的后台代码检查工具"
+
+[[recipe]]
+platforms = ["macos", "linux", "windows"]
+source = "cargo"
+package = "bacon"
+locked = true
+requires = ["rustup"]
+docs = "https://dystroy.org/bacon/#installation"
+
+[recipe.reason]
+en = "cargo install --locked is the install method in bacon's documentation."
+zh = "cargo install --locked 是 bacon 文档给出的安装方式。"

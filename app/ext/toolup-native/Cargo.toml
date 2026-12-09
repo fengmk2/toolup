@@ -1,0 +1,13 @@
+[package]
+name = "toolup-native"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# NSH builds this crate inside a workspace it generates.
+[workspace]
+
+[dependencies]
+nsh-core = "0.9.0"
+serde_json = "1.0.157"
+toolup-core = { path = "../../../crates/toolup-core" }

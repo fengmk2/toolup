@@ -1,0 +1,325 @@
+//! Scans a machine built in a temporary directory: fake executables that print a version, laid
+//! out the way Homebrew, cargo, uv, npm and install scripts lay theirs out.
+#![cfg(unix)]
+
+use std::collections::BTreeMap;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+
+use toolup_core::machine::Arch;
+use toolup_core::scan::{Instance, Standing};
+use toolup_core::{Catalog, Machine, Platform, Report, SourceKind, scan};
+
+/// Writes an executable that prints `output`.
+fn executable(path: &Path, output: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, format!("#!/bin/sh\ncat <<'END'\n{output}\nEND\n")).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn link(target: &Path, at: &Path) {
+    std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+    symlink(target, at).unwrap();
+}
+
+fn write(path: &Path, text: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+/// A Homebrew formula in the Cellar, with its executables linked into `bin`.
+fn formula(brew: &Path, name: &str, keg: &str, bins: &[&str], requested: bool) {
+    let dir = brew.join("Cellar").join(name).join(keg);
+    write(
+        &dir.join("INSTALL_RECEIPT.json"),
+        &format!(r#"{{"installed_on_request": {requested}}}"#),
+    );
+    link(&dir, &brew.join("opt").join(name));
+    for bin in bins {
+        executable(
+            &dir.join("bin").join(bin),
+            &format!("{bin} from the Cellar"),
+        );
+        link(&dir.join("bin").join(bin), &brew.join("bin").join(bin));
+    }
+}
+
+struct Fixture {
+    _root: tempfile::TempDir,
+    home: PathBuf,
+    brew: PathBuf,
+    report: Report,
+}
+
+fn fixture() -> Fixture {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    let brew = root.path().join("brew");
+    let elsewhere = root.path().join("opt/tools/bin");
+
+    // Install scripts: uv as a file, Claude Code as a link into its own data directory.
+    executable(&home.join(".local/bin/uv"), "uv 0.9.9 (abc 2026-11-20)");
+    executable(
+        &home.join(".local/share/claude/versions/2.1.337"),
+        "2.1.337 (Claude Code)",
+    );
+    link(
+        &home.join(".local/share/claude/versions/2.1.337"),
+        &home.join(".local/bin/claude"),
+    );
+
+    // uv tool: an environment with a receipt, linked into ~/.local/bin.
+    let environment = home.join(".local/share/uv/tools/pre-commit");
+    executable(&environment.join("bin/pre-commit"), "pre-commit, not asked");
+    write(
+        &environment.join("uv-receipt.toml"),
+        "[tool]\nrequirements = [{ name = \"pre-commit\" }]\nentrypoints = [{ name = \"pre-commit\", install-path = \"x\", from = \"pre-commit\" }]\n",
+    );
+    write(
+        &environment.join("lib/python3.13/site-packages/pre_commit-4.3.0.dist-info/METADATA"),
+        "",
+    );
+    link(
+        &environment.join("bin/pre-commit"),
+        &home.join(".local/bin/pre-commit"),
+    );
+
+    // cargo: its bin directory and its record of installs. rustup lives there too.
+    executable(&home.join(".cargo/bin/bacon"), "bacon, not asked");
+    executable(
+        &home.join(".cargo/bin/rustup"),
+        "rustup 1.29.3 (e4f3ad6f8 2026-10-28)",
+    );
+    write(
+        &home.join(".cargo/.crates2.json"),
+        r#"{"installs": {
+            "bacon 3.20.1 (registry+https://github.com/rust-lang/crates.io-index)": {"bins": ["bacon"]},
+            "cargo-deny 0.19.0 (registry+https://github.com/rust-lang/crates.io-index)": {"bins": ["cargo-deny"]}
+        }}"#,
+    );
+
+    // Homebrew: ripgrep as a dependency, uv a second time, one formula outside the catalog, and
+    // a formula that is installed and not linked.
+    formula(&brew, "ripgrep", "15.1.0", &["rg"], false);
+    formula(&brew, "uv", "0.9.8_1", &["uv", "uvx"], true);
+    formula(&brew, "wget", "1.25.0", &["wget"], true);
+    formula(&brew, "pcre2", "10.47", &[], false);
+    formula(&brew, "jq", "1.8.2", &[], true);
+    executable(&brew.join("Cellar/jq/1.8.2/bin/jq"), "jq-1.8.2");
+
+    // npm: a global package under the prefix that Homebrew's node uses, and npm itself.
+    let package = brew.join("lib/node_modules/@google/gemini-cli");
+    write(
+        &package.join("package.json"),
+        r#"{"name": "@google/gemini-cli", "version": "0.20.0"}"#,
+    );
+    executable(&package.join("dist/index.js"), "gemini, not asked");
+    link(&package.join("dist/index.js"), &brew.join("bin/gemini"));
+    executable(
+        &brew.join("bin/npm"),
+        r#"{"dependencies": {"npm": {"version": "11.21.3"}, "@google/gemini-cli": {"version": "0.20.0"}, "typescript": {"version": "5.9.3"}}}"#,
+    );
+
+    // A version manager keeps node. Its entry on PATH links to the manager's own executable.
+    executable(&brew.join("bin/vp"), "v26.14.0");
+    link(
+        &brew.join("bin/vp"),
+        &home.join(".local/share/vite-plus/bin/node"),
+    );
+
+    // Something nobody can place.
+    executable(&elsewhere.join("git"), "git version 2.50.1 (Apple Git-155)");
+
+    let machine = Machine {
+        platform: Platform::Macos,
+        arch: Arch::Arm64,
+        home: home.clone(),
+        path: vec![
+            home.join(".local/share/vite-plus/bin"),
+            home.join(".local/bin"),
+            home.join(".cargo/bin"),
+            brew.join("bin"),
+            elsewhere,
+        ],
+        pathext: Vec::new(),
+        env: BTreeMap::from([("HOMEBREW_PREFIX".to_string(), brew.display().to_string())]),
+    };
+    let report = scan(Catalog::builtin(), &machine);
+    Fixture {
+        _root: root,
+        home,
+        brew,
+        report,
+    }
+}
+
+fn instances<'a>(report: &'a Report, id: &str) -> &'a [Instance] {
+    &report
+        .tools
+        .iter()
+        .find(|tool| tool.id == id)
+        .unwrap_or_else(|| panic!("{id} was not found"))
+        .instances
+}
+
+/// (source, package, version, standing, active)
+type Summary<'a> = (SourceKind, Option<&'a str>, Option<&'a str>, Standing, bool);
+
+fn summary<'a>(report: &'a Report, id: &str) -> Vec<Summary<'a>> {
+    instances(report, id)
+        .iter()
+        .map(|i| {
+            (
+                i.source,
+                i.package.as_deref(),
+                i.version.as_deref(),
+                i.standing,
+                i.active,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn finds_the_tools_and_where_each_came_from() {
+    let fixture = fixture();
+    let report = &fixture.report;
+    let found: Vec<&str> = report.tools.iter().map(|tool| tool.id.as_str()).collect();
+    assert_eq!(
+        found,
+        [
+            "bacon",
+            "claude-code",
+            "gemini-cli",
+            "git",
+            "jq",
+            "node",
+            "pre-commit",
+            "ripgrep",
+            "rustup",
+            "uv"
+        ]
+    );
+
+    use SourceKind::*;
+    use Standing::*;
+    // The install script's uv comes first on PATH. Homebrew's is shadowed.
+    assert_eq!(
+        summary(report, "uv"),
+        [
+            (Script, None, Some("0.9.9"), Recommended, true),
+            (Homebrew, Some("uv"), Some("0.9.8"), OtherSource, false)
+        ]
+    );
+    assert_eq!(
+        summary(report, "claude-code"),
+        [(Script, None, Some("2.1.337"), Recommended, true)]
+    );
+    assert_eq!(
+        summary(report, "rustup"),
+        [(Script, None, Some("1.29.3"), Recommended, true)]
+    );
+    // These versions come from the package managers' records: the fake executables print none.
+    assert_eq!(
+        summary(report, "ripgrep"),
+        [(Homebrew, Some("ripgrep"), Some("15.1.0"), Recommended, true)]
+    );
+    assert_eq!(
+        summary(report, "bacon"),
+        [(Cargo, Some("bacon"), Some("3.20.1"), Recommended, true)]
+    );
+    assert_eq!(
+        summary(report, "pre-commit"),
+        [(Uv, Some("pre-commit"), Some("4.3.0"), Recommended, true)]
+    );
+    assert_eq!(
+        summary(report, "gemini-cli"),
+        [(
+            Npm,
+            Some("@google/gemini-cli"),
+            Some("0.20.0"),
+            Recommended,
+            true
+        )]
+    );
+    assert_eq!(
+        summary(report, "git"),
+        [(Unknown, None, Some("2.50.1"), ReadOnly, true)]
+    );
+}
+
+#[test]
+fn a_version_manager_owns_what_its_directory_links() {
+    let fixture = fixture();
+    let node = &instances(&fixture.report, "node")[0];
+    assert_eq!(
+        (node.source, node.manager.as_deref()),
+        (SourceKind::Manager, Some("vp"))
+    );
+    assert_eq!(
+        (node.standing, node.version.as_deref()),
+        (Standing::ReadOnly, Some("26.14.0"))
+    );
+    assert_eq!(
+        node.path.as_deref(),
+        Some(
+            fixture
+                .home
+                .join(".local/share/vite-plus/bin/node")
+                .as_path()
+        )
+    );
+    assert_eq!(
+        node.real_path,
+        Some(fixture.brew.join("bin/vp").canonicalize().unwrap())
+    );
+}
+
+#[test]
+fn a_package_that_is_not_on_path_is_still_listed() {
+    let fixture = fixture();
+    let jq = &instances(&fixture.report, "jq")[0];
+    assert_eq!(
+        (jq.source, jq.version.as_deref(), jq.path.as_ref()),
+        (SourceKind::Homebrew, Some("1.8.2"), None)
+    );
+    assert_eq!((jq.active, jq.standing), (false, Standing::Recommended));
+}
+
+#[test]
+fn lists_what_the_user_installed_outside_the_catalog() {
+    let fixture = fixture();
+    let others: Vec<(SourceKind, &str, Option<&str>)> = fixture
+        .report
+        .others
+        .iter()
+        .map(|other| (other.source, other.name.as_str(), other.version.as_deref()))
+        .collect();
+    // Not pcre2: it came in as a dependency.
+    assert_eq!(
+        others,
+        [
+            (SourceKind::Homebrew, "wget", Some("1.25.0")),
+            (SourceKind::Npm, "typescript", Some("5.9.3")),
+            (SourceKind::Cargo, "cargo-deny", Some("0.19.0")),
+        ]
+    );
+}
+
+#[test]
+fn the_report_serializes_for_the_interface() {
+    let fixture = fixture();
+    let json = serde_json::to_value(&fixture.report).unwrap();
+    let uv = json["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["id"] == "uv")
+        .unwrap();
+    assert_eq!(uv["recipe_source"], "script");
+    assert_eq!(uv["category"], "package-managers");
+    assert_eq!(uv["instances"][1]["source"], "homebrew");
+    assert_eq!(uv["instances"][1]["standing"], "other-source");
+    assert_eq!(json["platform"], "macos");
+    assert_eq!(json["home"], fixture.home.display().to_string());
+}

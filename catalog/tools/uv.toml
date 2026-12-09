@@ -1,0 +1,36 @@
+format = 1
+id = "uv"
+name = "uv"
+homepage = "https://docs.astral.sh/uv/"
+category = "package-managers"
+bins = ["uv", "uvx"]
+
+[description]
+en = "Python package and project manager"
+zh = "Python 包和项目管理器"
+
+[[recipe]]
+platforms = ["macos", "linux"]
+source = "script"
+docs = "https://docs.astral.sh/uv/getting-started/installation/"
+install = [["sh", "-c", "curl -LsSf https://astral.sh/uv/install.sh | sh"]]
+update = [["uv", "self", "update"]]
+remove = ["~/.local/bin/uv", "~/.local/bin/uvx"]
+bin_dirs = ["~/.local/bin"]
+
+[recipe.reason]
+en = "The standalone installer is the first method in uv's documentation. It needs no administrator rights, and uv updates itself."
+zh = "独立安装脚本是 uv 文档列出的第一种方式，不需要管理员权限，uv 自己能更新。"
+
+[[recipe]]
+platforms = ["windows"]
+source = "script"
+docs = "https://docs.astral.sh/uv/getting-started/installation/"
+install = [["powershell", "-ExecutionPolicy", "ByPass", "-c", "irm https://astral.sh/uv/install.ps1 | iex"]]
+update = [["uv", "self", "update"]]
+remove = ['%USERPROFILE%\.local\bin\uv.exe', '%USERPROFILE%\.local\bin\uvx.exe', '%USERPROFILE%\.local\bin\uvw.exe']
+bin_dirs = ['%USERPROFILE%\.local\bin']
+
+[recipe.reason]
+en = "The standalone installer is the first method in uv's documentation. It needs no administrator rights, and uv updates itself."
+zh = "独立安装脚本是 uv 文档列出的第一种方式，不需要管理员权限，uv 自己能更新。"

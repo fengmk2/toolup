@@ -1,0 +1,140 @@
+_version: 2
+# Which of the catalog's two languages goes with the language shown.
+lang:
+  en: en
+  zh: zh
+installed:
+  title:
+    en: Installed
+    zh: 已安装
+  views:
+    en: Views
+    zh: 视图
+  summary:
+    en: "%{tools} tools, %{instances} installations, scanned in %{seconds} s"
+    zh: "%{tools} 个工具，%{instances} 个安装实例，扫描用时 %{seconds} 秒"
+  scanning:
+    en: Scanning this machine…
+    zh: 正在扫描本机…
+  failed:
+    en: "The scan failed: %{error}"
+    zh: "扫描失败：%{error}"
+  rescan:
+    en: Rescan
+    zh: 重新扫描
+  search:
+    en: Search by name
+    zh: 按名称搜索
+  empty:
+    en: No tools match.
+    zh: 没有符合条件的工具。
+  pick:
+    en: Select a tool to see where it is installed.
+    zh: 选一个工具，查看它装在哪里。
+view:
+  all:
+    en: "All %{count}"
+    zh: "全部 %{count}"
+  other_source:
+    en: "Other source %{count}"
+    zh: "非推荐渠道 %{count}"
+  several:
+    en: "Several installations %{count}"
+    zh: "多个实例 %{count}"
+  outside:
+    en: "Outside the catalog %{count}"
+    zh: "目录外 %{count}"
+column:
+  tool:
+    en: Tool
+    zh: 工具
+  version:
+    en: Version
+    zh: 当前版本
+  source:
+    en: Source
+    zh: 渠道
+  note:
+    en: Note
+    zh: 标记
+  path:
+    en: Path
+    zh: 路径
+  package:
+    en: Package
+    zh: 包名
+source:
+  script:
+    en: Official script
+    zh: 官方脚本
+  direct:
+    en: Official binary
+    zh: 官方二进制
+  homebrew:
+    en: Homebrew
+    zh: Homebrew
+  winget:
+    en: WinGet
+    zh: WinGet
+  scoop:
+    en: Scoop
+    zh: Scoop
+  npm:
+    en: npm
+    zh: npm
+  cargo:
+    en: cargo
+    zh: cargo
+  uv:
+    en: uv
+    zh: uv
+  manager:
+    en: Version manager
+    zh: 版本管理器
+  system:
+    en: System
+    zh: 系统自带
+  unknown:
+    en: Unknown
+    zh: 未知
+note:
+  other_source:
+    en: Other source
+    zh: 非推荐渠道
+  read_only:
+    en: Read-only
+    zh: 只读
+  more:
+    en: "+%{count} more"
+    zh: "另有 %{count} 个"
+  separator:
+    en: ", "
+    zh: "，"
+detail:
+  installations:
+    en: Installations
+    zh: 安装实例
+  active:
+    en: on PATH
+    zh: 生效
+  shadowed:
+    en: shadowed
+    zh: 被遮住
+  not_on_path:
+    en: not on PATH
+    zh: 不在 PATH 上
+  recipe:
+    en: "Toolup's install method here: %{source}"
+    zh: "Toolup 在本平台的装法：%{source}"
+  no_recipe:
+    en: Toolup has no install method for this tool on this platform yet.
+    zh: Toolup 在本平台还没有这个工具的装法。
+  newer_app:
+    en: This install method needs a newer version of Toolup.
+    zh: 这个装法需要更新版本的 Toolup。
+  docs:
+    en: Official documentation
+    zh: 官方文档
+  homepage:
+    en: Homepage
+    zh: 主页

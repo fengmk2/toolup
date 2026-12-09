@@ -1,0 +1,19 @@
+format = 1
+id = "node"
+name = "Node.js"
+homepage = "https://nodejs.org/"
+category = "runtimes"
+bins = ["node", "npm", "npx"]
+
+[description]
+en = "JavaScript runtime"
+zh = "JavaScript 运行时"
+
+[[recipe]]
+platforms = ["macos", "linux", "windows"]
+source = "unsupported"
+docs = "https://nodejs.org/en/download"
+
+[recipe.reason]
+en = "Node.js has several official install methods. The recipe is not decided yet."
+zh = "Node.js 的官方装法有多种，配方还没有定。"

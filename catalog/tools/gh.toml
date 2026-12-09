@@ -1,0 +1,50 @@
+format = 1
+id = "gh"
+name = "GitHub CLI"
+homepage = "https://cli.github.com/"
+category = "vcs"
+bins = ["gh"]
+
+[description]
+en = "GitHub on the command line"
+zh = "命令行里的 GitHub"
+
+[[recipe]]
+platforms = ["macos"]
+source = "homebrew"
+package = "gh"
+docs = "https://github.com/cli/cli#installation"
+
+[recipe.reason]
+en = "The project's documentation lists Homebrew for macOS."
+zh = "官方文档把 Homebrew 列为 macOS 上的安装方式。"
+
+[[recipe]]
+platforms = ["linux"]
+source = "direct"
+repo = "cli/cli"
+tag = "v{version}"
+asset = "gh_{version}_linux_{arch}.tar.gz"
+checksum = "gh_{version}_checksums.txt"
+docs = "https://github.com/cli/cli#installation"
+
+[recipe.arch]
+x64 = "amd64"
+arm64 = "arm64"
+
+[recipe.bins]
+gh = "gh_{version}_linux_{arch}/bin/gh"
+
+[recipe.reason]
+en = "The official apt and dnf repositories need administrator rights. The precompiled binaries from the same releases do not."
+zh = "官方的 apt 和 dnf 仓库需要管理员权限，同一批发布里的预编译二进制不需要。"
+
+[[recipe]]
+platforms = ["windows"]
+source = "winget"
+package = "GitHub.cli"
+docs = "https://github.com/cli/cli#installation"
+
+[recipe.reason]
+en = "The WinGet package downloads the project's own release, and WinGet ships with Windows. Its default installer is a machine-wide MSI, which asks for elevation."
+zh = "WinGet 里的包下载的是项目自己的发布文件，WinGet 随 Windows 提供。默认的安装器是机器范围的 MSI，会请求提权。"

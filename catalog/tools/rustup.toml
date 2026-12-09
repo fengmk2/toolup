@@ -1,0 +1,32 @@
+format = 1
+id = "rustup"
+name = "rustup"
+homepage = "https://rustup.rs/"
+category = "runtimes"
+bins = ["rustup"]
+
+[description]
+en = "Installer and version manager for the Rust toolchain"
+zh = "Rust 工具链的安装器和版本管理器"
+
+[[recipe]]
+platforms = ["macos", "linux"]
+source = "script"
+docs = "https://rust-lang.github.io/rustup/installation/index.html"
+install = [["sh", "-c", "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y"]]
+update = [["rustup", "self", "update"]]
+uninstall = [["rustup", "self", "uninstall", "-y"]]
+bin_dirs = ["~/.cargo/bin"]
+
+[recipe.reason]
+en = "rustup-init is the way the Rust project installs Rust. It needs no administrator rights and removes itself with one command."
+zh = "rustup-init 是 Rust 项目自己的安装方式，不需要管理员权限，一条命令就能卸载。"
+
+[[recipe]]
+platforms = ["windows"]
+source = "unsupported"
+docs = "https://rustup.rs/"
+
+[recipe.reason]
+en = "On Windows, Rust also needs the Visual Studio C++ build tools. The recipe is not decided yet."
+zh = "Windows 上 Rust 还需要 Visual Studio 的 C++ 生成工具，配方还没有定。"

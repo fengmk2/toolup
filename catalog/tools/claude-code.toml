@@ -1,0 +1,36 @@
+format = 1
+id = "claude-code"
+name = "Claude Code"
+homepage = "https://github.com/anthropics/claude-code"
+category = "ai"
+bins = ["claude"]
+
+[description]
+en = "Anthropic's coding agent for the terminal"
+zh = "Anthropic 的终端编码助手"
+
+[[recipe]]
+platforms = ["macos", "linux"]
+source = "script"
+docs = "https://code.claude.com/docs/en/setup"
+install = [["sh", "-c", "curl -fsSL https://claude.ai/install.sh | bash"]]
+update = [["claude", "update"]]
+remove = ["~/.local/bin/claude", "~/.local/share/claude"]
+bin_dirs = ["~/.local/bin"]
+
+[recipe.reason]
+en = "The native installer is the recommended method. Installing through npm is deprecated."
+zh = "原生安装脚本是官方推荐的方式，npm 安装已被标为弃用。"
+
+[[recipe]]
+platforms = ["windows"]
+source = "script"
+docs = "https://code.claude.com/docs/en/setup"
+install = [["powershell", "-NoProfile", "-Command", "irm https://claude.ai/install.ps1 | iex"]]
+update = [["claude", "update"]]
+remove = ['%USERPROFILE%\.local\bin\claude.exe', '%USERPROFILE%\.local\share\claude']
+bin_dirs = ['%USERPROFILE%\.local\bin']
+
+[recipe.reason]
+en = "The native installer is the recommended method. Installing through npm is deprecated."
+zh = "原生安装脚本是官方推荐的方式，npm 安装已被标为弃用。"

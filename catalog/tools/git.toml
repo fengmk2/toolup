@@ -1,0 +1,19 @@
+format = 1
+id = "git"
+name = "Git"
+homepage = "https://git-scm.com/"
+category = "vcs"
+bins = ["git"]
+
+[description]
+en = "Distributed version control system"
+zh = "分布式版本控制系统"
+
+[[recipe]]
+platforms = ["macos", "linux", "windows"]
+source = "unsupported"
+docs = "https://git-scm.com/downloads"
+
+[recipe.reason]
+en = "Git has several official install methods. The recipe is not decided yet."
+zh = "Git 的官方装法有多种，配方还没有定。"

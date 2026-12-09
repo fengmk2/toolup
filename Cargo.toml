@@ -1,0 +1,6 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+# The prototypes and the crates.io placeholder are packages of their own. NSH builds the app's
+# crate in a workspace it generates.
+exclude = ["prototypes", "placeholder", "app"]

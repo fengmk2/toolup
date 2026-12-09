@@ -1,0 +1,49 @@
+format = 1
+id = "pnpm"
+name = "pnpm"
+homepage = "https://pnpm.io/"
+category = "package-managers"
+bins = ["pnpm"]
+
+[description]
+en = "Fast, disk space efficient package manager for JavaScript"
+zh = "快速、节省磁盘空间的 JavaScript 包管理器"
+
+[[recipe]]
+platforms = ["macos"]
+source = "script"
+docs = "https://pnpm.io/installation"
+install = [["sh", "-c", "curl -fsSL https://get.pnpm.io/install.sh | sh -"]]
+update = [["pnpm", "self-update"]]
+remove = ["~/Library/pnpm"]
+bin_dirs = ["~/Library/pnpm", "~/Library/pnpm/bin"]
+
+[recipe.reason]
+en = "The standalone script installs pnpm without Node.js, and pnpm updates itself."
+zh = "独立脚本不需要先装 Node.js，pnpm 自己能更新。"
+
+[[recipe]]
+platforms = ["linux"]
+source = "script"
+docs = "https://pnpm.io/installation"
+install = [["sh", "-c", "curl -fsSL https://get.pnpm.io/install.sh | sh -"]]
+update = [["pnpm", "self-update"]]
+remove = ["~/.local/share/pnpm"]
+bin_dirs = ["~/.local/share/pnpm", "~/.local/share/pnpm/bin"]
+
+[recipe.reason]
+en = "The standalone script installs pnpm without Node.js, and pnpm updates itself."
+zh = "独立脚本不需要先装 Node.js，pnpm 自己能更新。"
+
+[[recipe]]
+platforms = ["windows"]
+source = "script"
+docs = "https://pnpm.io/installation"
+install = [["powershell", "-NoProfile", "-Command", "Invoke-WebRequest https://get.pnpm.io/install.ps1 -UseBasicParsing | Invoke-Expression"]]
+update = [["pnpm", "self-update"]]
+remove = ['%LOCALAPPDATA%\pnpm']
+bin_dirs = ['%LOCALAPPDATA%\pnpm', '%LOCALAPPDATA%\pnpm\bin']
+
+[recipe.reason]
+en = "The standalone script installs pnpm without Node.js, and pnpm updates itself."
+zh = "独立脚本不需要先装 Node.js，pnpm 自己能更新。"

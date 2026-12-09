@@ -1,0 +1,21 @@
+format = 1
+id = "pre-commit"
+name = "pre-commit"
+homepage = "https://pre-commit.com/"
+category = "vcs"
+bins = ["pre-commit"]
+
+[description]
+en = "Framework for managing Git pre-commit hooks"
+zh = "管理 Git pre-commit 钩子的框架"
+
+[[recipe]]
+platforms = ["macos", "linux", "windows"]
+source = "uv"
+package = "pre-commit"
+requires = ["uv"]
+docs = "https://pre-commit.com/#install"
+
+[recipe.reason]
+en = "pre-commit ships as a PyPI package and its documentation installs it with pip. uv tool puts it in an environment of its own, with no administrator rights and no system Python."
+zh = "pre-commit 以 PyPI 包发布，官方文档用 pip 安装。uv tool 把它装进独立的环境，不需要管理员权限，也不依赖系统的 Python。"

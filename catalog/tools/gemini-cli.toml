@@ -1,0 +1,21 @@
+format = 1
+id = "gemini-cli"
+name = "Gemini CLI"
+homepage = "https://github.com/google-gemini/gemini-cli"
+category = "ai"
+bins = ["gemini"]
+
+[description]
+en = "Google's coding agent for the terminal"
+zh = "Google 的终端编码助手"
+
+[[recipe]]
+platforms = ["macos", "linux", "windows"]
+source = "npm"
+package = "@google/gemini-cli"
+requires = ["node"]
+docs = "https://github.com/google-gemini/gemini-cli#readme"
+
+[recipe.reason]
+en = "A global npm install is the first install method in the README, and the same on all three platforms."
+zh = "npm 全局安装是 README 列出的第一种安装方式，三个平台一致。"

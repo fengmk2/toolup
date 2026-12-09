@@ -1,0 +1,47 @@
+format = 1
+id = "jq"
+name = "jq"
+homepage = "https://jqlang.org/"
+category = "modern-unix"
+bins = ["jq"]
+
+[description]
+en = "Command-line JSON processor"
+zh = "命令行 JSON 处理器"
+
+[[recipe]]
+platforms = ["macos"]
+source = "homebrew"
+package = "jq"
+docs = "https://jqlang.org/download/"
+
+[recipe.reason]
+en = "The project's documentation lists Homebrew for macOS."
+zh = "官方文档把 Homebrew 列为 macOS 上的安装方式。"
+
+[[recipe]]
+platforms = ["linux"]
+source = "direct"
+repo = "jqlang/jq"
+tag = "jq-{version}"
+asset = "jq-linux-{arch}"
+checksum = "sha256sum.txt"
+docs = "https://jqlang.org/download/"
+
+[recipe.arch]
+x64 = "amd64"
+arm64 = "arm64"
+
+[recipe.reason]
+en = "The project publishes static Linux binaries. Installing one needs no administrator rights and no package manager."
+zh = "项目发布静态链接的 Linux 二进制，直装不需要管理员权限，也不依赖包管理器。"
+
+[[recipe]]
+platforms = ["windows"]
+source = "winget"
+package = "jqlang.jq"
+docs = "https://jqlang.org/download/"
+
+[recipe.reason]
+en = "The WinGet package downloads the project's own release and is portable, so it needs no administrator rights. WinGet ships with Windows."
+zh = "WinGet 里的包下载的是项目自己的发布文件，是免安装包，不需要管理员权限。WinGet 随 Windows 提供。"

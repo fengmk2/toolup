@@ -1,0 +1,50 @@
+format = 1
+id = "ripgrep"
+name = "ripgrep"
+homepage = "https://github.com/BurntSushi/ripgrep"
+category = "modern-unix"
+bins = ["rg"]
+
+[description]
+en = "Line-oriented search tool that respects .gitignore"
+zh = "按行搜索的工具，默认遵守 .gitignore"
+
+[[recipe]]
+platforms = ["macos"]
+source = "homebrew"
+package = "ripgrep"
+docs = "https://github.com/BurntSushi/ripgrep#installation"
+
+[recipe.reason]
+en = "The project's documentation lists Homebrew for macOS."
+zh = "官方文档把 Homebrew 列为 macOS 上的安装方式。"
+
+[[recipe]]
+platforms = ["linux"]
+source = "direct"
+repo = "BurntSushi/ripgrep"
+tag = "{version}"
+asset = "ripgrep-{version}-{arch}-unknown-linux-musl.tar.gz"
+checksum = "{asset}.sha256"
+docs = "https://github.com/BurntSushi/ripgrep#installation"
+
+[recipe.arch]
+x64 = "x86_64"
+arm64 = "aarch64"
+
+[recipe.bins]
+rg = "ripgrep-{version}-{arch}-unknown-linux-musl/rg"
+
+[recipe.reason]
+en = "The project publishes static Linux binaries. Installing one needs no administrator rights and no package manager."
+zh = "项目发布静态链接的 Linux 二进制，直装不需要管理员权限，也不依赖包管理器。"
+
+[[recipe]]
+platforms = ["windows"]
+source = "winget"
+package = "BurntSushi.ripgrep.MSVC"
+docs = "https://github.com/BurntSushi/ripgrep#installation"
+
+[recipe.reason]
+en = "The WinGet package downloads the project's own release and is portable, so it needs no administrator rights. WinGet ships with Windows."
+zh = "WinGet 里的包下载的是项目自己的发布文件，是免安装包，不需要管理员权限。WinGet 随 Windows 提供。"

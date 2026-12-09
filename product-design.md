@@ -1,6 +1,6 @@
 # Toolup：用户需求与产品设计 v1.0
 
-状态：v1 范围已定稿（2026-12-09），进入实现，第一步是第 10 节的三个原型。原型进展见 `prototypes/README.md`：直装已通过；TUI 打包在 macOS、Linux 和 Windows 上已通过，Windows 控制台里的画面还没有人看过，Linux 包的 glibc 要求可以降到 2.17，musl 静态构建可行；WinGet 读取走 COM 接口，Rust 原型在 Windows 11 arm64 和 Windows Server 2025 x64 上列出了已安装的包。全部决策记录在第 11 节。
+状态：v1 范围已定稿（2026-12-09），进入实现，第一步是第 10 节的三个原型。原型进展见 `prototypes/README.md`：直装已通过；TUI 打包在 macOS、Linux 和 Windows 上已通过，Windows 控制台里的画面还没有人看过，Linux 包的 glibc 要求可以降到 2.17，musl 静态构建可行；WinGet 读取走 COM 接口，Rust 原型在 Windows 11 arm64 和 Windows Server 2025 x64 上列出了已安装的包。实现的第一个里程碑是只读的"已安装"页：目录格式和首批 14 个工具、核心库的目录加载与扫描、GUI 和 TUI 的页面，已在 macOS 上跑通（见 `README.md`）。全部决策记录在第 11 节。
 
 ## 1. 前提：nsh 是什么
 

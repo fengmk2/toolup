@@ -1,0 +1,287 @@
+//! What each package manager installed, read from its own records where it keeps any.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use crate::catalog::{Platform, SourceKind};
+use crate::machine::Machine;
+use crate::process;
+
+/// A package a package manager reports as installed.
+#[derive(Debug, Clone)]
+pub struct Package {
+    pub source: SourceKind,
+    pub name: String,
+    pub version: Option<String>,
+    pub bins: Vec<String>,
+    /// The user asked for it. False for a package that came in as a dependency.
+    pub requested: bool,
+}
+
+/// Where the sources keep their files on this machine.
+#[derive(Debug, Clone)]
+pub struct Layout {
+    /// Homebrew's `Cellar` directories.
+    pub cellars: Vec<PathBuf>,
+    pub cargo_home: PathBuf,
+    pub uv_tools: PathBuf,
+    /// Where Toolup keeps the binaries it installs itself.
+    pub toolup_data: PathBuf,
+}
+
+impl Layout {
+    pub fn of(machine: &Machine) -> Layout {
+        let windows = machine.platform == Platform::Windows;
+        let cellars = match machine.var("HOMEBREW_PREFIX") {
+            Some(prefix) => vec![PathBuf::from(prefix)],
+            None if windows => Vec::new(),
+            None => ["/opt/homebrew", "/usr/local", "/home/linuxbrew/.linuxbrew"]
+                .map(PathBuf::from)
+                .to_vec(),
+        };
+        let data = match machine.var("XDG_DATA_HOME") {
+            Some(data) if !windows => PathBuf::from(data),
+            _ => machine.home.join(".local/share"),
+        };
+        Layout {
+            cellars: cellars
+                .iter()
+                .map(|prefix| real(&prefix.join("Cellar")))
+                .filter(|cellar| cellar.is_dir())
+                .collect(),
+            cargo_home: real(
+                &machine
+                    .var("CARGO_HOME")
+                    .map_or_else(|| machine.home.join(".cargo"), PathBuf::from),
+            ),
+            uv_tools: real(&match machine.var("UV_TOOL_DIR") {
+                Some(dir) => PathBuf::from(dir),
+                None if windows => machine.expand("%APPDATA%").join("uv/tools"),
+                None => data.join("uv/tools"),
+            }),
+            toolup_data: real(&if windows {
+                machine.expand("%LOCALAPPDATA%").join("toolup")
+            } else {
+                machine.home.join(".local/share/toolup")
+            }),
+        }
+    }
+}
+
+/// `path` with its links resolved, or `path` itself when it does not exist.
+pub fn real(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// What Homebrew, cargo and uv installed, read from the records they keep on disk.
+pub fn records(layout: &Layout) -> Vec<Package> {
+    let mut packages = homebrew(layout);
+    packages.extend(cargo(layout));
+    packages.extend(uv(layout));
+    packages
+}
+
+/// Homebrew formulae, from the receipts in the Cellar.
+fn homebrew(layout: &Layout) -> Vec<Package> {
+    let mut packages = Vec::new();
+    for cellar in &layout.cellars {
+        for formula in subdirectories(cellar) {
+            let name = file_name(&formula);
+            // `opt/<formula>` links to the version in use. Older versions stay in the Cellar
+            // until `brew cleanup`.
+            let linked = cellar
+                .join("../opt")
+                .join(&name)
+                .canonicalize()
+                .ok()
+                .filter(|keg| keg.starts_with(&formula));
+            let Some(keg) = linked.or_else(|| subdirectories(&formula).pop()) else {
+                continue;
+            };
+            let receipt = std::fs::read_to_string(keg.join("INSTALL_RECEIPT.json")).ok();
+            let receipt: Option<serde_json::Value> =
+                receipt.and_then(|text| serde_json::from_str(&text).ok());
+            let requested = receipt
+                .is_none_or(|receipt| receipt["installed_on_request"].as_bool() != Some(false));
+            packages.push(Package {
+                source: SourceKind::Homebrew,
+                name,
+                version: Some(keg_version(&file_name(&keg))),
+                bins: file_names(&keg.join("bin")),
+                requested,
+            });
+        }
+    }
+    packages
+}
+
+/// A keg's directory name without Homebrew's revision: `0.9.8_1` is version `0.9.8`.
+pub fn keg_version(keg: &str) -> String {
+    match keg.rsplit_once('_') {
+        Some((version, revision))
+            if !revision.is_empty() && revision.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            version.to_string()
+        }
+        _ => keg.to_string(),
+    }
+}
+
+/// Crates installed with `cargo install`, from `.crates2.json`.
+fn cargo(layout: &Layout) -> Vec<Package> {
+    let Ok(text) = std::fs::read_to_string(layout.cargo_home.join(".crates2.json")) else {
+        return Vec::new();
+    };
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return Vec::new();
+    };
+    let Some(installs) = json["installs"].as_object() else {
+        return Vec::new();
+    };
+    installs
+        .iter()
+        .filter_map(|(key, install)| {
+            // The key is `name version (source)`.
+            let mut words = key.split_whitespace();
+            let (name, version) = (words.next()?, words.next()?);
+            let bins = install["bins"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|bin| bin.as_str());
+            Some(Package {
+                source: SourceKind::Cargo,
+                name: name.to_string(),
+                version: Some(version.to_string()),
+                bins: bins
+                    .map(|bin| bin.trim_end_matches(".exe").to_string())
+                    .collect(),
+                requested: true,
+            })
+        })
+        .collect()
+}
+
+/// Tools installed with `uv tool install`, from the receipt in each tool's environment.
+fn uv(layout: &Layout) -> Vec<Package> {
+    let mut packages = Vec::new();
+    for environment in subdirectories(&layout.uv_tools) {
+        let Ok(text) = std::fs::read_to_string(environment.join("uv-receipt.toml")) else {
+            continue;
+        };
+        let receipt: Option<toml::Table> = toml::from_str(&text).ok();
+        let entrypoints = receipt
+            .as_ref()
+            .and_then(|receipt| receipt.get("tool")?.get("entrypoints")?.as_array());
+        let name = file_name(&environment);
+        packages.push(Package {
+            source: SourceKind::Uv,
+            version: uv_version(&environment, &name),
+            name,
+            bins: entrypoints
+                .into_iter()
+                .flatten()
+                .filter_map(|entry| {
+                    Some(
+                        entry
+                            .get("name")?
+                            .as_str()?
+                            .trim_end_matches(".exe")
+                            .to_string(),
+                    )
+                })
+                .collect(),
+            requested: true,
+        });
+    }
+    packages
+}
+
+/// The version of the package `name` in a uv tool environment: the receipt does not record it,
+/// the package's `.dist-info` directory does.
+fn uv_version(environment: &Path, name: &str) -> Option<String> {
+    let normalized = name.to_ascii_lowercase().replace(['-', '.'], "_");
+    let mut site_packages = vec![environment.join("Lib/site-packages")];
+    site_packages.extend(
+        subdirectories(&environment.join("lib"))
+            .into_iter()
+            .map(|python| python.join("site-packages")),
+    );
+    site_packages
+        .iter()
+        .flat_map(|dir| file_names(dir))
+        .find_map(|entry| {
+            let (package, version) = entry.strip_suffix(".dist-info")?.rsplit_once('-')?;
+            (package.to_ascii_lowercase().replace(['-', '.'], "_") == normalized)
+                .then(|| version.to_string())
+        })
+}
+
+/// Global npm packages. npm keeps no record to read, so this asks npm.
+pub fn npm(machine: &Machine) -> Vec<Package> {
+    let Some(npm) = machine.find_all("npm").into_iter().next() else {
+        return Vec::new();
+    };
+    let args = ["ls", "-g", "--json", "--depth=0"].map(String::from);
+    let Some(output) = process::run(&npm, &args, Duration::from_secs(15)) else {
+        return Vec::new();
+    };
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(&output.stdout) else {
+        return Vec::new();
+    };
+    let Some(dependencies) = json["dependencies"].as_object() else {
+        return Vec::new();
+    };
+    dependencies
+        .iter()
+        // npm and corepack come with Node.js.
+        .filter(|(name, _)| !matches!(name.as_str(), "npm" | "corepack"))
+        .map(|(name, dependency)| Package {
+            source: SourceKind::Npm,
+            name: name.clone(),
+            version: dependency["version"].as_str().map(str::to_string),
+            bins: Vec::new(),
+            requested: true,
+        })
+        .collect()
+}
+
+fn subdirectories(dir: &Path) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|path| path.is_dir())
+        .collect();
+    found.sort();
+    found
+}
+
+fn file_names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .collect();
+    names.sort();
+    names
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::keg_version;
+
+    #[test]
+    fn a_keg_name_drops_the_revision() {
+        assert_eq!(keg_version("0.9.8_1"), "0.9.8");
+        assert_eq!(keg_version("15.1.0"), "15.1.0");
+        assert_eq!(keg_version("2.50.1_rc"), "2.50.1_rc");
+    }
+}

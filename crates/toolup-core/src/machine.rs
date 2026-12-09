@@ -1,0 +1,196 @@
+//! What the scan reads from the machine: its platform, the home directory, PATH and the
+//! environment. Tests build a `Machine` over a temporary directory.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::catalog::Platform;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Arch {
+    X64,
+    Arm64,
+}
+
+#[derive(Debug, Clone)]
+pub struct Machine {
+    pub platform: Platform,
+    pub arch: Arch,
+    pub home: PathBuf,
+    /// The directories of PATH, in order.
+    pub path: Vec<PathBuf>,
+    /// The extensions Windows tries for a command, lowercase, with the dot.
+    pub pathext: Vec<String>,
+    pub env: BTreeMap<String, String>,
+}
+
+impl Machine {
+    /// The machine this program runs on.
+    pub fn current() -> Machine {
+        let env: BTreeMap<String, String> = std::env::vars().collect();
+        let platform = Platform::current();
+        let home = env.get(if platform == Platform::Windows {
+            "USERPROFILE"
+        } else {
+            "HOME"
+        });
+        let pathext = env
+            .get("PATHEXT")
+            .map_or(".com;.exe;.bat;.cmd", String::as_str);
+        Machine {
+            platform,
+            arch: if cfg!(target_arch = "aarch64") {
+                Arch::Arm64
+            } else {
+                Arch::X64
+            },
+            home: home.map(PathBuf::from).unwrap_or_default(),
+            path: std::env::var_os("PATH")
+                .map(|path| std::env::split_paths(&path).collect())
+                .unwrap_or_default(),
+            pathext: pathext
+                .split(';')
+                .filter(|ext| !ext.is_empty())
+                .map(str::to_ascii_lowercase)
+                .collect(),
+            env,
+        }
+    }
+
+    pub fn var(&self, name: &str) -> Option<&str> {
+        self.env
+            .get(name)
+            .map(String::as_str)
+            .filter(|value| !value.is_empty())
+    }
+
+    /// Replaces a leading `~` with the home directory and `%NAME%` with that variable.
+    /// `%USERPROFILE%` is the home directory.
+    pub fn expand(&self, template: &str) -> PathBuf {
+        let home = self.home.to_string_lossy();
+        let mut text = match template.strip_prefix('~') {
+            Some(rest) if rest.is_empty() || rest.starts_with(['/', '\\']) => {
+                format!("{home}{rest}")
+            }
+            _ => template.to_string(),
+        };
+        while let Some(start) = text.find('%') {
+            let Some(length) = text[start + 1..].find('%') else {
+                break;
+            };
+            let name = &text[start + 1..start + 1 + length];
+            let value = match name {
+                "USERPROFILE" => home.to_string(),
+                _ => self.var(name).unwrap_or_default().to_string(),
+            };
+            text.replace_range(start..start + length + 2, &value);
+        }
+        PathBuf::from(text)
+    }
+
+    /// Every place on PATH that has the executable `bin`, in PATH order.
+    pub fn find_all(&self, bin: &str) -> Vec<PathBuf> {
+        let mut found: Vec<PathBuf> = Vec::new();
+        for dir in &self.path {
+            let candidate = self.executable_in(dir, bin);
+            if let Some(path) = candidate
+                && !found.contains(&path)
+            {
+                found.push(path);
+            }
+        }
+        found
+    }
+
+    /// The executable `bin` in `dir`, if it is there.
+    pub fn executable_in(&self, dir: &Path, bin: &str) -> Option<PathBuf> {
+        if self.platform != Platform::Windows {
+            let path = dir.join(bin);
+            return is_executable(&path).then_some(path);
+        }
+        // The files in WindowsApps with no content point to the Microsoft Store: `python.exe`
+        // there opens the Store when Python is not installed.
+        let store_aliases =
+            dir.ends_with("Microsoft/WindowsApps") || dir.ends_with("Microsoft\\WindowsApps");
+        self.pathext
+            .iter()
+            .map(|ext| dir.join(format!("{bin}{ext}")))
+            .find(|path| {
+                path.metadata().is_ok_and(|metadata| {
+                    metadata.is_file() && !(store_aliases && metadata.len() == 0)
+                })
+            })
+    }
+}
+
+#[cfg(unix)]
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.metadata()
+        .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn is_executable(path: &Path) -> bool {
+    path.is_file()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn machine(platform: Platform) -> Machine {
+        Machine {
+            platform,
+            arch: Arch::Arm64,
+            home: PathBuf::from("/home/ada"),
+            path: Vec::new(),
+            pathext: vec![".exe".to_string(), ".cmd".to_string()],
+            env: BTreeMap::from([(
+                "LOCALAPPDATA".to_string(),
+                "C:/Users/ada/AppData/Local".to_string(),
+            )]),
+        }
+    }
+
+    #[test]
+    fn expands_the_home_directory_and_variables() {
+        let machine = machine(Platform::Linux);
+        assert_eq!(
+            machine.expand("~/.local/bin"),
+            PathBuf::from("/home/ada/.local/bin")
+        );
+        assert_eq!(machine.expand("~"), PathBuf::from("/home/ada"));
+        assert_eq!(machine.expand("~user/bin"), PathBuf::from("~user/bin"));
+        assert_eq!(
+            machine.expand("%USERPROFILE%/.local/bin"),
+            PathBuf::from("/home/ada/.local/bin")
+        );
+        assert_eq!(
+            machine.expand("%LOCALAPPDATA%/pnpm"),
+            PathBuf::from("C:/Users/ada/AppData/Local/pnpm")
+        );
+        assert_eq!(machine.expand("%MISSING%/x"), PathBuf::from("/x"));
+    }
+
+    #[test]
+    fn windows_tries_the_extensions_and_skips_store_aliases() {
+        let root = tempfile::tempdir().unwrap();
+        let bin = root.path().join("bin");
+        let apps = root.path().join("Microsoft/WindowsApps");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&apps).unwrap();
+        std::fs::write(bin.join("pnpm.cmd"), "@echo off").unwrap();
+        std::fs::write(apps.join("python.exe"), "").unwrap();
+        std::fs::write(apps.join("winget.exe"), "MZ").unwrap();
+
+        let mut machine = machine(Platform::Windows);
+        machine.path = vec![apps.clone(), bin.clone()];
+        assert_eq!(machine.find_all("pnpm"), [bin.join("pnpm.cmd")]);
+        assert_eq!(machine.find_all("python"), Vec::<PathBuf>::new());
+        assert_eq!(machine.find_all("winget"), [apps.join("winget.exe")]);
+    }
+}
