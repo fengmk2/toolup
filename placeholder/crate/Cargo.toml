@@ -1,0 +1,7 @@
+[package]
+name = "toolup"
+version = "0.0.1"
+edition = "2021"
+description = "Placeholder for the toolup CLI. Work in progress."
+license = "MIT"
+readme = "README.md"

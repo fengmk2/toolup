@@ -1,0 +1,222 @@
+name: Prototypes
+
+# Runs the three prototypes on the systems the first runs did not cover (see prototypes/README.md).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "prototypes/**"
+      - ".github/workflows/prototypes.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prototypes-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NSH_VERSION: v0.9.0
+
+jobs:
+  direct-install:
+    name: Direct install (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    defaults:
+      run:
+        working-directory: prototypes/direct-install
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Unit tests
+        run: cargo test --locked
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Install, update, list
+        run: |
+          set -eux
+          bin=target/release/toolup-proto-direct-install
+          root="$RUNNER_TEMP/toolup-root"
+          uname -m
+          $bin host
+          $bin latest rg jq
+          $bin install rg jq --root "$root"
+          "$root/bin/rg" --version
+          "$root/bin/jq" --version
+          $bin install jq --version 1.7.1 --root "$root"
+          test "$("$root/bin/jq" --version)" = "jq-1.7.1"
+          $bin install jq --root "$root"
+          test "$("$root/bin/jq" --version)" != "jq-1.7.1"
+          $bin list --root "$root"
+
+      - name: The same files on musl (Alpine)
+        continue-on-error: true
+        run: docker run --rm -v "$RUNNER_TEMP/toolup-root:/t:ro" alpine:3.21 sh -c 'uname -m && /t/bin/rg --version | head -1 && /t/bin/jq --version'
+
+      - name: Uninstall leaves nothing behind
+        run: |
+          set -eux
+          root="$RUNNER_TEMP/toolup-root"
+          target/release/toolup-proto-direct-install uninstall rg jq --root "$root"
+          test -z "$(find "$root" -type f ! -name installed.json)"
+          test -z "$(find "$root" -type l)"
+          cat "$root/data/installed.json"
+
+  tui:
+    name: TUI package (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest]
+    defaults:
+      run:
+        shell: bash
+        working-directory: prototypes/tui-app
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install NSH
+        if: runner.os != 'Windows'
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install NSH (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          irm https://nsh.dev/install.ps1 | iex
+          "$env:LOCALAPPDATA\nsh\bin" >> $env:GITHUB_PATH
+
+      - name: Versions
+        run: |
+          nsh --version
+          rustc --version
+          cargo --version
+
+      - name: Package for the terminal
+        run: nsh package . --target tui -o out
+
+      - name: What the package holds
+        run: |
+          find out -maxdepth 3 -exec ls -ld {} +
+          du -sh out/* || true
+
+      - name: How the executable is linked (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          exe="out/Toolup Proto/toolupproto"
+          file "$exe"
+          ldd "$exe" || true
+
+      - name: Run it in a terminal (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          command -v tmux >/dev/null || sudo apt-get install -y -q tmux
+          sh ci-run.sh "out/Toolup Proto/toolupproto"
+
+      - name: Does it start on musl (Alpine)
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        run: |
+          # "not found" means the executable needs glibc; a terminal error means it ran.
+          timeout 20 docker run --rm -v "$PWD/out/Toolup Proto:/app:ro" alpine:3.21 /app/toolupproto 2>&1 | head -5 || true
+
+      - name: How NSH's prebuilt terminal host is linked (Linux)
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        run: |
+          nsh component add tui
+          find "$HOME/.nsh" -type f -name 'nsh-tui-host*' | while read -r host; do
+            echo "--- $host"
+            file "$host"
+            ldd "$host" || true
+          done
+
+      - name: Run it in a console (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./ci-run.ps1 "out\Toolup Proto\toolupproto.exe"
+
+      - name: Tests through the terminal host
+        if: always()
+        run: nsh test --target tui < /dev/null
+
+      - name: Keep the package
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: tui-${{ matrix.os }}
+          path: prototypes/tui-app/out/*.tar.gz
+          if-no-files-found: warn
+          retention-days: 7
+
+  winget:
+    name: WinGet read (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    steps:
+      - uses: actions/checkout@v7
+
+      # The probe itself installs nothing. These two steps put the module on the runner so the
+      # probe can time it in both shells.
+      - name: Install Microsoft.WinGet.Client (Windows PowerShell 5.1)
+        shell: powershell
+        continue-on-error: true
+        run: |
+          Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Scope CurrentUser -Force
+          Install-Module Microsoft.WinGet.Client -Scope CurrentUser -Force -AllowClobber
+          Get-Module -ListAvailable Microsoft.WinGet.Client | Format-Table Name, Version, PowerShellVersion
+
+      - name: Install Microsoft.WinGet.Client (PowerShell 7)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          Install-Module Microsoft.WinGet.Client -Scope CurrentUser -Force -AllowClobber
+          Get-Module -ListAvailable Microsoft.WinGet.Client | Format-Table Name, Version, PowerShellVersion
+
+      - name: Probe (Windows PowerShell 5.1)
+        shell: powershell
+        continue-on-error: true
+        run: |
+          ./prototypes/winget-read/probe.ps1
+          exit 0
+
+      - name: Probe (PowerShell 7)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          ./prototypes/winget-read/probe.ps1
+          exit 0
+
+      - name: Reports
+        shell: pwsh
+        run: |
+          Get-ChildItem prototypes/winget-read -Filter 'winget-probe-*.json' | ForEach-Object {
+            Write-Host "=== $($_.Name)"
+            Get-Content $_.FullName
+          }
+
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: winget-${{ matrix.os }}
+          path: prototypes/winget-read/winget-probe-*.json
+          if-no-files-found: warn
+          retention-days: 7

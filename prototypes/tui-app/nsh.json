@@ -1,0 +1,11 @@
+{
+  "name": "Toolup Proto",
+  "id": "com.example.toolupproto",
+  "version": "1.0.0",
+  "build": 1,
+  "dependencies": {
+    "toolup-proto-native": {
+      "path": "ext/toolup-proto-native"
+    }
+  }
+}

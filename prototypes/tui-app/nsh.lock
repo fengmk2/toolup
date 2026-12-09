@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "packages": [
+    {
+      "name": "toolup-proto-native",
+      "version": "0.1.0",
+      "path": "ext/toolup-proto-native",
+      "module": "toolup-proto-native"
+    }
+  ]
+}
