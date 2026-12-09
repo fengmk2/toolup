@@ -6,3 +6,6 @@ publish = false
 
 [dependencies]
 windows-bindgen = "0.103.1"
+
+# Its own workspace: the crate above it is a separate package.
+[workspace]

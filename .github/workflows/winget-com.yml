@@ -20,24 +20,61 @@ concurrency:
 
 jobs:
   bindings:
-    name: Generate the bindings
+    name: Bindings are current
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
 
-      - name: Generate both styles
+      # Writes src/bindings.rs again from WinGet's metadata. A difference means the committed
+      # file was edited by hand or comes from another version.
+      - name: Generate again and compare
         working-directory: prototypes/winget-com
         run: |
-          mkdir -p out
-          OUT="$PWD/out/bindings.rs" sh gen.sh
-          OUT="$PWD/out/bindings-full.rs" sh gen.sh --full
-          wc -l -c out/*.rs
-          grep -o -h -E '\bwindows_[a-z_]+::' out/*.rs | sort | uniq -c
+          sh gen.sh
+          git diff --stat --exit-code -- src/bindings.rs
 
-      - name: Keep the bindings
+  list:
+    name: List packages (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: prototypes/winget-com
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Who runs this
+        run: |
+          $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+          $admin = ([Security.Principal.WindowsPrincipal] $identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+          "elevated: $admin"
+          "windows: $([Environment]::OSVersion.Version)"
+          rustc --version --verbose
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: List through COM
+        run: ./target/release/toolup-proto-winget-com.exe
+
+      # A second process: the COM server from the first run may still be up.
+      - name: List again
+        run: |
+          ./target/release/toolup-proto-winget-com.exe | Out-Null
+          $report = Get-Content (Get-ChildItem winget-com-*.json)[0] -Raw | ConvertFrom-Json
+          "activate $($report.activate.ms) ms, installed $($report.installed.ms) ms, with source $($report.withSource.ms) ms"
+
+      - name: Keep the report
+        if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: winget-com-bindings
-          path: prototypes/winget-com/out/*.rs
+          name: winget-com-${{ matrix.os }}
+          path: prototypes/winget-com/winget-com-*.json
+          if-no-files-found: warn
           retention-days: 7

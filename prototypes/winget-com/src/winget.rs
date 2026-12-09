@@ -1,0 +1,254 @@
+//! The calls to WinGet's COM server, and the report built from them.
+
+use std::time::Instant;
+
+use serde_json::{json, Value};
+use windows_collections::IVectorView;
+use windows_core::{Error, Interface, Result, RuntimeType, GUID, HSTRING};
+
+use crate::bindings::*;
+
+// Class ids of WinGet's out-of-process COM server, from winget-cli
+// `src/Microsoft.Management.Deployment/Public/ComClsids.h`. The types have constructors in the
+// bindings too (`PackageManager::new()`), but those only work inside a packaged app.
+const PACKAGE_MANAGER: GUID = GUID::from_u128(0xC53A4F16_787E_42A4_B304_29EFFB4BF597);
+const FIND_PACKAGES_OPTIONS: GUID = GUID::from_u128(0x572DED96_9C60_4526_8F92_EE7D91D38C1A);
+const CREATE_COMPOSITE_PACKAGE_CATALOG_OPTIONS: GUID =
+    GUID::from_u128(0x526534B8_7E46_47C8_8416_B1685C327D37);
+
+/// How many packages a step shows in full.
+const SAMPLE: usize = 8;
+
+/// Everything this prototype finds out, as JSON.
+pub fn report() -> Value {
+    let mut report = json!({ "arch": std::env::consts::ARCH });
+
+    // SAFETY: called once, before any other COM call on this thread.
+    let started = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED as u32) };
+    if let Err(error) = started.ok() {
+        report["activate"] = failure(&error);
+        return report;
+    }
+
+    let (manager, ms) = timed(|| create::<PackageManager>(&PACKAGE_MANAGER));
+    let manager = match manager {
+        Ok(manager) => {
+            report["activate"] = json!({ "ok": true, "ms": ms });
+            manager
+        }
+        Err(error) => {
+            report["activate"] = failure(&error);
+            return report;
+        }
+    };
+
+    // Added to the interface after its first version: an older WinGet answers with an error.
+    report["version"] = match manager.Version() {
+        Ok(version) => json!({ "ok": true, "value": text(&version) }),
+        Err(error) => failure(&error),
+    };
+    report["sources"] = step(|| sources(&manager));
+    report["installed"] = step(|| installed(&manager));
+    // Twice: the first connection may update the source's index over the network.
+    report["withSource"] = step(|| with_source(&manager, false));
+    report["withSourceAgain"] = step(|| with_source(&manager, false));
+    report["withSourceOffline"] = step(|| with_source(&manager, true));
+    report
+}
+
+/// Creates one of the COM server's objects.
+fn create<T: Interface>(class: &GUID) -> Result<T> {
+    // SAFETY: `class` points at a GUID for the length of the call; no outer object is passed.
+    unsafe { CoCreateInstance(class, None, CLSCTX_ALL as u32) }
+}
+
+/// The sources WinGet knows (`winget source list`), and how many agreements each asks for.
+fn sources(manager: &PackageManager) -> Result<Value> {
+    let mut list = Vec::new();
+    for reference in items(&manager.GetPackageCatalogs()?)? {
+        let info = reference.Info()?;
+        // Reading the agreements may ask the source's server for them.
+        let (agreements, ms) = timed(|| {
+            let mut labels = Vec::new();
+            for agreement in items(&reference.SourceAgreements()?)? {
+                labels.push(text(&agreement.Label()?));
+            }
+            Ok(labels)
+        });
+        list.push(json!({
+            "name": text(&info.Name()?),
+            "id": text(&info.Id()?),
+            "type": text(&info.Type()?),
+            "origin": match info.Origin()? {
+                PackageCatalogOrigin::Predefined => "predefined",
+                PackageCatalogOrigin::User => "user",
+                _ => "unknown",
+            },
+            "agreements": match agreements {
+                Ok(labels) => json!({ "ok": true, "count": labels.len(), "labels": labels, "ms": ms }),
+                Err(error) => failure(&error),
+            },
+        }));
+    }
+    Ok(json!({ "count": list.len(), "list": list }))
+}
+
+/// What is installed, from WinGet's local catalog alone: no source is asked.
+fn installed(manager: &PackageManager) -> Result<Value> {
+    let reference = manager.GetLocalPackageCatalog(LocalPackageCatalog::InstalledPackages)?;
+    find(&reference)
+}
+
+/// What is installed, matched against the `winget` source: each package gets the id it has in
+/// that source and whether the source has a newer version.
+///
+/// `offline` asks the source only for what it recorded about packages installed from it, which
+/// WinGet's interface says needs no network.
+fn with_source(manager: &PackageManager, offline: bool) -> Result<Value> {
+    // Only the community source: it asks for no agreement. The Microsoft Store source does, and
+    // this prototype accepts none.
+    let winget = manager.GetPredefinedPackageCatalog(PredefinedPackageCatalog::OpenWindowsCatalog)?;
+    if offline {
+        winget.SetInstalledPackageInformationOnly(true)?;
+    }
+    let options =
+        create::<CreateCompositePackageCatalogOptions>(&CREATE_COMPOSITE_PACKAGE_CATALOG_OPTIONS)?;
+    options.Catalogs()?.Append(&winget)?;
+    // Installed packages only, not everything the source offers.
+    options.SetCompositeSearchBehavior(CompositeSearchBehavior::LocalCatalogs)?;
+    find(&manager.CreateCompositePackageCatalog(&options)?)
+}
+
+/// Connects to a catalog, lists every package in it and reads each package's fields.
+fn find(reference: &PackageCatalogReference) -> Result<Value> {
+    let (connection, connect_ms) = timed(|| reference.Connect());
+    let connection = connection?;
+    let status = connection.Status()?;
+    if status != ConnectResultStatus::Ok {
+        return Ok(json!({
+            "ok": false,
+            "connect": match status {
+                ConnectResultStatus::CatalogError => "catalog error",
+                ConnectResultStatus::SourceAgreementsNotAccepted => "source agreements not accepted",
+                _ => "unknown",
+            },
+            "connectMs": connect_ms,
+        }));
+    }
+    let catalog = connection.PackageCatalog()?;
+
+    // No selector and no filter: every package.
+    let options = create::<FindPackagesOptions>(&FIND_PACKAGES_OPTIONS)?;
+    let (found, find_ms) = timed(|| catalog.FindPackages(&options));
+    let found = found?;
+    let status = found.Status()?;
+    if status != FindPackagesResultStatus::Ok {
+        return Ok(json!({ "ok": false, "find": status.0, "connectMs": connect_ms, "findMs": find_ms }));
+    }
+
+    let (packages, read_ms) = timed(|| {
+        let mut packages = Vec::new();
+        for found in items(&found.Matches()?)? {
+            packages.push(Package::read(&found.CatalogPackage()?)?);
+        }
+        Ok(packages)
+    });
+    let packages = packages?;
+
+    // Packages a source knows first: they are the ones Toolup can match to its catalog.
+    let known = packages.iter().filter(|package| package.source.is_some());
+    let unknown = packages.iter().filter(|package| package.source.is_none());
+    let sample: Vec<Value> = known.chain(unknown).take(SAMPLE).map(Package::json).collect();
+    Ok(json!({
+        "connectMs": connect_ms,
+        "findMs": find_ms,
+        "readMs": read_ms,
+        "count": packages.len(),
+        "withSource": packages.iter().filter(|package| package.source.is_some()).count(),
+        "updateAvailable": packages.iter().filter(|package| package.update).count(),
+        "sample": sample,
+    }))
+}
+
+/// One installed package, as Toolup would keep it.
+struct Package {
+    id: String,
+    name: String,
+    installed: Option<String>,
+    /// The version the source would install now.
+    available: Option<String>,
+    /// The source that knows this package.
+    source: Option<String>,
+    update: bool,
+}
+
+impl Package {
+    fn read(package: &CatalogPackage) -> Result<Self> {
+        // WinGet returns no object where a package has no such version. The bindings turn that
+        // into an error, which `.ok()` turns into `None`.
+        let installed = package.InstalledVersion().ok();
+        let available = package.DefaultInstallVersion().ok();
+        let source = available
+            .as_ref()
+            .and_then(|version| version.PackageCatalog().ok())
+            .and_then(|catalog| catalog.Info().ok())
+            .and_then(|info| info.Name().ok());
+        Ok(Self {
+            id: text(&package.Id()?),
+            name: text(&package.Name()?),
+            installed: installed.and_then(|version| version.Version().ok()).map(|v| text(&v)),
+            available: available.and_then(|version| version.Version().ok()).map(|v| text(&v)),
+            source: source.map(|name| text(&name)),
+            update: package.IsUpdateAvailable()?,
+        })
+    }
+
+    fn json(&self) -> Value {
+        json!({
+            "id": self.id,
+            "name": self.name,
+            "installed": self.installed,
+            "available": self.available,
+            "source": self.source,
+            "update": self.update,
+        })
+    }
+}
+
+/// Runs one part of the report. A failure becomes part of the report, and the next part still runs.
+fn step(run: impl FnOnce() -> Result<Value>) -> Value {
+    let (result, ms) = timed(run);
+    match result {
+        Ok(mut value) => {
+            if value.get("ok").is_none() {
+                value["ok"] = json!(true);
+            }
+            value["ms"] = json!(ms);
+            value
+        }
+        Err(error) => failure(&error),
+    }
+}
+
+fn timed<T>(run: impl FnOnce() -> Result<T>) -> (Result<T>, u64) {
+    let started = Instant::now();
+    let result = run();
+    (result, started.elapsed().as_millis() as u64)
+}
+
+fn failure(error: &Error) -> Value {
+    json!({
+        "ok": false,
+        "hresult": format!("0x{:08X}", error.code().0 as u32),
+        "message": error.message(),
+    })
+}
+
+fn text(value: &HSTRING) -> String {
+    value.to_string_lossy()
+}
+
+/// The elements of a WinRT list.
+fn items<T: RuntimeType + 'static>(list: &IVectorView<T>) -> Result<Vec<T>> {
+    (0..list.Size()?).map(|index| list.GetAt(index)).collect()
+}

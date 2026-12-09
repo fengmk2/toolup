@@ -9,8 +9,8 @@
 set -eu
 
 version="1.29.380"
-# SHA-256 of the package file. Empty: print the hash instead of checking it.
-sha256=""
+# SHA-256 of the package file.
+sha256="09656d66cf4f5d101ea4ed3fedb0733ca76fa224dfe6ad758be247903e9de696"
 
 here=$(cd "$(dirname "$0")" && pwd)
 out="${OUT:-$here/src/bindings.rs}"
@@ -26,9 +26,7 @@ if command -v sha256sum >/dev/null; then
 else
   actual=$(shasum -a 256 "$package" | cut -d' ' -f1)
 fi
-if [ -z "$sha256" ]; then
-  echo "package SHA-256: $actual (not checked)"
-elif [ "$actual" != "$sha256" ]; then
+if [ "$actual" != "$sha256" ]; then
   echo "package SHA-256 is $actual, expected $sha256" >&2
   exit 1
 fi
@@ -41,4 +39,4 @@ if [ -z "$winmd" ]; then
 fi
 echo "metadata: ${winmd#"$work/package/"} ($(wc -c < "$winmd" | tr -d ' ') bytes)"
 
-cargo run --quiet --manifest-path "$here/gen/Cargo.toml" -- "$winmd" "$out" "$@"
+cargo run --quiet --manifest-path "$here/gen/Cargo.toml" -- "$winmd" "$out"
