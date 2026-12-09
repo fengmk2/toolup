@@ -1,6 +1,6 @@
 # Toolup：用户需求与产品设计 v1.0
 
-状态：v1 范围已定稿（2026-12-09），进入实现，第一步是第 10 节的三个原型。原型进展见 `prototypes/README.md`：直装已通过；TUI 打包在 macOS、Linux 和 Windows 上已通过，Windows 控制台里的画面还没有人看过；WinGet 读取选定走 COM 接口，用 Rust 调用它的原型还没有做。全部决策记录在第 11 节。
+状态：v1 范围已定稿（2026-12-09），进入实现，第一步是第 10 节的三个原型。原型进展见 `prototypes/README.md`：直装已通过；TUI 打包在 macOS、Linux 和 Windows 上已通过，Windows 控制台里的画面还没有人看过；WinGet 读取走 COM 接口，Rust 原型在 Windows 11 arm64 和 Windows Server 2025 x64 上列出了已安装的包。全部决策记录在第 11 节。
 
 ## 1. 前提：nsh 是什么
 
@@ -369,8 +369,11 @@ NSH 的签名包机制（密钥、校验、撤销、防回滚）是为应用代�
 | GitHub API 匿名访问每小时 60 次，批量检查更新会触发限流 | 最新版本号通过发布页的 `releases/latest` 跳转获取，下载地址按规则拼出，全程不调用 API。直装原型已验证（2026-12-09，见 `prototypes/README.md`）。本地缓存和可选的 token 留给需要 API 的场景 |
 | 直装让我们和 aqua、mise 的核心能力重叠 | v1 只装最新稳定版，不做按项目切换和 shim。直装是配方的一种渠道，何时使用由 7.1 的规则决定 |
 | 各渠道的命令输出格式变化 | 优先解析结构化输出；每个渠道配一组基于真实输出样本的测试 |
-| `winget list` 没有 JSON 输出，表格输出受系统语言和列宽影响 | 走 WinGet 的 COM 接口 `Microsoft.Management.Deployment`，不解析命令行输出，不依赖 PowerShell 模块。探测脚本在两台 Windows 运行器上确认了接口能激活（2026-12-09，见 `prototypes/README.md`）；用 Rust 经它列出已安装的包还要再做一个原型 |
-| WinGet 的 `msstore` 源要求先接受协议，接受前 `winget list` 和 `winget export` 拒绝工作 | Toolup 不替用户接受协议。读取走 COM 接口；安装和更新如果走命令行，先把协议展示给用户 |
+| `winget list` 没有 JSON 输出，表格输出受系统语言和列宽影响 | 走 WinGet 的 COM 接口 `Microsoft.Management.Deployment`，不解析命令行输出，不依赖 PowerShell 模块。Rust 原型在 Windows 11 arm64（winget 1.29）和 Windows Server 2025 x64（winget 1.11）上列出了已安装的包：约 1 秒读完本地目录，对照 `winget` 源第一次约 5 秒，之后不到 1 秒（2026-12-09，见 `prototypes/README.md`） |
+| 调用 WinGet 的 COM 接口，要求 `Microsoft.Management.Deployment.winmd` 在可执行文件旁边。缺了它，对象能创建，取接口时报 `0x80073D54` | Windows 发布包带上这个文件（64 KB，MIT 许可，来自微软的 NuGet 包）。NSH 打包时能不能放进去还没有验证 |
+| App Installer 没有为当前用户注册完时，`winget` 命令不存在，COM 接口报 `0x80040154`（类未注册）。原型在 GitHub 的 Windows 11 运行器上遇到了 | Toolup 把这种状态和"没装 WinGet"区分开，给出微软文档里的修复命令（`Add-AppxPackage -RegisterByFamilyName`），或者经用户同意后代为运行 |
+| WinGet 的 `msstore` 源要求先接受协议，接受前 `winget list` 和 `winget export` 拒绝工作。COM 接口默认把协议当作已接受 | Toolup 不替用户接受协议：连接每个源之前把 `AcceptSourceAgreements` 设成 `false`。`winget` 源没有协议，v1 的配方只用它。要用 `msstore` 时，把条款展示给用户，由用户决定 |
+| 开着 UAC 的机器上，以管理员身份运行的进程可能创建不了 WinGet 的 COM 对象（微软自己的客户端为此另有一条通道）。原型的两台运行器上 UAC 没有拆分管理员的令牌，没有遇到 | 在真实的 Windows 11 开发机上验证。候选办法是用受限令牌起一个子进程去读，原型里这个子进程能正常读取 |
 | Windows 上经 `cmd.exe` 执行 `.cmd` shim 时参数转义出错 | 核心统一封装命令执行，参数始终走数组；为带空格和特殊字符的参数写测试 |
 | 未签名的 Windows 可执行文件触发 SmartScreen 警告，会调用安装程序的应用更容易被安全软件拦截 | 发布前取得代码签名证书或使用云签名服务 |
 | 渠道归属判断错误 | 归属不了就标"未知"，只读，不提供卸载 |

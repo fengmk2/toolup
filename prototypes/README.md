@@ -6,7 +6,7 @@
 |---|---|---|
 | 官方二进制直装 | [direct-install](direct-install) | macOS arm64、Linux x64、Linux arm64 跑通 |
 | TUI 打包 | [tui-app](tui-app) | macOS arm64、Linux x64、Linux arm64、Windows x64 跑通。Windows 控制台里的画面还没有人看过 |
-| WinGet 读取 | [winget-read](winget-read) | 探测脚本在两台 GitHub 的 Windows 运行器上跑过，读取方式有了结论 |
+| WinGet 读取 | [winget-read](winget-read)、[winget-com](winget-com) | 读取方式选定为 COM 接口。Rust 原型在 Windows 11 arm64 和 Windows Server 2025 x64 上列出了已安装的包 |
 
 ## 1. 官方二进制直装
 
@@ -143,7 +143,9 @@ GitHub Actions 在三台运行器上打包并运行了同一个应用（NSH 0.9.
 
 ## 3. WinGet 读取
 
-[probe.ps1](winget-read/probe.ps1) 是一个只读的探测脚本：它不安装东西，不接受任何协议。它依次尝试五种读取方式，写出一份 JSON 报告。
+两个原型。[probe.ps1](winget-read/probe.ps1) 是探测脚本，比较五种读取方式。[winget-com](winget-com) 是 Rust 程序，用选定的方式（COM 接口）列出已安装的包。两者都只读：不安装东西，不改源，不接受任何协议。
+
+### 探测脚本
 
 GitHub Actions 在两台运行器上各用 Windows PowerShell 5.1 和 PowerShell 7.6 运行了它。运行前，工作流在运行器上装了 `Microsoft.WinGet.Client` 模块 1.29.380。
 
@@ -153,21 +155,71 @@ GitHub Actions 在两台运行器上各用 Windows PowerShell 5.1 和 PowerShell
 | `winget list --output json` | 没有这个参数 | 没有这个参数 |
 | `winget export` | 被同一个协议挡住，导出 0 个包 | 同左 |
 | 模块的 `Get-WinGetPackage` | 两种 PowerShell 都成功：105 个包，48 个有来源，24 个有更新。5.1 用 7.6 秒，7.6 用 1.2 秒 | 两种 PowerShell 都失败，错误 `0x800706BA`（RPC 服务器不可用） |
-| 从普通进程激活 COM 接口 | 成功 | 成功 |
+| 按类 ID 创建 COM 对象 | 成功 | 成功 |
 
 `Get-WinGetPackage` 返回的字段：`Id`、`Name`、`InstalledVersion`、`Source`、`IsUpdateAvailable`、`AvailableVersions`。没有来源的程序，`Id` 形如 `ARP\Machine\Arm64\Mozilla Firefox`。
 
-### 结论
+表里最后一行只创建了对象，没有调用它。Rust 原型说明这不够：对象创建成功之后，还要拿得到它的接口。
+
+从探测得到的结论：
 
 - **不解析命令行输出。** `winget list` 没有 JSON 输出，新机器上会被源协议挡住，输出里还有进度条。
 - **模块对 PowerShell 版本的要求有了答案。** 1.29.380 在 Windows PowerShell 5.1 和 PowerShell 7.6 上都能用。
 - **模块不能当主路径。** 它要先从 PowerShell Gallery 安装，而且在 Windows Server 那台运行器上直接失败。那台机器的 winget 是 1.11.510，模块是 1.29.380，版本差距可能是原因，没有验证。
-- **走 COM 接口。** 模块是 COM 接口 `Microsoft.Management.Deployment` 的封装。两台机器上，普通进程都能激活它的 `PackageManager`。Toolup 的 Rust 核心直接调用这个接口，就不依赖 PowerShell 和模块。
-- **模块读取时没有要求接受源协议，命令行要求。** 安装和更新如果走命令行，Toolup 要把协议展示给用户，由用户决定是否接受。
+- **走 COM 接口。** 模块是 COM 接口 `Microsoft.Management.Deployment` 的封装。Toolup 的 Rust 核心直接调用这个接口，就不依赖 PowerShell 和模块。
+
+### 用 Rust 调用 COM 接口
+
+[winget-com](winget-com) 按类 ID 向 COM 要 WinGet 的 `PackageManager`，列出源和已安装的包，写出一份 JSON 报告。[工作流](../.github/workflows/winget-com.yml) 在同样两台运行器上编译并运行它。
+
+做法：
+
+- **绑定是生成的。** [gen.sh](winget-com/gen.sh) 用 `windows-bindgen` 0.103 从 WinGet 的元数据文件 `Microsoft.Management.Deployment.winmd` 生成 [bindings.rs](winget-com/src/bindings.rs)，约 7800 行。元数据文件来自微软的 NuGet 包 `Microsoft.WindowsPackageManager.ComInterop` 1.29.380（MIT 许可），脚本校验包的 SHA-256。工作流每次重新生成一遍，和提交的版本比对。crates.io 上没有现成的 WinGet 绑定。
+- **依赖小。** 调用接口只需要 `windows-core`、`windows-collections`、`windows-future`、`windows-reference`、`windows-time`（都是 0.101），没有用体积大的 `windows` crate。`windows-sys` 只服务于下面"普通权限"那一项试验。Release 构建在运行器上用 26 到 48 秒。
+- **调用顺序。** `CoCreateInstance` 创建 `PackageManager`，取本地目录或组合目录，`Connect`，再用不带条件的 `FindPackages` 列出全部包。
+
+结果（2026-12-09）：
+
+| | Windows 11 arm64（winget 1.29.380） | Windows Server 2025 x64（winget 1.11.510） |
+|---|---|---|
+| 运行器的初始状态 | 创建对象失败：`0x80040154`（类未注册） | 创建对象成功 |
+| 程序旁边没有元数据文件 | 没有走到这一步 | 取接口失败：`0x80073D54`，Windows 找不到接口的代理 |
+| 补上这两样之后 | 成功 | 成功 |
+| 创建对象 | 第一次 491 毫秒，之后 146 毫秒 | 第一次 469 毫秒，之后 141 到 171 毫秒 |
+| 只读本地目录 | 108 个包，0.9 到 1.3 秒 | 68 个包，0.7 到 0.8 秒 |
+| 对照 `winget` 源 | 104 个包，48 个有来源，24 个有更新。第一次 5.2 秒，之后 0.7 秒 | 68 个包，50 个有来源，22 个有更新。第一次 5.5 秒，之后 0.9 秒 |
+| 只问源里记录的安装信息（离线） | 108 个包，0 个有来源，0.5 秒 | 68 个包，0 个有来源，0.6 秒 |
+| `PackageManager.Version` | `1.29.380` | 失败：`0x80004002`，1.11 没有这个接口 |
+| 对照全部源，不接受协议 | 连接返回"协议未接受"，约 20 毫秒 | 同左，30 到 90 毫秒 |
+| 以管理员权限运行 | 成功 | 成功 |
+| 以普通权限运行 | 成功 | 成功 |
+
+Windows 11 上"48 个有来源、24 个有更新"和探测脚本里 PowerShell 模块读到的一致。相邻两次运行的包数会差 1（104 和 105，67 和 68），原因没有查。
+
+对照 `winget` 源之后，每个包有源里的 ID（`7zip.7zip`、`Git.Git`）、名称、已安装的版本、源里的最新版本、是否有更新。只读本地目录时，ID 形如 `ARP\Machine\X64\Git_is1`，没有来源和可用版本。
+
+### 两样必须补上的东西
+
+1. **元数据文件要放在程序旁边。** WinGet 的服务跑在另一个进程里，调用它的接口要经过代理。WinGet 源码仓库里的安装包清单没有为这些接口注册代理，Windows 靠 `Microsoft.Management.Deployment.winmd` 生成它们。实测 Windows 在程序所在的目录里找这个文件。没有这个文件，对象能创建，取 `PackageManager` 接口时报 `0x80073D54`；把文件放到可执行文件旁边就好了。文件 64 KB，MIT 许可。
+2. **App Installer 要为当前用户注册完。** Windows 11 那台运行器上，`Get-AppxPackage` 显示 App Installer 1.29.379 已安装、状态正常，可是用户的别名目录里没有 `winget.exe`，创建对象报 `0x80040154`。等 3 分半钟也没有变化。运行微软文档给的修复命令 `Add-AppxPackage -RegisterByFamilyName -MainPackage Microsoft.DesktopAppInstaller_8wekyb3d8bbwe`（25 秒）之后，两样都正常。
+
+探测脚本当时记下"Windows PowerShell 5.1 找不到 `winget`，PowerShell 7 能找到"，是第 2 条的同一个问题，和 PowerShell 的版本无关：5.1 的探测排在前面，它查 `winget` 时注册还没完成；轮到 PowerShell 7 时别名已经出现。中间成功过的只有 PowerShell 模块的调用，是不是它完成了注册，没有验证。
+
+### 对设计的影响
+
+- **Windows 上用 COM 接口读取。** 列出 100 个左右的包不到 1.5 秒。带来源和更新的对照，第一次约 5 秒（WinGet 要打开源的索引），之后不到 1 秒。
+- **分两步读。** 先读本地目录，快，不联网，得到"装了什么"。再对照 `winget` 源，得到源里的 ID 和更新。离线模式对不上来源，不用它。
+- **发布包带上 `Microsoft.Management.Deployment.winmd`**，放在 `toolup.exe` 旁边。
+- **两种失败分开处理。** `0x80040154`：App Installer 没有注册完，Toolup 给出修复命令，或者经用户同意后代为运行。`0x80073D54`：缺元数据文件，Toolup 自己的安装不完整。
+- **核心数据只用接口第一版的成员。** winget 1.11 上它们都能用。`Version` 这类后来加的成员在旧版上返回 `0x80004002`，Toolup 把它们当作可选。
+- **源协议要自己把关。** COM 接口默认把源的协议当作已接受：`AcceptSourceAgreements` 在两台机器上读到的都是 `true`，WinGet 的源码里默认值也是 `true`。PowerShell 模块 1.29.380 没有改这个默认值，所以它读取时不提示，上一版文档写的"模块读取时没有要求接受源协议"应当这样理解。Toolup 对每个源先设成 `false`。`winget` 源没有协议，照常连接。`msstore` 源有一条协议（Terms of Transaction），连接返回"协议未接受"。v1 的配方只用 `winget` 源；要用 `msstore` 时，Toolup 把 `SourceAgreements` 给出的条款展示给用户，用户接受后再设成 `true`。
+- **管理员权限在这两台机器上没有造成问题。** 运行器的每一步都以管理员权限运行。原型还用一个受限令牌（管理员组只用于拒绝，完整性级别为中）起子进程再跑一遍，结果相同。
 
 ### 没有覆盖
 
-- 用 Rust 经 COM 接口列出已安装的包。目前只验证了对象能创建，下一步要写这个原型。Windows Server 上模块的失败说明，那里的 COM 服务可能也列不出包。
+- 开着 UAC 的开发机上"以管理员身份运行"的进程。两台运行器上，UAC 没有拆分管理员的令牌，进程一直带着完整的管理员权限。微软自己的客户端在这种进程里遇到"类未注册"时会改走另一条通道（手动激活），说明直接创建对象在那里可能失败。原型里的受限令牌子进程是一个候选办法，没有在会失败的机器上试过。
 - 真实的 Windows 11 x64 开发机。GitHub 的运行器是服务器系统或 arm64，预装软件和普通开发机不同。
 - 非英文系统。两台运行器的界面语言都是 en-US。
-- Windows 11 arm64 上，Windows PowerShell 5.1 找不到 `winget` 命令，PowerShell 7 能找到（在 `%LOCALAPPDATA%\Microsoft\WindowsApps`）。原因没有查。Toolup 自己定位 winget 时要按完整路径找。
+- 安装、更新和卸载。原型只读。
+- NSH 打包的应用能不能把元数据文件放在可执行文件旁边。
+- 相邻两次运行包数差 1 的原因。
