@@ -23,8 +23,8 @@ env:
   NSH_VERSION: v0.9.0
   # Oldest to newest C library, then one without glibc.
   IMAGES: >-
-    almalinux:8 debian:11 ubuntu:20.04 almalinux:9 amazonlinux:2023 ubuntu:22.04 debian:12
-    opensuse/leap:15.6 ubuntu:24.04 debian:13 fedora:latest alpine:3.21
+    centos:7 amazonlinux:2 almalinux:8 debian:11 ubuntu:20.04 almalinux:9 amazonlinux:2023
+    ubuntu:22.04 debian:12 opensuse/leap:15.6 ubuntu:24.04 debian:13 fedora:latest alpine:3.21
 
 jobs:
   as-built:
@@ -105,8 +105,8 @@ jobs:
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
-      # glibc versions to link against: RHEL 7, RHEL 8, Ubuntu 20.04 and Debian 11, RHEL 9.
-      GLIBC_VERSIONS: 2.17 2.28 2.31 2.34
+      # glibc versions to link against: the oldest Rust supports (RHEL 7), and RHEL 8's.
+      GLIBC_VERSIONS: 2.17 2.28
     steps:
       - uses: actions/checkout@v7
 
@@ -138,7 +138,8 @@ jobs:
           "$RUNNER_TEMP/zig/bin/cargo-zigbuild" --version
           "$RUNNER_TEMP/zig/bin/python3" -m ziglang version
 
-      # The first version builds every crate, the others only link.
+      # Without a cache the first version builds every crate. The next one builds the host's
+      # own crate and links.
       - name: Link against each glibc version
         id: link
         timeout-minutes: 50
@@ -150,7 +151,8 @@ jobs:
               exe="out-$version/Toolup Proto/toolupproto"
               tail -5 "relink-$version.log"
               echo "::endgroup::"
-              echo "glibc $version: linked in $(( $(date +%s) - started )) s, $(grep -c -E '^\s*Compiling ' "relink-$version.log") crates compiled, asks for $(objdump -T "$exe" | grep -o 'GLIBC_[0-9.]*' | sort -V | uniq | tail -1), $(stat -c %s "$exe") bytes"
+              echo "glibc $version: linked in $(( $(date +%s) - started )) s, $(grep -c -E '^\s*Compiling ' "relink-$version.log") crates compiled, asks for $(objdump -T "$exe" | grep -o 'GLIBC_[0-9.]*' | sort -V | uniq | tail -1), $(stat -c %s "$exe") bytes, sha256 $(sha256sum "$exe" | cut -c1-12)"
+              echo "glibc $version: loads $(objdump -p "$exe" | awk '/NEEDED/ { printf "%s ", $2 }')"
             else
               grep -n -i -E 'error|undefined|unsupported|unrecognized|cannot find' "relink-$version.log" | head -40
               echo "--- last lines"
@@ -188,3 +190,100 @@ jobs:
             prototypes/tui-app/.nsh
             prototypes/tui-app/target
           key: ${{ steps.link.outcome == 'success' && steps.cache.outputs.cache-primary-key || format('{0}-partial-{1}', steps.cache.outputs.cache-primary-key, github.run_id) }}
+
+  musl:
+    name: Built for musl (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    defaults:
+      run:
+        shell: bash
+        working-directory: prototypes/tui-app
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v7
+
+      # Its own cache, else the Prototypes one: that holds the build for this machine, which
+      # `nsh package` needs before the musl build starts.
+      - name: Restore the build cache
+        id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            prototypes/tui-app/.nsh
+            prototypes/tui-app/target
+          key: tui-musl-${{ matrix.os }}-nsh-${{ env.NSH_VERSION }}-${{ hashFiles('prototypes/tui-app/nsh.json', 'prototypes/tui-app/nsh.lock', 'prototypes/tui-app/ext/**/Cargo.toml') }}
+          restore-keys: |
+            tui-musl-${{ matrix.os }}-nsh-${{ env.NSH_VERSION }}-
+            tui-${{ matrix.os }}-nsh-${{ env.NSH_VERSION }}-
+
+      - name: Install NSH
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install zig, cargo-zigbuild and the Rust musl target
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/pip" install --quiet cargo-zigbuild ziglang
+          echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
+          rustup target add "$(uname -m)-unknown-linux-musl"
+
+      - name: Package for the terminal
+        timeout-minutes: 30
+        run: |
+          nsh package . --target tui -o out -v
+          host=$(find target/release -maxdepth 1 -type f -name 'nsh-app-*-tui-host')
+          ls -l "$host" "out/Toolup Proto/toolupproto"
+          cmp "$host" "out/Toolup Proto/toolupproto" && echo "the packaged executable is the host as cargo built it"
+
+      - name: Build the host for musl
+        id: build
+        timeout-minutes: 45
+        run: |
+          started=$(date +%s)
+          if sh ../tui-linux/musl.sh "out/Toolup Proto" toolupproto out-musl > musl.log 2>&1; then
+            tail -5 musl.log
+            exe="out-musl/Toolup Proto/toolupproto"
+            echo "musl: built in $(( $(date +%s) - started )) s, $(grep -c -E '^\s*Compiling ' musl.log) crates compiled, $(stat -c %s "$exe") bytes"
+            file "$exe"
+            ldd "$exe" 2>&1 || true
+          else
+            grep -n -i -E 'error|undefined|unsupported|unrecognized|cannot find|not found' musl.log | head -60
+            echo "--- last lines"
+            tail -40 musl.log
+            echo "musl: failed after $(( $(date +%s) - started )) s, $(grep -c -E '^\s*Compiling ' musl.log) crates compiled"
+            exit 1
+          fi
+
+      - name: Run it on other distributions
+        env:
+          EXPECT_OK: alpine:3.21
+        run: |
+          # shellcheck disable=SC2086  # one argument per image
+          sh ../tui-linux/distros.sh "out-musl/Toolup Proto" toolupproto $IMAGES
+
+      - name: Size of the build output
+        if: always()
+        run: du -sh target target/*-unknown-linux-musl ~/.cargo/registry 2>/dev/null || true
+
+      - name: Save the build cache
+        if: ${{ always() && steps.cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            prototypes/tui-app/.nsh
+            prototypes/tui-app/target
+          key: ${{ steps.build.outcome == 'success' && steps.cache.outputs.cache-primary-key || format('{0}-partial-{1}', steps.cache.outputs.cache-primary-key, github.run_id) }}

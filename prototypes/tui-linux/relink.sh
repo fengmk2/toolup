@@ -5,8 +5,8 @@
 # so the build cannot move into an older distribution. This script leaves the build where it is
 # and swaps the linker for zig-link.sh.
 #
-# The first run builds every crate (cargo builds again when the linker changes). Later runs for
-# another glibc version only link.
+# The first run builds every crate (cargo builds again when the linker changes). Later runs
+# build the host's own small crate and link.
 #
 # Run it in the app's directory, with cargo-zigbuild and zig installed.
 #
@@ -22,8 +22,11 @@ case "$(uname -m)" in
     *) echo "unknown processor: $(uname -m)" >&2; exit 2 ;;
 esac
 
-# Cargo does not know the glibc version changed: it links again only when the executable is gone.
-find target .nsh -type f \( -name 'nsh-app-*-tui-host' -o -name 'nsh_app_*_tui_host-*' \) -delete 2>/dev/null || true
+# Cargo does not know the glibc version changed. A newer main.rs makes it build the host's own
+# crate again, and so link again. NSH writes main.rs only when its contents change.
+for main in .nsh/rust-describe/tui/tui-host/main.rs .nsh/rust/tui/tui-host/main.rs; do
+    [ -f "$main" ] && touch "$main"
+done
 
 # Cargo reads the linker for a target from CARGO_TARGET_<TRIPLE>_LINKER.
 env "CARGO_TARGET_${arch}_UNKNOWN_LINUX_GNU_LINKER=$here/zig-link.sh" "TOOLUP_GLIBC=$version" \
