@@ -5,7 +5,7 @@
 | 原型 | 目录 | 状态 |
 |---|---|---|
 | 官方二进制直装 | [direct-install](direct-install) | macOS arm64、Linux x64、Linux arm64 跑通 |
-| TUI 打包 | [tui-app](tui-app) | macOS arm64、Linux x64、Linux arm64 跑通。Windows x64 打包成功、程序能启动，细节待补 |
+| TUI 打包 | [tui-app](tui-app) | macOS arm64、Linux x64、Linux arm64、Windows x64 跑通。Windows 控制台里的画面还没有人看过 |
 | WinGet 读取 | [winget-read](winget-read) | 探测脚本在两台 GitHub 的 Windows 运行器上跑过，读取方式有了结论 |
 
 ## 1. 官方二进制直装
@@ -41,7 +41,7 @@ cargo run --release -- uninstall rg jq --root /tmp/toolup-proto
 | Ubuntu 24.04 arm64 容器（glibc，镜像里没有 CA 证书） | 用上一步编译的二进制跑安装 | 通过，HTTPS 用程序自带的根证书 |
 | Alpine 3.21 arm64 容器（musl） | 运行装好的 rg 和 jq | 通过 |
 | Alpine 3.21 x64、Debian bookworm x64 容器 | 运行装好的 x64 版 rg 和 jq | 通过。这两项在 arm64 主机上经 Docker 的指令翻译运行 |
-| Ubuntu 24.04 x64 和 arm64（GitHub Actions 的运行器，真实硬件架构） | 编译原型，跑完整流程，再把装好的文件放进 Alpine 容器运行 | 通过 |
+| Ubuntu 26.04 x64 和 Ubuntu 24.04 arm64（GitHub Actions 的运行器，真实硬件架构） | 编译原型，跑完整流程，再把装好的文件放进 Alpine 容器运行 | 通过 |
 
 rg 和 jq 的 Linux 发布包都是静态链接，同一个文件在 musl 和 glibc 发行版上都能运行。
 
@@ -102,33 +102,41 @@ brew        Homebrew 7.0.19-2-g1cb0bdd         /opt/homebrew/bin/brew
 
 ### Linux 和 Windows 上的结果
 
-GitHub Actions 在三台运行器上打包并运行了同一个应用（NSH 0.9.0，Rust 1.100.1）。工作流是 [prototypes.yml](../.github/workflows/prototypes.yml)。
+GitHub Actions 在三台运行器上打包并运行了同一个应用（NSH 0.9.0，Rust 1.100.1），跑了三轮：前两轮从零编译，第三轮恢复了第二轮存下的构建缓存。工作流是 [prototypes.yml](../.github/workflows/prototypes.yml)。
 
-| 项目 | Linux x64（Ubuntu 24.04） | Linux arm64（Ubuntu 24.04） | Windows x64（Windows Server 2025） |
+| 项目 | Linux x64（Ubuntu 26.04） | Linux arm64（Ubuntu 24.04） | Windows x64（Windows Server 2025） |
 |---|---|---|---|
-| `nsh package --target tui` | 成功，14.4 分钟，其中 12.4 分钟在编译宿主 | 成功，12.4 分钟，其中 10.7 分钟在编译宿主 | 成功，35.4 分钟 |
-| 可执行文件 | 83.9 MB，`tar.gz` 27.6 MB | 80.5 MB，`tar.gz` 28.3 MB | 没有拿到 |
-| 链接的库 | 动态链接 glibc：`libc.so.6`、`libm.so.6`、`libgcc_s.so.1` | 同左 | 没有拿到 |
+| `nsh package --target tui` | 成功，两轮分别 14.4 和 18.4 分钟 | 成功，两轮都是 12.4 分钟 | 成功，两轮分别 35.4 和 21.5 分钟 |
+| 可执行文件 | 83.9 MB，`tar.gz` 27.6 MB | 80.5 MB，`tar.gz` 28.3 MB | 67.4 MB，`tar.gz` 24.7 MB |
+| 链接 | 动态链接 glibc（`libc`、`libm`、`libgcc_s`），要求 glibc 2.43 | 同样的库，要求 glibc 2.39 | 没有查 |
+| 放进 Alpine 3.21 | 起不来：`exec /app/toolupproto: no such file or directory` | 同左 | 不适用 |
 | 在终端里运行 | 通过：tmux 里出首屏，键盘按下按钮，Ctrl+C 退出，退出码 0 | 通过，同左 | 程序在独立的控制台里启动，8 秒后仍在运行。CI 读不到画面 |
-| `nsh test --target tui` | 通过，22.8 分钟：它又编译了一遍调试版宿主 | 通过，20 分钟，原因同左 | 没有跑完 |
-| NSH 预编译的 TUI 宿主 | 动态链接 glibc，库同上 | 同左 | 没有查 |
+| `nsh test --target tui --release` | 通过，8.9 分钟 | 通过，6.1 分钟 | 通过，10.9 分钟 |
+| NSH 预编译的 TUI 宿主 | 动态链接 glibc，要求 glibc 2.39 | 同左 | 没有查 |
+| 构建目录 | 4.0 GB，缓存压缩后 984 MB | 4.0 GB，缓存压缩后 969 MB | 3.8 GB，缓存压缩后 998 MB |
+| 整个作业，从零编译 | 28.1 分钟 | 19.1 分钟 | 34.5 分钟 |
+| 整个作业，恢复缓存后 | 1.6 分钟 | 1.4 分钟 | 3.0 分钟 |
 
-Windows 那一列缺数据：测试步骤开始第二遍编译后，我们取消了那次运行，被取消的作业没有留下日志和打包产物。下一轮运行补上。
+三点说明：
+
+- 同一份代码，两轮的打包耗时差别很大（Windows 相差 14 分钟）。GitHub 的运行器之间有波动，单次耗时不能当基准。
+- 第一轮的测试没有加 `--release`，在 Linux 上用了 20 到 23 分钟：`nsh test` 又编译了一遍调试版宿主。加上之后，宿主复用打包时的构建，只要 3 到 8 秒。剩下的几分钟花在另一遍编译上：这一步在 `dev` 配置下编译了 176 个 crate，打包那一步用的是 NSH 自己的 `describe` 配置，两边的产物不共用。
+- 恢复缓存用 40 到 50 秒。之后 cargo 只重新编译应用自己的三个 crate（应用的 crate、`describe` 程序、宿主），打包在 Linux 上用 17 到 20 秒，在 Windows 上用 72 秒。
 
 ### 对设计的影响
 
 - **体积。** macOS 上可执行文件 73 MB，压缩后 24 MB；去掉符号表是 51.6 MB，压缩后 21.5 MB。Linux 上是 80 到 84 MB，压缩后 28 MB。NSH 的 TUI crate 固定带上了编辑器、富文本、语法高亮、图表和终端组件，应用这一侧裁不掉。对一个要装到远程服务器上的终端工具，这个体积偏大。
 - **表格会接管 Tab。** 焦点进入 `DataTable` 后，Tab 和方向键在单元格之间移动，按 Escape 才离开。Toolup 的主界面以表格为主，快捷键要按这个行为设计。应用自己的快捷键优先级高于这些默认行为。
 - **Rust 侧的同步调用会拖慢首屏。** 原型同步执行 6 次 `--version`。正式实现里，检测要放进异步任务，界面先出来再填数据。
-- **Linux 版依赖 glibc。** 在 Ubuntu 24.04 上打包出的可执行文件动态链接 glibc，NSH 预编译的宿主也一样。按这种链接方式，它在 Alpine 这类 musl 系统上起不来，在 glibc 比构建机旧的发行版上也可能起不来。发布用的构建机决定最低 glibc 版本。musl 版本要在 Alpine 里构建，NSH 能否在 musl 上编译还没有验证。
-- **每个平台各自构建，首次构建慢。** 发布流程要在 macOS、Linux、Windows 的 x64 和 arm64 上各打包一次。NSH 要从源码编译它的全部 crate：首次构建在本机（macOS arm64）约 2.5 分钟，在 GitHub 的 Linux 运行器上 12 到 14 分钟，在 Windows 运行器上 35 分钟。CI 要缓存构建目录。
-- **测试加 `--release`。** `nsh test --target tui` 默认再编译一遍调试版宿主，在 Linux 运行器上多花 20 分钟。加上 `--release`，它复用打包时编译的宿主：本机在打包之后跑，15 秒完成。
+- **Linux 版依赖 glibc，要求的版本跟着构建机走。** 在 Ubuntu 26.04 上打包的可执行文件要求 glibc 2.43，在 Ubuntu 24.04 上打包的要求 2.39，NSH 预编译的宿主也要求 2.39。Ubuntu 22.04（2.35）、Debian 12（2.36）、RHEL 9（2.34）都低于这个版本，Alpine（musl）上直接起不来。远程开发机常常比 Ubuntu 24.04 旧，所以发布包要在更旧的发行版上构建，构建机的 glibc 版本就是支持的下限。musl 版本要在 Alpine 里构建，NSH 能否在 musl 上编译还没有验证。
+- **每个平台各自构建，首次构建慢。** 发布流程要在 macOS、Linux、Windows 的 x64 和 arm64 上各打包一次。NSH 要从源码编译它的全部 crate：首次构建在本机（macOS arm64）约 2.5 分钟，在 GitHub 的 Linux 运行器上 12 到 18 分钟，在 Windows 运行器上 21 到 35 分钟。CI 要缓存构建目录：每个平台约 4 GB，压缩后约 1 GB，GitHub 每个仓库的缓存上限是 10 GB。恢复缓存后，整个作业在 Linux 上约 1.5 分钟，在 Windows 上 3 分钟。
+- **测试加 `--release`。** `nsh test --target tui` 默认再编译一遍调试版宿主。加上 `--release`，它复用打包时编译的宿主：Linux 运行器上这一步从 20 多分钟降到 6 到 9 分钟，本机在打包之后跑只要 15 秒。
 - **每次运行留一个日志文件。** 宿主在系统临时目录写 `nsh-tui-host-<进程号>.log`，原型的两次运行留下两个空文件。正式版要指定日志位置并清理。
 
 ### 没有覆盖
 
-- Windows 上的细节：可执行文件的大小、控制台里的画面、`nsh test --target tui`。Windows arm64 没有跑。
-- Linux 版要求的最低 glibc 版本，以及放进 Alpine 运行的实际结果。工作流里这一步的输出被 `head` 截掉了，已修正，下一轮运行才有结果。
+- Windows 控制台里的画面。CI 只确认了程序能启动并保持运行。Windows arm64 没有跑。
+- 在旧发行版上构建（降低 glibc 要求）和 musl 构建。
 - 真实的终端模拟器（Terminal.app、iTerm2、Windows Terminal）和 SSH 会话。
 - 中文和其他宽字符的显示。
 - 应用怎样读取命令行参数。`toolup list --json` 这类子命令要和 TUI 共用一个可执行文件，文档说宿主把命令行留给应用，没有验证。

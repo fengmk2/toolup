@@ -1,6 +1,6 @@
 # Toolup：用户需求与产品设计 v1.0
 
-状态：v1 范围已定稿（2026-12-09），进入实现，第一步是第 10 节的三个原型。原型进展见 `prototypes/README.md`：直装已通过；TUI 打包在 macOS 和 Linux 上已通过，Windows 上打包成功、细节待补；WinGet 读取选定走 COM 接口，用 Rust 调用它的原型还没有做。全部决策记录在第 11 节。
+状态：v1 范围已定稿（2026-12-09），进入实现，第一步是第 10 节的三个原型。原型进展见 `prototypes/README.md`：直装已通过；TUI 打包在 macOS、Linux 和 Windows 上已通过，Windows 控制台里的画面还没有人看过；WinGet 读取选定走 COM 接口，用 Rust 调用它的原型还没有做。全部决策记录在第 11 节。
 
 ## 1. 前提：nsh 是什么
 
@@ -248,7 +248,7 @@ NSH 的签名包机制（密钥、校验、撤销、防回滚）是为应用代�
 **TUI 的交付方式：**
 
 - `nsh package --target tui` 的产物：一个可执行文件加旁边的 `nsh/` 目录。它不依赖 GUI 应用，可以单独装在没有桌面环境的机器上。安装时把整个目录放进数据目录，再把可执行文件链接到 bin 目录（宿主经符号链接也能找到 `nsh/` 目录；Windows 上的做法在原型里确认）。
-- Linux 版动态链接 glibc，发布用的构建机决定最低 glibc 版本。是否另外提供 musl 版本见第 11 节。
+- Linux 版动态链接 glibc，要求的版本跟着构建机走：原型在 Ubuntu 24.04 上打包的要求 glibc 2.39，在 Ubuntu 26.04 上打包的要求 2.43。发布包要在足够旧的发行版上构建。构建环境和是否另外提供 musl 版本见第 11 节。
 - 分发渠道：GitHub Releases、安装脚本、Homebrew tap、Scoop bucket。
 - GUI 安装包里附带同一个二进制。设置页提供"安装终端命令"的入口，由用户决定是否把它加入 PATH。
 - 每个页面在设计时同时给出窗口布局和终端布局。表格列数、弹窗、快捷键按终端的字符网格单独适配。
@@ -374,9 +374,9 @@ NSH 的签名包机制（密钥、校验、撤销、防回滚）是为应用代�
 | Windows 上经 `cmd.exe` 执行 `.cmd` shim 时参数转义出错 | 核心统一封装命令执行，参数始终走数组；为带空格和特殊字符的参数写测试 |
 | 未签名的 Windows 可执行文件触发 SmartScreen 警告，会调用安装程序的应用更容易被安全软件拦截 | 发布前取得代码签名证书或使用云签名服务 |
 | 渠道归属判断错误 | 归属不了就标"未知"，只读，不提供卸载 |
-| TUI 是硬范围。NSH v0.9.0 有官方的 TUI 打包，但每个系统和架构要各自打包，产物是可执行文件加 `nsh/` 目录 | TUI 打包原型在 macOS arm64、Linux x64、Linux arm64 上已通过，Windows x64 上打包成功、程序能启动（2026-12-09，见 `prototypes/README.md`）。Windows 上的画面、常见终端模拟器和 SSH 会话还没有验证；发布流程按系统和架构分别构建 |
-| TUI 可执行文件在 macOS 上 73 MB（压缩后 24 MB），在 Linux 上 80 到 84 MB（压缩后 28 MB）。NSH 的 TUI crate 固定带上编辑器、富文本、图表等组件，应用一侧裁不掉 | 发布时去掉符号表（51.6 MB，压缩后 21.5 MB）；向 NSH 上游确认能否按特性裁剪 |
-| Linux 版 TUI 动态链接 glibc，在 Alpine 这类 musl 系统上起不来，最低 glibc 版本由构建机决定 | 在较旧的发行版上构建发布包；musl 版本要先验证 NSH 能否在 musl 上编译 |
-| NSH 从源码编译全部 crate，首次构建在 GitHub 的 Linux 运行器上 12 到 14 分钟，在 Windows 运行器上 35 分钟 | CI 缓存构建目录；测试用 `--release` 复用打包时编译的宿主 |
+| TUI 是硬范围。NSH v0.9.0 有官方的 TUI 打包，但每个系统和架构要各自打包，产物是可执行文件加 `nsh/` 目录 | TUI 打包原型在 macOS arm64、Linux x64、Linux arm64 上已通过，Windows x64 上已通过（2026-12-09，见 `prototypes/README.md`）。Windows 控制台里的画面、常见终端模拟器和 SSH 会话还没有验证；发布流程按系统和架构分别构建 |
+| TUI 可执行文件在 macOS 上 73 MB（压缩后 24 MB），在 Linux 上 80 到 84 MB（压缩后 28 MB），在 Windows 上 67 MB（压缩后 25 MB）。NSH 的 TUI crate 固定带上编辑器、富文本、图表等组件，应用一侧裁不掉 | 发布时去掉符号表（51.6 MB，压缩后 21.5 MB）；向 NSH 上游确认能否按特性裁剪 |
+| Linux 版 TUI 动态链接 glibc，要求的版本跟着构建机走：在 Ubuntu 24.04 上打包的要求 glibc 2.39，Ubuntu 22.04、Debian 12、RHEL 9 都低于它；在 Alpine（musl）上起不来 | 在较旧的发行版上构建发布包，把支持的最低 glibc 版本写进发布说明；musl 版本要先验证 NSH 能否在 musl 上编译 |
+| NSH 从源码编译全部 crate，首次构建在 GitHub 的 Linux 运行器上 12 到 18 分钟，在 Windows 运行器上 21 到 35 分钟 | CI 缓存构建目录：原型里恢复缓存后，整个作业在 Linux 上约 1.5 分钟，在 Windows 上 3 分钟；测试用 `--release` 复用打包时编译的宿主 |
 | 同一套页面要同时适配窗口和字符网格，设计和测试量增加 | 每个页面的验收包含 GUI 和 TUI 两份截图；用 `nsh test --target tui` 跑终端下的界面测试 |
 | 和 UniGetUI 功能重叠，Windows 上尤其明显 | 聚焦第 3 节的四个空白 |
