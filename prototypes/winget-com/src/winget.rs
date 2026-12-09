@@ -27,6 +27,7 @@ pub fn report() -> Value {
     let mut report = json!({
         "arch": std::env::consts::ARCH,
         "process": crate::process::describe(),
+        "metadataNextToProgram": metadata_next_to_program(),
     });
 
     // SAFETY: called once, before any other COM call on this thread.
@@ -57,6 +58,15 @@ pub fn report() -> Value {
     report
 }
 
+/// Whether WinGet's metadata file lies in this program's directory, where Windows looks for it
+/// when it builds the proxies for WinGet's interfaces.
+fn metadata_next_to_program() -> bool {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.join("Microsoft.Management.Deployment.winmd")))
+        .is_some_and(|winmd| winmd.is_file())
+}
+
 /// Creates WinGet's package manager in three steps, so the report shows which one fails: the
 /// object, its class name, and the interface this program calls.
 fn activate() -> (Value, Option<PackageManager>) {
@@ -73,8 +83,8 @@ fn activate() -> (Value, Option<PackageManager>) {
         Err(error) => failure(&error),
     };
 
-    // COM needs a proxy for WinGet's interface in this process, because the object lives in
-    // another one.
+    // The object lives in another process, so COM needs a proxy for WinGet's interface in this
+    // one. Windows builds it from WinGet's metadata file.
     let (manager, ms) = timed(|| object.cast::<PackageManager>());
     match manager {
         Ok(manager) => {

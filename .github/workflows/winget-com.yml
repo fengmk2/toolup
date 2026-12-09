@@ -60,35 +60,84 @@ jobs:
       - name: Build
         run: cargo build --release --locked
 
-      # The runner starts every step as administrator. A developer's terminal does not, so the
-      # run that counts is the one at medium integrity.
-      - name: List at medium integrity
-        run: ./target/release/toolup-proto-winget-com.exe --medium --out winget-com-medium.json
-
-      # A second process: the COM server from the first run may still be up.
-      - name: List again
+      # WinGet belongs to the App Installer package, which Windows registers for each user.
+      - name: Is WinGet registered for this user
+        shell: powershell
         run: |
-          ./target/release/toolup-proto-winget-com.exe --medium --out winget-com-medium-again.json | Out-Null
-          $report = Get-Content winget-com-medium-again.json -Raw | ConvertFrom-Json
-          "activate $($report.activate.object.ms) ms, installed $($report.installed.ms) ms, with source $($report.withSource.ms) ms"
-
-      # Not expected to list anything: the report shows which step fails for an administrator.
-      - name: List as administrator
-        run: |
-          ./target/release/toolup-proto-winget-com.exe --out winget-com-elevated.json
-          "exit code: $LASTEXITCODE"
+          $ErrorActionPreference = 'Continue'
+          $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\winget.exe'
+          $started = Get-Date
+          for ($i = 0; $i -lt 36; $i++) {
+            $package = Get-AppxPackage -Name Microsoft.DesktopAppInstaller
+            $state = if ($package) { "$($package.Version) $($package.Architecture) $($package.Status)" } else { 'not registered' }
+            "{0,3:N0} s: package {1}, alias {2}" -f ((Get-Date) - $started).TotalSeconds, $state, (Test-Path $alias)
+            if ($package -and (Test-Path $alias)) { break }
+            Start-Sleep -Seconds 5
+          }
+          if (Test-Path $alias) { & $alias --version }
           exit 0
 
-      # Another way down from administrator, built into Windows: for comparison only.
+      # The runner starts every step as administrator. Each run below writes a report and none of
+      # them fails the job: the last step reads the reports.
+      - name: List without WinGet's metadata file
+        run: |
+          ./target/release/toolup-proto-winget-com.exe --out winget-com-1-no-metadata.json
+          exit 0
+
+      # Windows builds the proxies for WinGet's interfaces from this file, and looks for it in
+      # the program's directory.
+      - name: Put WinGet's metadata file next to the program
+        shell: bash
+        run: sh fetch-winmd.sh target/release
+
+      - name: List as administrator
+        run: |
+          ./target/release/toolup-proto-winget-com.exe --out winget-com-2-administrator.json
+          exit 0
+
+      # A second process: the COM server from the first run may still be up.
+      - name: List as administrator again
+        run: |
+          ./target/release/toolup-proto-winget-com.exe --out winget-com-3-administrator-again.json | Out-Null
+          exit 0
+
+      # The level of a program that was not started as administrator.
+      - name: List at medium integrity
+        run: |
+          ./target/release/toolup-proto-winget-com.exe --medium --out winget-com-4-medium.json
+          exit 0
+
+      # Another way down from administrator, built into Windows.
       - name: List through runas at the basic user level
         continue-on-error: true
         run: |
           $exe = (Resolve-Path ./target/release/toolup-proto-winget-com.exe).Path
-          $out = Join-Path $PWD winget-com-runas.json
+          $out = Join-Path $PWD winget-com-5-runas.json
           runas /trustlevel:0x20000 "$exe --out $out"
           # runas returns at once.
           for ($i = 0; $i -lt 90 -and -not (Test-Path $out); $i++) { Start-Sleep -Seconds 1 }
           Get-Content $out
+
+      - name: What each run found
+        shell: bash
+        run: |
+          for report in winget-com-*.json; do
+            echo "== $report"
+            jq -c '{
+              integrity: .process.integrity,
+              metadata: .metadataNextToProgram,
+              object: (.activate.object | {ok, ms, hresult}),
+              interface: (.activate.interface | {ok, hresult}),
+              version: .version.value,
+              installed: (.installed | {ok, count, ms}),
+              withSource: (.withSource | {ok, count, withSource, updateAvailable, ms}),
+              again: .withSourceAgain.ms,
+              offline: (.withSourceOffline | {ok, count, withSource, ms}),
+              allSources: (.withAllSources | {ok, connect, count, hresult})
+            }' "$report"
+          done
+          # At least one way has to list the installed packages.
+          jq -e -s 'any(.[]; .installed.ok == true)' winget-com-*.json > /dev/null
 
       - name: Keep the report
         if: always()
