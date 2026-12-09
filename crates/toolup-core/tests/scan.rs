@@ -2,47 +2,16 @@
 //! out the way Homebrew, cargo, uv, npm and install scripts lay theirs out.
 #![cfg(unix)]
 
+mod common;
+
 use std::collections::BTreeMap;
-use std::os::unix::fs::{PermissionsExt, symlink};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+
+use common::{executable, formula, link, write};
 
 use toolup_core::machine::Arch;
 use toolup_core::scan::{Instance, Standing};
 use toolup_core::{Catalog, Machine, Platform, Report, SourceKind, scan};
-
-/// Writes an executable that prints `output`.
-fn executable(path: &Path, output: &str) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, format!("#!/bin/sh\ncat <<'END'\n{output}\nEND\n")).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
-}
-
-fn link(target: &Path, at: &Path) {
-    std::fs::create_dir_all(at.parent().unwrap()).unwrap();
-    symlink(target, at).unwrap();
-}
-
-fn write(path: &Path, text: &str) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
-}
-
-/// A Homebrew formula in the Cellar, with its executables linked into `bin`.
-fn formula(brew: &Path, name: &str, keg: &str, bins: &[&str], requested: bool) {
-    let dir = brew.join("Cellar").join(name).join(keg);
-    write(
-        &dir.join("INSTALL_RECEIPT.json"),
-        &format!(r#"{{"installed_on_request": {requested}}}"#),
-    );
-    link(&dir, &brew.join("opt").join(name));
-    for bin in bins {
-        executable(
-            &dir.join("bin").join(bin),
-            &format!("{bin} from the Cellar"),
-        );
-        link(&dir.join("bin").join(bin), &brew.join("bin").join(bin));
-    }
-}
 
 struct Fixture {
     _root: tempfile::TempDir,
@@ -322,4 +291,79 @@ fn the_report_serializes_for_the_interface() {
     assert_eq!(uv["instances"][1]["standing"], "other-source");
     assert_eq!(json["platform"], "macos");
     assert_eq!(json["home"], fixture.home.display().to_string());
+}
+
+#[test]
+fn npm_owns_the_commands_it_linked_and_no_others() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().canonicalize().unwrap();
+    let (home, brew) = (base.join("home"), base.join("brew"));
+    let node = home.join(".nvm/versions/node/v24.1.0");
+    executable(&node.join("bin/node"), "v24.1.0");
+
+    // A package installed with the npm of a Node.js that a version manager keeps.
+    let package = node.join("lib/node_modules/@google/gemini-cli");
+    write(
+        &package.join("package.json"),
+        r#"{"name": "@google/gemini-cli", "version": "0.73.0"}"#,
+    );
+    executable(&package.join("dist/index.js"), "gemini, not asked");
+    link(&package.join("dist/index.js"), &node.join("bin/gemini"));
+
+    // corepack comes with Node.js. Its pnpm is no package of its own.
+    let corepack = node.join("lib/node_modules/corepack");
+    write(
+        &corepack.join("package.json"),
+        r#"{"name": "corepack", "version": "0.34.0"}"#,
+    );
+    executable(&corepack.join("dist/pnpm.js"), "10.27.0");
+    link(&corepack.join("dist/pnpm.js"), &node.join("bin/pnpm"));
+
+    // A version manager that is a global npm package itself. Its shim for pnpm ends in that
+    // package, and is the version manager's.
+    let manager = brew.join("lib/node_modules/vite-plus-cli");
+    write(
+        &manager.join("package.json"),
+        r#"{"name": "vite-plus-cli", "version": "1.10.0"}"#,
+    );
+    executable(&manager.join("bin/vp"), "12.28.0");
+    link(&manager.join("bin/vp"), &brew.join("bin/vp"));
+    link(
+        &brew.join("bin/vp"),
+        &home.join(".local/share/vite-plus/bin/pnpm"),
+    );
+
+    let machine = Machine {
+        platform: Platform::Macos,
+        arch: Arch::Arm64,
+        home: home.clone(),
+        path: vec![
+            home.join(".local/share/vite-plus/bin"),
+            node.join("bin"),
+            brew.join("bin"),
+        ],
+        pathext: Vec::new(),
+        env: BTreeMap::from([("HOMEBREW_PREFIX".to_string(), brew.display().to_string())]),
+    };
+    let report = scan(Catalog::builtin(), &machine);
+    use SourceKind::*;
+
+    assert_eq!(
+        summary(&report, "gemini-cli"),
+        [(
+            Npm,
+            Some("@google/gemini-cli"),
+            Some("0.73.0"),
+            Standing::Recommended,
+            true
+        )]
+    );
+    let pnpm: Vec<_> = instances(&report, "pnpm")
+        .iter()
+        .map(|i| (i.source, i.manager.as_deref(), i.package.as_deref()))
+        .collect();
+    assert_eq!(
+        pnpm,
+        [(Manager, Some("vp"), None), (Manager, Some("nvm"), None)]
+    );
 }

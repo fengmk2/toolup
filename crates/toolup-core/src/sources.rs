@@ -16,6 +16,9 @@ pub struct Package {
     pub bins: Vec<String>,
     /// The user asked for it. False for a package that came in as a dependency.
     pub requested: bool,
+    /// The source keeps it where it is: a crate built from a Git repository or a folder, a uv
+    /// tool installed with a version constraint. The registry's latest version is not its next.
+    pub held: bool,
 }
 
 /// Where the sources keep their files on this machine.
@@ -109,6 +112,7 @@ fn homebrew(layout: &Layout) -> Vec<Package> {
                 version: Some(keg_version(&file_name(&keg))),
                 bins: file_names(&keg.join("bin")),
                 requested,
+                held: false,
             });
         }
     }
@@ -127,6 +131,10 @@ pub fn keg_version(keg: &str) -> String {
     }
 }
 
+/// How `.crates2.json` names crates.io as the place a crate came from. A crate from a Git
+/// repository reads `(git+...)` there, and one from a folder `(path+...)`.
+const CRATES_IO: &str = "(registry+https://github.com/rust-lang/crates.io-index)";
+
 /// Crates installed with `cargo install`, from `.crates2.json`.
 fn cargo(layout: &Layout) -> Vec<Package> {
     let Ok(text) = std::fs::read_to_string(layout.cargo_home.join(".crates2.json")) else {
@@ -143,7 +151,7 @@ fn cargo(layout: &Layout) -> Vec<Package> {
         .filter_map(|(key, install)| {
             // The key is `name version (source)`.
             let mut words = key.split_whitespace();
-            let (name, version) = (words.next()?, words.next()?);
+            let (name, version, origin) = (words.next()?, words.next()?, words.next());
             let bins = install["bins"]
                 .as_array()
                 .into_iter()
@@ -157,6 +165,7 @@ fn cargo(layout: &Layout) -> Vec<Package> {
                     .map(|bin| bin.trim_end_matches(".exe").to_string())
                     .collect(),
                 requested: true,
+                held: origin != Some(CRATES_IO),
             })
         })
         .collect()
@@ -174,6 +183,21 @@ fn uv(layout: &Layout) -> Vec<Package> {
             .as_ref()
             .and_then(|receipt| receipt.get("tool")?.get("entrypoints")?.as_array());
         let name = file_name(&environment);
+        // `requirements = [{ name = "ruff", specifier = "==0.5.0" }]`: anything beside the name
+        // says which versions or which place the user asked for, and `uv tool upgrade` keeps to it.
+        let requirements = receipt
+            .as_ref()
+            .and_then(|receipt| receipt.get("tool")?.get("requirements")?.as_array());
+        let held = requirements.into_iter().flatten().any(|requirement| {
+            let named = requirement.get("name").and_then(|name| name.as_str());
+            let narrowed = |table: &toml::Table| {
+                table
+                    .keys()
+                    .any(|key| !matches!(key.as_str(), "name" | "extras"))
+            };
+            named.is_some_and(|named| normalized(named) == normalized(&name))
+                && requirement.as_table().is_some_and(narrowed)
+        });
         packages.push(Package {
             source: SourceKind::Uv,
             version: uv_version(&environment, &name),
@@ -192,6 +216,7 @@ fn uv(layout: &Layout) -> Vec<Package> {
                 })
                 .collect(),
             requested: true,
+            held,
         });
     }
     packages
@@ -200,7 +225,7 @@ fn uv(layout: &Layout) -> Vec<Package> {
 /// The version of the package `name` in a uv tool environment: the receipt does not record it,
 /// the package's `.dist-info` directory does.
 fn uv_version(environment: &Path, name: &str) -> Option<String> {
-    let normalized = name.to_ascii_lowercase().replace(['-', '.'], "_");
+    let name = normalized(name);
     let mut site_packages = vec![environment.join("Lib/site-packages")];
     site_packages.extend(
         subdirectories(&environment.join("lib"))
@@ -212,9 +237,13 @@ fn uv_version(environment: &Path, name: &str) -> Option<String> {
         .flat_map(|dir| file_names(dir))
         .find_map(|entry| {
             let (package, version) = entry.strip_suffix(".dist-info")?.rsplit_once('-')?;
-            (package.to_ascii_lowercase().replace(['-', '.'], "_") == normalized)
-                .then(|| version.to_string())
+            (normalized(package) == name).then(|| version.to_string())
         })
+}
+
+/// A Python package name as its files spell it: `pre-commit` and `Pre_Commit` are one package.
+fn normalized(name: &str) -> String {
+    name.to_ascii_lowercase().replace(['-', '.'], "_")
 }
 
 /// Global npm packages. npm keeps no record to read, so this asks npm.
@@ -242,6 +271,7 @@ pub fn npm(machine: &Machine) -> Vec<Package> {
             version: dependency["version"].as_str().map(str::to_string),
             bins: Vec::new(),
             requested: true,
+            held: false,
         })
         .collect()
 }

@@ -9,6 +9,10 @@ bins = ["uv", "uvx"]
 en = "Python package and project manager"
 zh = "Python 包和项目管理器"
 
+[latest]
+github = "astral-sh/uv"
+tag = "{version}"
+
 [[recipe]]
 platforms = ["macos", "linux"]
 source = "script"

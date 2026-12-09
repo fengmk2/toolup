@@ -9,6 +9,9 @@ bins = ["claude"]
 en = "Anthropic's coding agent for the terminal"
 zh = "Anthropic 的终端编码助手"
 
+[latest]
+npm = "@anthropic-ai/claude-code"
+
 [[recipe]]
 platforms = ["macos", "linux"]
 source = "script"

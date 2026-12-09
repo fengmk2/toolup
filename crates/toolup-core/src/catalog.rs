@@ -108,7 +108,23 @@ pub struct Tool {
     pub bins: Vec<String>,
     /// The arguments that make the first executable print its version.
     pub version_args: Vec<String>,
+    /// Where the tool's maker publishes its latest stable version. A package manager knows the
+    /// latest version of its own packages. This is for the tools installed by an official script.
+    pub latest: Option<Latest>,
     pub recipes: Vec<Recipe>,
+}
+
+/// Where to read a tool's latest stable version.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "from", rename_all = "lowercase")]
+pub enum Latest {
+    /// The latest release of a GitHub repository. `tag` spells its tag, with `{version}`.
+    Github { repo: String, tag: String },
+    /// The `latest` tag of a package on the npm registry.
+    Npm { package: String },
+    /// A page of the maker's. The version is the first one after the text `after`, or the first
+    /// one on the page.
+    Url { url: String, after: Option<String> },
 }
 
 impl Tool {
@@ -195,6 +211,10 @@ pub struct Script {
     /// Files and directories that uninstalling deletes.
     #[serde(default)]
     pub remove: Vec<String>,
+    /// The paths the `uninstall` commands delete. Toolup shows them before it uninstalls, and
+    /// does not delete them itself.
+    #[serde(default)]
+    pub uninstall_deletes: Vec<String>,
     /// The directories the script puts executables in. An executable of this tool found there
     /// counts as installed by the script.
     pub bin_dirs: Vec<String>,
@@ -347,6 +367,8 @@ struct RawTool {
     #[serde(default)]
     version: Option<RawVersion>,
     #[serde(default)]
+    latest: Option<toml::Table>,
+    #[serde(default)]
     recipe: Vec<toml::Table>,
 }
 
@@ -364,6 +386,7 @@ const TOOL_KEYS: &[&str] = &[
     "category",
     "bins",
     "version",
+    "latest",
     "recipe",
 ];
 const RECIPE_KEYS: &[&str] = &["platforms", "source", "reason", "docs", "requires"];
@@ -410,6 +433,13 @@ fn parse_tool(file: &str, text: &str, problems: &mut Vec<String>) -> Option<Tool
             Err(message) => problems.push(format!("recipe {}: {message}", index + 1)),
         }
     }
+    let latest = raw.latest.and_then(|table| match parse_latest(table) {
+        Ok(latest) => Some(latest),
+        Err(message) => {
+            problems.push(format!("latest: {message}"));
+            None
+        }
+    });
     let tool = Tool {
         id: raw.id,
         name: raw.name,
@@ -420,10 +450,53 @@ fn parse_tool(file: &str, text: &str, problems: &mut Vec<String>) -> Option<Tool
         version_args: raw
             .version
             .map_or_else(|| vec!["--version".to_string()], |version| version.args),
+        latest,
         recipes,
     };
     check_tool(file, &tool, problems);
     Some(tool)
+}
+
+/// Reads `[latest]`: one of `github` (with `tag`), `npm` and `url` (with an optional `after`).
+fn parse_latest(table: toml::Table) -> Result<Latest, String> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Raw {
+        github: Option<String>,
+        tag: Option<String>,
+        npm: Option<String>,
+        url: Option<String>,
+        after: Option<String>,
+    }
+    let raw: Raw = table
+        .try_into()
+        .map_err(|error: toml::de::Error| error.message().to_string())?;
+    match raw {
+        Raw {
+            github: Some(repo),
+            tag: Some(tag),
+            npm: None,
+            url: None,
+            after: None,
+        } => Ok(Latest::Github { repo, tag }),
+        Raw {
+            npm: Some(package),
+            github: None,
+            tag: None,
+            url: None,
+            after: None,
+        } => Ok(Latest::Npm { package }),
+        Raw {
+            url: Some(url),
+            after,
+            github: None,
+            tag: None,
+            npm: None,
+        } => Ok(Latest::Url { url, after }),
+        _ => {
+            Err("give `github` with `tag`, or `npm`, or `url` with an optional `after`".to_string())
+        }
+    }
 }
 
 fn parse_recipe(mut table: toml::Table, problems: &mut Vec<String>) -> Result<Recipe, String> {
@@ -448,7 +521,14 @@ fn parse_recipe(mut table: toml::Table, problems: &mut Vec<String>) -> Result<Re
 
     // What is left belongs to the source.
     let fields: &[&str] = match common.source.as_str() {
-        "script" => &["install", "update", "uninstall", "remove", "bin_dirs"],
+        "script" => &[
+            "install",
+            "update",
+            "uninstall",
+            "uninstall_deletes",
+            "remove",
+            "bin_dirs",
+        ],
         "direct" => &["repo", "tag", "asset", "arch", "bins", "checksum"],
         "homebrew" | "winget" | "npm" | "uv" => &["package"],
         "scoop" => &["package", "bucket"],
@@ -539,6 +619,49 @@ fn check_tool(file: &str, tool: &Tool, problems: &mut Vec<String>) {
         }
     }
 
+    match &tool.latest {
+        Some(Latest::Github { repo, tag }) => {
+            if !is_repo(repo) {
+                problems.push(format!(
+                    "latest: `github` must be `owner/name`, not `{repo}`"
+                ));
+            }
+            if placeholders(tag) != ["version"] {
+                problems.push(
+                    "latest: `tag` must hold `{version}` and no other placeholder".to_string(),
+                );
+            }
+        }
+        Some(Latest::Npm { package }) if package.trim().is_empty() => {
+            problems.push("latest: `npm` is empty".to_string());
+        }
+        Some(Latest::Url { url, after }) => {
+            let mut found = Vec::new();
+            check_url("url", url, &mut found);
+            problems.extend(
+                found
+                    .into_iter()
+                    .map(|problem| format!("latest: {problem}")),
+            );
+            if after.as_deref() == Some("") {
+                problems.push("latest: `after` is empty".to_string());
+            }
+        }
+        Some(Latest::Npm { .. }) => {}
+        None => {
+            if tool
+                .recipes
+                .iter()
+                .any(|recipe| matches!(recipe.method, Method::Script(_)))
+            {
+                problems.push(
+                    "a tool with a `script` recipe needs `[latest]`: the update check reads the latest version there"
+                        .to_string(),
+                );
+            }
+        }
+    }
+
     for platform in Platform::ALL {
         match tool
             .recipes
@@ -598,11 +721,22 @@ fn check_recipe(tool: &Tool, recipe: &Recipe, problems: &mut Vec<String>) {
             if script.bin_dirs.is_empty() {
                 problems.push("`bin_dirs` is empty".to_string());
             }
+            if script.uninstall.is_empty() && !script.uninstall_deletes.is_empty() {
+                problems.push(
+                    "`uninstall_deletes` says what the `uninstall` commands delete, and there are none"
+                        .to_string(),
+                );
+            }
+            for path in &script.remove {
+                if !is_removable(path) {
+                    problems.push(format!(
+                        "`remove` takes a path two or more levels inside the home directory (`~/a/b`) or inside a per-user data directory (`%LOCALAPPDATA%\\a`), not `{path}`"
+                    ));
+                }
+            }
         }
         Method::Direct(direct) => {
-            let mut parts = direct.repo.split('/');
-            let named = |part: Option<&str>| part.is_some_and(|part| !part.is_empty());
-            if !(named(parts.next()) && named(parts.next()) && parts.next().is_none()) {
+            if !is_repo(&direct.repo) {
                 problems.push(format!(
                     "`repo` must be `owner/name`, not `{}`",
                     direct.repo
@@ -657,6 +791,38 @@ fn check_recipe(tool: &Tool, recipe: &Recipe, problems: &mut Vec<String>) {
             }
         }
     }
+}
+
+/// Whether `repo` is `owner/name`.
+fn is_repo(repo: &str) -> bool {
+    let mut parts = repo.split('/');
+    let named = |part: Option<&str>| part.is_some_and(|part| !part.is_empty());
+    named(parts.next()) && named(parts.next()) && parts.next().is_none()
+}
+
+/// The directories a recipe's `remove` paths may start in, and how many levels below each a
+/// path has to be. Tools share the directories right under the home directory (`~/.local`,
+/// `~/.config`, `~/Library`), so a path there has to go one level further.
+pub(crate) const REMOVABLE_ROOTS: &[(&str, usize)] = &[
+    ("~", 2),
+    ("%USERPROFILE%", 2),
+    ("%LOCALAPPDATA%", 1),
+    ("%APPDATA%", 1),
+];
+
+/// Whether uninstalling may delete `path`, as the catalog writes it: deep enough inside one of
+/// the user's own directories, with no `..`.
+fn is_removable(path: &str) -> bool {
+    let mut parts = path.split(['/', '\\']);
+    let root = parts.next().unwrap_or_default();
+    let inside: Vec<&str> = parts.collect();
+    let deep_enough = REMOVABLE_ROOTS
+        .iter()
+        .any(|(name, levels)| *name == root && inside.len() >= *levels);
+    deep_enough
+        && inside
+            .iter()
+            .all(|part| !part.is_empty() && *part != "." && *part != "..")
 }
 
 fn check_text(field: &str, text: &Text, problems: &mut Vec<String>) {
@@ -831,6 +997,151 @@ reason = { en = "static", zh = "" }"#,
                 "recipe 2: `bins` names `rg`, which is not one of the tool's executables",
             ]
         );
+    }
+
+    const UV: &str = r#"
+format = 1
+id = "uv"
+name = "uv"
+homepage = "https://docs.astral.sh/uv/"
+category = "package-managers"
+bins = ["uv", "uvx"]
+
+[description]
+en = "Python package manager"
+zh = "Python 包管理器"
+
+[latest]
+github = "astral-sh/uv"
+tag = "{version}"
+
+[[recipe]]
+platforms = ["macos", "linux", "windows"]
+source = "script"
+docs = "https://example.com/docs"
+reason = { en = "official", zh = "官方" }
+install = [["sh", "-c", "curl -LsSf https://astral.sh/uv/install.sh | sh"]]
+update = [["uv", "self", "update"]]
+remove = ["~/.local/bin/uv", "~/.local/bin/uvx"]
+bin_dirs = ["~/.local/bin"]
+"#;
+
+    const LATEST: &str = "[latest]\ngithub = \"astral-sh/uv\"\ntag = \"{version}\"\n";
+
+    #[test]
+    fn reads_where_the_latest_version_is_published() {
+        let latest = |table: &str| {
+            let (catalog, problems) = parse_one("uv.toml", &UV.replace(LATEST, table));
+            (catalog.tool("uv").unwrap().latest.clone(), problems)
+        };
+        let github = Latest::Github {
+            repo: "astral-sh/uv".to_string(),
+            tag: "{version}".to_string(),
+        };
+        assert_eq!(latest(LATEST), (Some(github), vec![]));
+        let npm = Latest::Npm {
+            package: "pnpm".to_string(),
+        };
+        assert_eq!(latest("[latest]\nnpm = \"pnpm\"\n"), (Some(npm), vec![]));
+        let url = Latest::Url {
+            url: "https://example.com/stable.toml".to_string(),
+            after: Some("version = '".to_string()),
+        };
+        assert_eq!(
+            latest(
+                "[latest]\nurl = \"https://example.com/stable.toml\"\nafter = \"version = '\"\n"
+            ),
+            (Some(url), vec![])
+        );
+
+        let one_kind =
+            "latest: give `github` with `tag`, or `npm`, or `url` with an optional `after`";
+        let needed = "a tool with a `script` recipe needs `[latest]`: the update check reads the latest version there";
+        for table in [
+            "[latest]\ngithub = \"astral-sh/uv\"\n",
+            "[latest]\nnpm = \"uv\"\ntag = \"{version}\"\n",
+            "[latest]\n",
+        ] {
+            assert_eq!(
+                latest(table),
+                (None, vec![one_kind.to_string(), needed.to_string()])
+            );
+        }
+        assert_eq!(latest("").1, [needed]);
+        assert_eq!(
+            latest("[latest]\ngithub = \"uv\"\ntag = \"v{arch}\"\n").1,
+            [
+                "latest: `github` must be `owner/name`, not `uv`",
+                "latest: `tag` must hold `{version}` and no other placeholder"
+            ]
+        );
+        assert_eq!(
+            latest("[latest]\nurl = \"http://example.com/stable\"\nafter = \"\"\n").1,
+            [
+                "latest: `url` must be an https:// address",
+                "latest: `after` is empty"
+            ]
+        );
+        // A field this app does not know. The tool stays, without an update check.
+        let (found, problems) = latest("[latest]\ncrate = \"uv\"\n");
+        assert_eq!(found, None);
+        assert!(
+            problems[0].starts_with("latest: unknown field `crate`"),
+            "{problems:?}"
+        );
+    }
+
+    #[test]
+    fn uninstalling_deletes_only_inside_the_users_directories() {
+        let problems = |paths: &str| {
+            let remove = format!("remove = [{paths}]");
+            parse_one(
+                "uv.toml",
+                &UV.replace(
+                    r#"remove = ["~/.local/bin/uv", "~/.local/bin/uvx"]"#,
+                    &remove,
+                ),
+            )
+            .1
+        };
+        assert_eq!(
+            problems(
+                r#""~/Library/pnpm", '%LOCALAPPDATA%\pnpm', '%USERPROFILE%\.local\bin\uv.exe'"#
+            ),
+            Vec::<String>::new()
+        );
+        let refused: Vec<String> = ["~", "~/.local", "/usr/local/bin/uv", "~/.local/../..", "%LOCALAPPDATA%", "~/.local//uv"]
+            .iter()
+            .map(|path| {
+                format!(
+                    "recipe 1: `remove` takes a path two or more levels inside the home directory (`~/a/b`) or inside a per-user data directory (`%LOCALAPPDATA%\\a`), not `{path}`"
+                )
+            })
+            .collect();
+        assert_eq!(
+            problems(
+                r#""~", "~/.local", "/usr/local/bin/uv", "~/.local/../..", "%LOCALAPPDATA%", "~/.local//uv""#
+            ),
+            refused
+        );
+
+        // What a command of the tool's own deletes is for the user to read: Toolup deletes none
+        // of it, so any path goes. It needs a command to describe.
+        let listed = UV.replace(
+            "bin_dirs =",
+            "uninstall_deletes = [\"~/.cargo\"]\nbin_dirs =",
+        );
+        assert_eq!(
+            parse_one("uv.toml", &listed).1,
+            [
+                "recipe 1: `uninstall_deletes` says what the `uninstall` commands delete, and there are none"
+            ]
+        );
+        let listed = listed.replace(
+            "bin_dirs =",
+            "uninstall = [[\"uv\", \"self\", \"uninstall\"]]\nbin_dirs =",
+        );
+        assert_eq!(parse_one("uv.toml", &listed).1, Vec::<String>::new());
     }
 
     #[test]

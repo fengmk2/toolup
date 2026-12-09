@@ -2,13 +2,27 @@
 name = "toolup-core"
 version = "0.0.0"
 edition = "2024"
-description = "The catalog of developer tools and the scan of what a machine has installed"
+description = "The catalog of developer tools, the scan of what a machine has installed, and the tasks that change it"
 publish = false
+
+[features]
+default = ["http"]
+# The HTTPS client the update check reads latest versions with.
+http = ["dep:ureq"]
 
 [dependencies]
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 toml = "1.2.3"
+# NSH 0.9.0 holds its own ureq at 3.5, and one build takes one 3.x: the floor stays at 3.5.2.
+ureq = { version = "3.5.2", optional = true }
+
+[[example]]
+name = "scan"
+required-features = ["http"]
+
+[target."cfg(unix)".dependencies]
+libc = "0.2.191"
 
 [dev-dependencies]
 tempfile = "3.27.0"

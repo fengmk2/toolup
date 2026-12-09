@@ -1,23 +1,38 @@
-//! Scans this machine with the built-in catalog and prints what it found.
+//! Scans this machine with the built-in catalog and prints what it found. Nothing here changes
+//! the machine.
 //!
-//!   cargo run -p toolup-core --example scan [-- --json]
+//!   cargo run -p toolup-core --example scan [-- --check] [-- --json]
+//!
+//! `--check` also asks each source for its latest versions (`brew outdated`, and the pages the
+//! catalog names for the tools an official script installed). It then prints the plan of every
+//! update, without running one.
 
+use toolup_core::latest::{self, Https};
 use toolup_core::scan::Standing;
+use toolup_core::tasks::{self, Action, Request, Step};
 use toolup_core::{Catalog, Machine, scan};
 
 fn main() {
-    let report = scan(Catalog::builtin(), &Machine::current());
-    if std::env::args().any(|arg| arg == "--json") {
+    let (catalog, machine) = (Catalog::builtin(), Machine::current());
+    let args: Vec<String> = std::env::args().collect();
+    let check = args.iter().any(|arg| arg == "--check");
+    let mut report = scan(catalog, &machine);
+    if check {
+        let started = std::time::Instant::now();
+        report = latest::check(report, catalog, &machine, &Https::default());
+        eprintln!("the update check took {} ms", started.elapsed().as_millis());
+    }
+    if args.iter().any(|arg| arg == "--json") {
         println!("{}", serde_json::to_string_pretty(&report).unwrap());
         return;
     }
 
     println!(
-        "{:<14} {:<12} {:<10} {:<16} PATH",
-        "TOOL", "VERSION", "SOURCE", "STANDING"
+        "{:<14} {:<12} {:<12} {:<10} {:<14} PATH",
+        "TOOL", "VERSION", "LATEST", "SOURCE", "STANDING"
     );
     for tool in &report.tools {
-        for instance in &tool.instances {
+        for (index, instance) in tool.instances.iter().enumerate() {
             let source = serde_json::to_value(instance.source).unwrap();
             let source = match &instance.manager {
                 Some(manager) => manager.clone(),
@@ -29,26 +44,27 @@ fn main() {
                 Standing::OtherSource => "managed",
                 Standing::ReadOnly => "read-only",
             };
+            let latest = match (&instance.latest, instance.outdated) {
+                (Some(latest), true) => format!("{latest} *"),
+                (Some(_), false) => "=".to_string(),
+                (None, _) => String::new(),
+            };
+            let path = instance
+                .path
+                .as_ref()
+                .map(|path| path.display().to_string());
             println!(
-                "{:<14} {:<12} {:<10} {:<16} {}{}",
-                if instance.active {
-                    tool.name.as_str()
-                } else {
-                    ""
-                },
+                "{:<14} {:<12} {:<12} {:<10} {:<14} {}{}",
+                if index == 0 { tool.name.as_str() } else { "" },
                 instance.version.as_deref().unwrap_or("?"),
+                latest,
                 source,
                 standing,
-                instance
-                    .path
-                    .as_ref()
-                    .map_or("(not on PATH)".to_string(), |path| path
-                        .display()
-                        .to_string()),
-                if instance.active || instance.path.is_none() {
-                    ""
-                } else {
-                    "  (shadowed)"
+                path.as_deref().unwrap_or("(executable not found)"),
+                match (instance.active, instance.on_path) {
+                    (true, _) => "",
+                    (false, true) => "  (shadowed)",
+                    (false, false) => "  (not on PATH)",
                 },
             );
         }
@@ -58,13 +74,39 @@ fn main() {
         report.others.len(),
         report.elapsed_ms
     );
-    for other in &report.others {
-        let source = serde_json::to_value(other.source).unwrap();
-        println!(
-            "  {:<9} {} {}",
-            source.as_str().unwrap_or_default(),
-            other.name,
-            other.version.as_deref().unwrap_or("")
-        );
+    if !check {
+        return;
+    }
+    for problem in &report.problems {
+        println!("could not check: {problem}");
+    }
+
+    println!("\nUpdates, and what each one would run:");
+    for tool in &report.tools {
+        for (index, instance) in tool.instances.iter().enumerate() {
+            if !instance.outdated {
+                continue;
+            }
+            let request = Request {
+                action: Action::Update,
+                tool: tool.id.clone(),
+                instance: Some(index),
+            };
+            let steps = match tasks::plan(catalog, &machine, &report, &request) {
+                Ok(plan) => plan
+                    .steps
+                    .iter()
+                    .map(Step::line)
+                    .collect::<Vec<_>>()
+                    .join(" && "),
+                Err(refusal) => format!("{refusal:?}"),
+            };
+            println!(
+                "  {:<14} {} -> {}: {steps}",
+                tool.name,
+                instance.version.as_deref().unwrap_or("?"),
+                instance.latest.as_deref().unwrap_or("?"),
+            );
+        }
     }
 }

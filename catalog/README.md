@@ -32,6 +32,28 @@ zh = "按行搜索的工具，默认遵守 .gitignore"
 | `homepage` | An `https://` address. |
 | `description` | Both `en` and `zh`. |
 | `[version] args` | Optional. The arguments that make the first executable print its version, `["--version"]` by default. |
+| `[latest]` | Where the tool's maker publishes the latest stable version. See below. |
+
+## The latest version
+
+The update check needs nothing from the catalog for a package manager's packages. Homebrew says which formulae it
+can upgrade. A package from npm, cargo or uv is compared with the registry that package manager installs from: the
+`latest` tag on the npm registry, the newest release in the crates.io index that is neither yanked nor a pre-release,
+the version PyPI shows. For a tool with a `script` recipe, the update check reads the version from the place
+`[latest]` names, so such a tool needs the table. Give one of these:
+
+```toml
+[latest]                      # the latest release of a GitHub repository
+github = "astral-sh/uv"
+tag = "{version}"             # how a release tag spells the version, for example "v{version}"
+
+[latest]                      # the `latest` tag of a package on the npm registry
+npm = "pnpm"
+
+[latest]                      # a page of the maker's, over https
+url = "https://static.rust-lang.org/rustup/release-stable.toml"
+after = "version = '"         # optional: the version is the first one after this text
+```
 
 ## Recipes
 
@@ -53,15 +75,39 @@ The other fields depend on `source`:
 
 | `source` | Fields |
 | --- | --- |
-| `script` | `install` and `update`: commands, each a list of arguments. `uninstall`: commands, and `remove`: paths to delete (give one of the two, or both). `bin_dirs`: the directories the script puts executables in. |
+| `script` | `install` and `update`: commands, each a list of arguments. `uninstall`: commands, and `remove`: paths to delete (give one of the two, or both). `uninstall_deletes`: optional, the paths the `uninstall` commands delete. `bin_dirs`: the directories the script puts executables in. |
 | `direct` | `repo` (`owner/name` on GitHub), `tag`, `asset`, `[recipe.arch]` with `x64` and `arm64`. Optional: `[recipe.bins]` (executable name to its path inside the archive) and `checksum` (the release file that lists SHA-256 sums). |
 | `homebrew`, `winget`, `npm`, `uv` | `package` |
 | `scoop` | `package`, optional `bucket` |
 | `cargo` | `package`, optional `locked = true` |
 | `unsupported` | None. The tool has no install method on these platforms that fits the rules. `docs` points to the official instructions. |
 
+A package manager's recipe has no commands of its own. Toolup runs the package manager's:
+
+| `source` | Install | Update | Uninstall |
+| --- | --- | --- | --- |
+| `homebrew` | `brew install <package>` | `brew upgrade <package>` | `brew uninstall <package>` |
+| `npm` | `npm install -g <package>` | `npm install -g <package>@latest` | `npm uninstall -g <package>` |
+| `cargo` | `cargo install <package>` | `cargo install <package>` | `cargo uninstall <package>` |
+| `uv` | `uv tool install <package>` | `uv tool upgrade <package>` | `uv tool uninstall <package>` |
+
+`cargo install` takes `--locked` when the recipe says `locked = true`. An update or an uninstall of an npm package
+adds `--prefix` with the prefix the package sits in: the npm on PATH may belong to another Node.js. Toolup offers no
+update for a crate that cargo built from a Git repository or a folder, and none for a uv tool that was installed
+with a version constraint (`uv tool install ruff==0.5.0`).
+
+A switch to the recommended method runs the recipe's install, then the uninstall of the old installation's own
+source. With a `script` recipe, `bin_dirs` also says where a switch is not offered: an old installation that has its
+command in one of these directories would take the new command with it when its source uninstalls it.
+
 Commands run without a shell unless the list starts one (`["sh", "-c", "..."]`). Paths may start with `~` and may use
-`%NAME%` for an environment variable.
+`%NAME%` for an environment variable. A command that starts with one of the tool's own executables (`uv self update`)
+runs the executable of the installation it acts on, whatever PATH resolves the name to.
+
+Toolup deletes the `remove` paths itself, so they are limited: a path starts with `~` or `%USERPROFILE%` and goes two
+or more levels down (`~/.local/bin/uv`, not `~/.local`), or starts with `%LOCALAPPDATA%` or `%APPDATA%` and goes one
+or more levels down. No `..`. The app checks again before it deletes. `uninstall_deletes` has no such limit: the app
+shows those paths before the user confirms, and the tool's own command does the deleting.
 
 A `direct` recipe uses placeholders: `{version}` and `{arch}` in `tag`, `asset` and the paths of `[recipe.bins]`, plus
 `{asset}` in `checksum`. `tag` must contain `{version}`. Without `checksum`, the reference is the digest GitHub reports

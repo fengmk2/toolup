@@ -16,6 +16,9 @@ installed:
   scanning:
     en: Scanning this machine…
     zh: 正在扫描本机…
+  checking:
+    en: checking for updates…
+    zh: 正在检查更新…
   failed:
     en: "The scan failed: %{error}"
     zh: "扫描失败：%{error}"
@@ -33,17 +36,175 @@ installed:
     zh: 选一个工具，查看它装在哪里。
 view:
   all:
-    en: "All %{count}"
-    zh: "全部 %{count}"
+    en: "Installed %{count}"
+    zh: "已安装 %{count}"
+  updates:
+    en: "Updates %{count}"
+    zh: "可更新 %{count}"
   other_source:
     en: "Other source %{count}"
     zh: "非推荐渠道 %{count}"
   several:
     en: "Several installations %{count}"
     zh: "多个实例 %{count}"
+  available:
+    en: "Not installed %{count}"
+    zh: "未安装 %{count}"
   outside:
     en: "Outside the catalog %{count}"
     zh: "目录外 %{count}"
+  tasks:
+    en: "Tasks %{count}"
+    zh: "任务 %{count}"
+  tasks_idle:
+    en: Tasks
+    zh: 任务
+latest:
+  current:
+    en: Up to date
+    zh: 已是最新
+  held:
+    en: Held
+    zh: 来源锁定
+  pinned:
+    en: Pinned
+    zh: 已固定
+  skipped:
+    en: "%{version} skipped"
+    zh: "已忽略 %{version}"
+rules:
+  failure:
+    en: "The rule could not be kept: %{error}"
+    zh: "规则没能保存：%{error}"
+updates:
+  hint:
+    en: Each update runs through the source the installation came from.
+    zh: 每个更新都走这个实例所属渠道自己的更新命令。
+  all:
+    en: Update all
+    zh: 全部更新
+  problem:
+    en: "Could not check: %{problem}"
+    zh: "未能检查：%{problem}"
+available:
+  unsupported:
+    en: Not supported yet
+    zh: 暂不支持安装
+  newer_app:
+    en: Needs a newer Toolup
+    zh: 需要新版 Toolup
+action:
+  install:
+    en: Install
+    zh: 安装
+  update:
+    en: Update
+    zh: 更新
+  uninstall:
+    en: Uninstall
+    zh: 卸载
+  migrate:
+    en: Switch
+    zh: 迁移
+status:
+  queued:
+    en: Queued
+    zh: 排队
+  running:
+    en: Running
+    zh: 进行中
+  succeeded:
+    en: Succeeded
+    zh: 成功
+  failed:
+    en: Failed
+    zh: 失败
+  cancelled:
+    en: Cancelled
+    zh: 已取消
+confirm:
+  install:
+    en: "Install %{tool}?"
+    zh: "安装 %{tool}？"
+  update:
+    en: "Update %{tool}?"
+    zh: "更新 %{tool}？"
+  uninstall:
+    en: "Uninstall %{tool}?"
+    zh: "卸载 %{tool}？"
+  update_all:
+    en: "Run %{count} updates?"
+    zh: "执行 %{count} 个更新？"
+  migrate:
+    en: "Switch %{tool} to the recommended method?"
+    zh: "把 %{tool} 改用推荐方式？"
+  migrate_order:
+    en: "Toolup installs first. It uninstalls the old installation only after the new one runs."
+    zh: "Toolup 先安装，新的那一份能运行之后才卸载旧的。"
+  migrate_install:
+    en: "Install: %{source}"
+    zh: "安装：%{source}"
+  migrate_uninstall:
+    en: "Then uninstall: %{what}"
+    zh: "然后卸载：%{what}"
+  migrate_stays:
+    en: "Stays: %{path}"
+    zh: "保留：%{path}"
+  migrate_stays_why:
+    en: Toolup does not know how this one was installed, so it cannot uninstall it. Remove it yourself afterwards.
+    zh: Toolup 不知道这一份是怎么装的，所以无法卸载。之后请你自己移除。
+  migrate_data:
+    en: Toolup does not move the tool's own configuration and data.
+    zh: 工具自己的配置和数据不会迁移。
+  runs:
+    en: "Toolup will run these commands, one source after another:"
+    zh: "Toolup 将执行下面的命令，同一渠道的依次执行："
+  runs_and_deletes:
+    en: "Toolup will run these commands and delete these paths:"
+    zh: "Toolup 将执行下面的命令，并删除列出的路径："
+  remove:
+    en: "delete %{path}"
+    zh: "删除 %{path}"
+  also_deletes:
+    en: "this command also deletes %{path}"
+    zh: "这条命令还会删除 %{path}"
+  cancel:
+    en: Cancel
+    zh: 取消
+  run:
+    en: Run
+    zh: 执行
+tasks:
+  title:
+    en: Tasks
+    zh: 任务
+  empty:
+    en: No task has run yet.
+    zh: 还没有执行过任务。
+  none:
+    en: Install, update or uninstall a tool, and its commands and output show here.
+    zh: 安装、更新或卸载一个工具后，命令和输出显示在这里。
+  heading:
+    en: "%{action} %{tool}: %{status}"
+    zh: "%{action} %{tool}：%{status}"
+  waiting:
+    en: Waiting for the task before it, from the same source.
+    zh: 正在等同一渠道的上一个任务结束。
+  earlier:
+    en: "(%{count} earlier lines are not shown)"
+    zh: "（前面 %{count} 行没有显示）"
+  cancel:
+    en: Cancel task
+    zh: 取消任务
+  retry:
+    en: Retry
+    zh: 重试
+  file:
+    en: "All of the output: %{path}"
+    zh: "完整输出：%{path}"
+  failure:
+    en: "The tasks could not be read, started or followed: %{error}"
+    zh: "任务没能读取、启动或跟踪：%{error}"
 column:
   tool:
     en: Tool
@@ -51,6 +212,24 @@ column:
   version:
     en: Version
     zh: 当前版本
+  latest:
+    en: Latest
+    zh: 最新版本
+  method:
+    en: Install method
+    zh: 安装方式
+  description:
+    en: Description
+    zh: 说明
+  action:
+    en: Action
+    zh: 操作
+  status:
+    en: Status
+    zh: 状态
+  ended:
+    en: Ended
+    zh: 结束时间
   source:
     en: Source
     zh: 渠道
@@ -135,6 +314,54 @@ detail:
   docs:
     en: Official documentation
     zh: 官方文档
+  update:
+    en: "Update to %{version}"
+    zh: "更新到 %{version}"
+  uninstall:
+    en: Uninstall
+    zh: 卸载
+  install:
+    en: Install
+    zh: 安装
+  install_recommended:
+    en: Install this way
+    zh: 按这个装法安装
+  migrate:
+    en: Switch to the recommended method
+    zh: 改用推荐方式
+  skip:
+    en: "Skip %{version}"
+    zh: "忽略 %{version}"
+  unskip:
+    en: "Stop skipping %{version}"
+    zh: "不再忽略 %{version}"
+  pin:
+    en: "Pin at %{version}"
+    zh: "固定在 %{version}"
+  unpin:
+    en: Unpin
+    zh: 取消固定
+  pinned:
+    en: pinned
+    zh: 已固定
+  pinned_behind:
+    en: "pinned, %{version} is out"
+    zh: "已固定，新版本 %{version}"
+  skipping:
+    en: "skipping %{version}"
+    zh: "已忽略 %{version}"
+  recent:
+    en: Latest tasks
+    zh: 最近的任务
+  busy:
+    en: A task of this tool is waiting or running. See Tasks.
+    zh: 这个工具有任务在排队或进行中，见“任务”。
+  requires:
+    en: "Install first: %{tools}"
+    zh: "需要先安装：%{tools}"
+  source_not_ready:
+    en: "This version of Toolup does not install through %{source} yet."
+    zh: "这个版本的 Toolup 还不能通过 %{source} 安装。"
   homepage:
     en: Homepage
     zh: 主页

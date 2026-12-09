@@ -52,9 +52,51 @@ pub fn extract(text: &str) -> Option<String> {
     None
 }
 
+/// Whether version `a` is newer than version `b`: by their dotted numbers, and a version with a
+/// pre-release suffix is older than the same numbers without one. `false` when either is not a
+/// version.
+pub fn newer(a: &str, b: &str) -> bool {
+    match (parse(a), parse(b)) {
+        (Some(a), Some(b)) => a > b,
+        _ => false,
+    }
+}
+
+/// The numbers of a version, whether it is a release, and its pre-release suffix.
+fn parse(version: &str) -> Option<(Vec<u64>, bool, String)> {
+    let version = version.strip_prefix('v').unwrap_or(version);
+    let (numbers, suffix) = match version.find(['-', '+']) {
+        Some(at) => version.split_at(at),
+        None => (version, ""),
+    };
+    let mut numbers = numbers
+        .split('.')
+        .map(|part| part.parse::<u64>().ok())
+        .collect::<Option<Vec<u64>>>()?;
+    // `1.2` and `1.2.0` are the same version.
+    while numbers.len() > 1 && numbers.last() == Some(&0) {
+        numbers.pop();
+    }
+    let pre = suffix.strip_prefix('-').unwrap_or("");
+    Some((numbers, pre.is_empty(), pre.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::extract;
+    use super::{extract, newer};
+
+    #[test]
+    fn compares_versions_by_their_numbers() {
+        assert!(newer("0.13.13", "0.9.8"));
+        assert!(newer("12.28.0", "10.27.0"));
+        assert!(newer("1.8.2", "1.7.1-apple"));
+        assert!(newer("2.0.0", "2.0.0-rc.1"));
+        assert!(newer("2.0.0-rc.2", "2.0.0-rc.1"));
+        assert!(!newer("2.1", "2.1.0"));
+        assert!(!newer("1.29.3", "1.29.3"));
+        assert!(!newer("1.29.2", "1.29.3"));
+        assert!(!newer("nightly", "1.0.0"));
+    }
 
     #[test]
     fn finds_the_version_in_what_tools_print() {

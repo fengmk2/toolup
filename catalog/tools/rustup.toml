@@ -9,6 +9,10 @@ bins = ["rustup"]
 en = "Installer and version manager for the Rust toolchain"
 zh = "Rust 工具链的安装器和版本管理器"
 
+[latest]
+url = "https://static.rust-lang.org/rustup/release-stable.toml"
+after = "version = '"
+
 [[recipe]]
 platforms = ["macos", "linux"]
 source = "script"
@@ -16,6 +20,7 @@ docs = "https://rust-lang.github.io/rustup/installation/index.html"
 install = [["sh", "-c", "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y"]]
 update = [["rustup", "self", "update"]]
 uninstall = [["rustup", "self", "uninstall", "-y"]]
+uninstall_deletes = ["~/.cargo", "~/.rustup"]
 bin_dirs = ["~/.cargo/bin"]
 
 [recipe.reason]

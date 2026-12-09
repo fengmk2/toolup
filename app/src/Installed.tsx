@@ -1,100 +1,188 @@
-// The Installed page: what the scan found, one row per tool, and where each tool is installed.
-import { computed, platform, resource, Scroll, signal, Text, View } from "nsh";
-import { Button, DataTable, Input, Link, Tab, Tabs } from "nsh/base";
+// The app's one page: what the scan found, what can be updated or installed, and the tasks.
+import { computed, platform, Scroll, signal, Text, View } from "nsh";
+import { Button, DataTable, Input, Tab, Tabs } from "nsh/base";
 import { t } from "nsh/i18n";
-import { fromOtherSource, leading, scan } from "./core";
-import type { Instance, Recipe, Scan, Source, Text2, ToolReport } from "./core";
+import { Confirm } from "./Confirm";
+import type { Ask } from "./Confirm";
+import { check, fromOtherSource, leading, offer, scan, setRule, updatable } from "./core";
+import type { Choice, Instance, Offer, Scan, Source, Tool, ToolReport } from "./core";
+import { Detail } from "./Detail";
+import { TaskPanel } from "./TaskPanel";
+import { createTasks } from "./tasks";
+import { buttonClass, local, matches, note, short, sourceName, tableClasses } from "./text";
 
-type ViewName = "all" | "other_source" | "several" | "outside";
+type ToolView = "all" | "updates" | "other_source" | "several";
+type ViewName = ToolView | "available" | "outside" | "tasks";
 
 const terminal = platform.idiom === "terminal";
 
-/** A text of the catalog in the language the app shows. */
-function local(text: Text2): string {
-  return t("lang") === "zh" ? text.zh : text.en;
-}
-
-function sourceName(instance: { source: Source; manager?: string | null }): string {
-  return instance.manager ?? t(`source.${instance.source}`);
-}
-
-function note(tool: ToolReport, instance: Instance): string {
-  if (fromOtherSource(tool, instance)) return t("note.other_source");
-  return instance.standing === "read-only" ? t("note.read_only") : "";
-}
-
-/** `path` with the home directory written as `~`. */
-function short(path: string, home: string): string {
-  const inside = path.startsWith(home) && /^[\\/]/.test(path.slice(home.length));
-  return inside ? `~${path.slice(home.length)}` : path;
-}
-
-// The table's texts take the theme's colors: its own default is dark text, on any background.
-const tableClasses = {
-  headerCell: "text-muted-foreground",
-  cell: "text-foreground",
-  rowSelected: "bg-accent",
-};
-
-function matches(name: string, query: string): boolean {
-  return name.toLowerCase().includes(query.trim().toLowerCase());
-}
-
 export function Installed() {
-  const found = resource(scan);
+  const scanned = signal<Scan | null>(null);
+  const scanning = signal(true);
+  const checking = signal(false);
+  const failure = signal<string | null>(null);
+  const checkFailure = signal<string | null>(null);
+  const ruleFailure = signal<string | null>(null);
   const view = signal<ViewName>("all");
   const query = signal("");
   const selected = signal<string | null>(null);
+  const ask = signal<Ask | null>(null);
 
-  const tools = computed(() => found()?.report.tools ?? []);
-  const others = computed(() => found()?.report.others ?? []);
+  // Scans, shows what the scan found, then asks the sources for their latest versions. A scan
+  // that starts later takes over.
+  let latest = 0;
+  async function refresh() {
+    const mine = ++latest;
+    scanning.set(true);
+    failure.set(null);
+    let found: Scan;
+    try {
+      found = await scan();
+    } catch (error) {
+      if (mine === latest) {
+        failure.set(String(error));
+        scanning.set(false);
+      }
+      return;
+    }
+    if (mine !== latest) return;
+    scanned.set(found);
+    scanning.set(false);
+    checking.set(true);
+    checkFailure.set(null);
+    try {
+      const report = await check(found.report);
+      if (mine === latest) scanned.set({ ...found, report });
+    } catch (error) {
+      if (mine === latest) checkFailure.set(String(error));
+    } finally {
+      if (mine === latest) checking.set(false);
+    }
+  }
+  void refresh();
+  // A task changes what is installed, however it ends.
+  const tasks = createTasks(() => void refresh());
+
+  const report = () => scanned()?.report;
+  const home = () => report()?.home ?? "";
+  const tools = computed(() => report()?.tools ?? []);
+  const others = computed(() => report()?.others ?? []);
+  const available = computed(() => {
+    const installed = new Set(tools().map((tool) => tool.id));
+    const entries = [...(scanned()?.catalog.values() ?? [])].filter((entry) => !installed.has(entry.id));
+    return entries.sort((a, b) => a.name.localeCompare(b.name));
+  });
   const views = computed(() => ({
     all: tools(),
+    updates: tools().filter((tool) => tool.instances.some(updatable)),
     other_source: tools().filter((tool) => tool.instances.some((instance) => fromOtherSource(tool, instance))),
     several: tools().filter((tool) => tool.instances.length > 1),
   }));
-  const shown = computed(() => {
+  const toolView = (): ToolView | null => {
     const name = view();
-    return name === "outside" ? [] : views()[name].filter((tool) => matches(tool.name, query()));
+    return name === "available" || name === "outside" || name === "tasks" ? null : name;
+  };
+  const shown = computed(() => {
+    const name = toolView();
+    return name ? views()[name].filter((tool) => matches(tool.name, query())) : [];
   });
+  const shownAvailable = computed(() => available().filter((entry) => matches(entry.name, query())));
   const shownOthers = computed(() => others().filter((other) => matches(other.name, query())));
   const detail = computed(() => shown().find((tool) => tool.id === selected()) ?? null);
+  const detailEntry = computed(() => (view() === "available" ? shownAvailable().find((entry) => entry.id === selected()) : undefined));
 
-  const home = () => found()?.report.home ?? "";
+  // The installation a row is about: in Updates the one to update, else the one PATH resolves to.
+  const rowInstance = (tool: ToolReport): Instance => (view() === "updates" && tool.instances.find(updatable)) || leading(tool);
+  const latestText = (instance: Instance) => {
+    if (instance.held) return t("latest.held");
+    if (instance.rule?.kind === "pin") return t("latest.pinned");
+    if (instance.rule?.kind === "skip") return t("latest.skipped", { version: instance.rule.version });
+    if (instance.outdated) return instance.latest ?? "";
+    return instance.latest ? t("latest.current") : "";
+  };
   const rows = computed(() =>
     shown().map((tool) => {
-      const instance = leading(tool);
+      const instance = rowInstance(tool);
       const more = tool.instances.length - 1;
       return {
         tool: tool.name,
         version: instance.version ?? "",
+        latest: latestText(instance),
         source: sourceName(instance),
         note: [note(tool, instance), more > 0 ? t("note.more", { count: more }) : ""].filter(Boolean).join(t("note.separator")),
         path: instance.path ? short(instance.path, home()) : t("detail.not_on_path"),
       };
     }),
   );
+  const method = (entry: Tool) => {
+    const source = entry.recipes.find((recipe) => recipe.platforms.includes(report()!.platform))?.method.source;
+    if (!source || source === "unsupported") return t("available.unsupported");
+    return source === "needsnewerapp" ? t("available.newer_app") : t(`source.${source as Source}`);
+  };
+  const availableRows = computed(() =>
+    shownAvailable().map((entry) => ({ tool: entry.name, method: method(entry), description: local(entry.description) })),
+  );
   const otherRows = computed(() =>
     shownOthers().map((other) => ({ package: other.name, version: other.version ?? "", source: sourceName(other) })),
   );
 
   const summary = () => {
-    const scanned = found();
-    if (!scanned) return found.error() ? t("installed.failed", { error: String(found.error()) }) : t("installed.scanning");
-    return t("installed.summary", {
+    const found = scanned();
+    if (failure()) return t("installed.failed", { error: failure()! });
+    if (!found) return t("installed.scanning");
+    const text = t("installed.summary", {
       tools: tools().length,
       instances: tools().reduce((count, tool) => count + tool.instances.length, 0),
-      seconds: (scanned.report.elapsed_ms / 1000).toFixed(1),
+      seconds: (found.report.elapsed_ms / 1000).toFixed(1),
     });
+    return checking() ? `${text}${t("note.separator")}${t("installed.checking")}` : text;
   };
 
-  const tab = (name: ViewName, count: number) => (
+  // Every update Toolup can run, in one question.
+  async function updateAll() {
+    const current = report();
+    if (!current) return;
+    const requests = views().updates.flatMap((tool) =>
+      tool.instances.flatMap((instance, index) => (updatable(instance) ? [{ action: "update" as const, tool: tool.id, instance: index }] : [])),
+    );
+    const offers = (await Promise.all(requests.map((request) => offer(current, request)))).filter((offer): offer is Offer => offer !== null);
+    if (offers.length > 0) ask.set({ title: t("confirm.update_all", { count: offers.length }), offers });
+  }
+
+  // The core keeps the rule and gives the report back with it. A scan that ended meanwhile has
+  // a report from before the rule: scan again.
+  async function rule(tool: string, instance: number, choice: Choice) {
+    const found = scanned();
+    if (!found) return;
+    ruleFailure.set(null);
+    try {
+      const report = await setRule(found.report, tool, instance, choice);
+      if (scanned() === found) scanned.set({ ...found, report });
+      else void refresh();
+    } catch (error) {
+      ruleFailure.set(String(error));
+    }
+  }
+
+  function confirmed() {
+    const asked = ask();
+    const current = report();
+    ask.set(null);
+    if (!asked || !current) return;
+    view.set("tasks");
+    void tasks.run(current, asked.offers);
+  }
+
+  const tab = (name: ViewName, label: string) => (
     <Tab selected={view() === name} onPress={() => view.set(name)} class="px-3 py-1">
-      <Text class="text-foreground" style={{ fontWeight: view() === name ? "700" : "400" }}>
-        {t(`view.${name}`, { count })}
-      </Text>
+      <Text class="text-foreground" style={{ fontWeight: view() === name ? "700" : "400" }}>{label}</Text>
     </Tab>
   );
+  const empty = () => <Text class="text-muted-foreground">{scanned() ? t("installed.empty") : ""}</Text>;
+  const select = (ids: string[]) => (event: { selection?: { row?: number | null } | null }) => {
+    const row = event.selection?.row;
+    selected.set(row == null ? null : (ids[row] ?? null));
+  };
 
   return (
     <View
@@ -108,149 +196,141 @@ export function Installed() {
     >
       <View class="flex-1" style={{ padding: terminal ? 0 : 16, gap: terminal ? 0 : 12 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
-          <Text class="text-foreground" style={{ fontSize: 20, fontWeight: "700" }}>{t("installed.title")}</Text>
+          <Text class="text-foreground" style={{ fontSize: 20, fontWeight: "700" }}>Toolup</Text>
           <Text class="text-muted-foreground" style={{ flex: 1, numberOfLines: 1 }}>{summary()}</Text>
-          <Button onPress={() => found.refetch()} disabled={found.loading()} class="px-3 py-1 rounded-md border border-border">
+          <Button onPress={() => void refresh()} disabled={scanning() || checking()} class={buttonClass} testID="rescan">
             <Text class="text-foreground">{t("installed.rescan")}</Text>
           </Button>
         </View>
 
         <View style={{ flexDirection: "row", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
-          <Tabs orientation="horizontal" accessibilityLabel={t("installed.views")} class="flex-row" style={{ gap: 4 }}>
-            {tab("all", tools().length)}
-            {tab("other_source", views().other_source.length)}
-            {tab("several", views().several.length)}
-            {tab("outside", others().length)}
+          <Tabs orientation="horizontal" accessibilityLabel={t("installed.views")} class="flex-row" style={{ gap: 4, flexWrap: "wrap" }}>
+            {tab("all", t("view.all", { count: tools().length }))}
+            {tab("updates", t("view.updates", { count: views().updates.length }))}
+            {tab("other_source", t("view.other_source", { count: views().other_source.length }))}
+            {tab("several", t("view.several", { count: views().several.length }))}
+            {tab("available", t("view.available", { count: available().length }))}
+            {tab("outside", t("view.outside", { count: others().length }))}
+            {tab("tasks", tasks.active().length > 0 ? t("view.tasks", { count: tasks.active().length }) : t("view.tasks_idle"))}
           </Tabs>
-          <Input
-            value={query()}
-            onChange={(event) => query.set(event.value)}
-            placeholder={t("installed.search")}
-            class="px-2 py-1 rounded-md border border-border text-foreground"
-            style={{ flex: 1, minWidth: 160 }}
-          />
-        </View>
-
-        <View class="flex-1" style={{ flexDirection: terminal ? "column" : "row", gap: terminal ? 0 : 12 }}>
-          {view() === "outside" ? (
-            <DataTable
-              columns={[
-                { key: "package", title: t("column.package"), width: 240, grow: 1 },
-                { key: "version", title: t("column.version"), width: 140 },
-                { key: "source", title: t("column.source"), width: 140 },
-              ]}
-              data={otherRows()}
-              classes={tableClasses}
-              testID="others"
-              accessibilityLabel={t("view.outside", { count: others().length })}
-              empty={<Text class="text-muted-foreground">{t("installed.empty")}</Text>}
-              style={{ flex: 1 }}
-            />
-          ) : (
-            <DataTable
-              columns={[
-                { key: "tool", title: t("column.tool"), width: 132 },
-                { key: "version", title: t("column.version"), width: 104 },
-                { key: "source", title: t("column.source"), width: 136 },
-                { key: "note", title: t("column.note"), width: 168 },
-                { key: "path", title: t("column.path"), width: 200, grow: 1 },
-              ]}
-              data={rows()}
-              classes={tableClasses}
-              columnSelectable={false}
-              selection={detail() ? { row: shown().indexOf(detail()!) } : null}
-              onSelectionChange={(event) => {
-                const row = event.selection?.row;
-                selected.set(row == null ? null : (shown()[row]?.id ?? null));
-              }}
-              testID="tools"
-              accessibilityLabel={t("installed.title")}
-              empty={<Text class="text-muted-foreground">{found() ? t("installed.empty") : ""}</Text>}
-              style={{ flex: terminal ? 1 : 2 }}
+          {view() !== "tasks" && (
+            <Input
+              value={query()}
+              onChange={(event) => query.set(event.value)}
+              placeholder={t("installed.search")}
+              class="px-2 py-1 rounded-md border border-border text-foreground"
+              style={{ flex: 1, minWidth: 160 }}
             />
           )}
-          {view() !== "outside" && (
-            // Beside the table in a window. In a terminal, under it: half the height once a tool is selected.
-            <View class="rounded-md border border-border" style={{ flex: terminal ? (detail() ? 1 : undefined) : 1, padding: 12 }}>
-              {detail() ? (
-                <Scroll style={{ flex: 1 }}>
-                  <Detail tool={detail()!} scanned={found()!} />
-                </Scroll>
-              ) : (
-                <Text class="text-muted-foreground">{t("installed.pick")}</Text>
+        </View>
+
+        {view() === "updates" && (
+          <View style={{ gap: 0 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
+              <Text class="text-muted-foreground" style={{ flex: 1, numberOfLines: 1 }}>
+                {checking() ? t("installed.checking") : report()?.checked ? t("updates.hint") : ""}
+              </Text>
+              {views().updates.length > 0 && (
+                <Button onPress={() => void updateAll()} disabled={tasks.active().length > 0} class={buttonClass} testID="update-all">
+                  <Text class="text-foreground">{t("updates.all")}</Text>
+                </Button>
               )}
             </View>
-          )}
-        </View>
-      </View>
-    </View>
-  );
-}
+            {[...(report()?.problems ?? []), ...(checkFailure() ? [checkFailure()!] : [])].map((problem) => (
+              <Text class="text-destructive" style={{ userSelect: "text" }}>{t("updates.problem", { problem })}</Text>
+            ))}
+          </View>
+        )}
+        {tasks.failure() ? <Text class="text-destructive">{t("tasks.failure", { error: tasks.failure()! })}</Text> : null}
+        {ruleFailure() ? <Text class="text-destructive" style={{ userSelect: "text" }}>{t("rules.failure", { error: ruleFailure()! })}</Text> : null}
 
-/** Where one tool is installed, and how Toolup would install it here. */
-function Detail(props: { tool: ToolReport; scanned: Scan }) {
-  const entry = () => props.scanned.catalog.get(props.tool.id);
-  const recipe = (): Recipe | undefined =>
-    entry()?.recipes.find((recipe) => recipe.platforms.includes(props.scanned.report.platform));
-  const where = (instance: Instance) => {
-    if (!instance.path) return t("detail.not_on_path");
-    return instance.active ? t("detail.active") : t("detail.shadowed");
-  };
-
-  return (
-    <View style={{ gap: 8 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
-        <Text class="text-foreground" style={{ fontSize: 16, fontWeight: "700" }}>{props.tool.name}</Text>
-        {entry() && (
-          <Link href={entry()!.homepage}>
-            <Text class="text-primary underline">{t("detail.homepage")}</Text>
-          </Link>
+        {view() === "tasks" ? (
+          <TaskPanel tasks={tasks} home={home()} report={report()} onAsk={(asked) => ask.set(asked)} />
+        ) : (
+          <View class="flex-1" style={{ flexDirection: terminal ? "column" : "row", gap: terminal ? 0 : 12 }}>
+            {view() === "outside" ? (
+              <DataTable
+                columns={[
+                  { key: "package", title: t("column.package"), width: 240, grow: 1 },
+                  { key: "version", title: t("column.version"), width: 140 },
+                  { key: "source", title: t("column.source"), width: 140 },
+                ]}
+                data={otherRows()}
+                classes={tableClasses}
+                testID="others"
+                accessibilityLabel={t("view.outside", { count: others().length })}
+                empty={empty()}
+                style={{ flex: 1 }}
+              />
+            ) : view() === "available" ? (
+              <DataTable
+                columns={[
+                  { key: "tool", title: t("column.tool"), width: 132 },
+                  { key: "method", title: t("column.method"), width: 144 },
+                  { key: "description", title: t("column.description"), width: 240, grow: 1 },
+                ]}
+                data={availableRows()}
+                classes={tableClasses}
+                columnSelectable={false}
+                selection={detailEntry() ? { row: shownAvailable().indexOf(detailEntry()!) } : null}
+                onSelectionChange={select(shownAvailable().map((entry) => entry.id))}
+                testID="available"
+                accessibilityLabel={t("view.available", { count: available().length })}
+                empty={empty()}
+                style={{ flex: terminal ? 1 : 2 }}
+              />
+            ) : (
+              <DataTable
+                columns={[
+                  { key: "tool", title: t("column.tool"), width: 132 },
+                  { key: "version", title: t("column.version"), width: 96 },
+                  { key: "latest", title: t("column.latest"), width: 96 },
+                  { key: "source", title: t("column.source"), width: 128 },
+                  { key: "note", title: t("column.note"), width: 152 },
+                  { key: "path", title: t("column.path"), width: 200, grow: 1 },
+                ]}
+                data={rows()}
+                classes={tableClasses}
+                columnSelectable={false}
+                selection={detail() ? { row: shown().indexOf(detail()!) } : null}
+                onSelectionChange={select(shown().map((tool) => tool.id))}
+                testID="tools"
+                accessibilityLabel={t("installed.title")}
+                empty={empty()}
+                style={{ flex: terminal ? 1 : 2 }}
+              />
+            )}
+            {view() !== "outside" && (
+              // Beside the table in a window. In a terminal, under it: half the height once a tool is selected.
+              <View
+                class="rounded-md border border-border"
+                style={{ flex: terminal ? (detail() || detailEntry() ? 1 : undefined) : 1, padding: 12 }}
+              >
+                {detail() || detailEntry() ? (
+                  <Scroll style={{ flex: 1 }}>
+                    <Detail
+                      entry={detailEntry() ?? scanned()!.catalog.get(detail()!.id)}
+                      tool={detail()}
+                      scanned={scanned()!}
+                      busy={tasks.active().some((task) => task.plan.tool === selected())}
+                      recent={tasks.of(selected() ?? "")}
+                      onAsk={(asked) => ask.set(asked)}
+                      onRule={(instance, choice) => void rule(detail()!.id, instance, choice)}
+                      onOpenTask={(key) => {
+                        tasks.pick(key);
+                        view.set("tasks");
+                      }}
+                    />
+                  </Scroll>
+                ) : (
+                  <Text class="text-muted-foreground">{t("installed.pick")}</Text>
+                )}
+              </View>
+            )}
+          </View>
         )}
       </View>
-      {entry() && <Text class="text-muted-foreground">{local(entry()!.description)}</Text>}
-
-      <Text class="text-foreground" style={{ fontWeight: "700" }}>{t("detail.installations")}</Text>
-      {props.tool.instances.map((instance) => (
-        <View style={{ gap: 0 }}>
-          <Text class="text-foreground" style={{ numberOfLines: 1 }}>
-            {[instance.version ?? "?", sourceName(instance), where(instance), note(props.tool, instance)].filter(Boolean).join("  ·  ")}
-          </Text>
-          <Text class="text-muted-foreground" style={{ numberOfLines: 1, textOverflow: "ellipsis-middle", userSelect: "text" }}>
-            {instance.path ? short(instance.path, props.scanned.report.home) : (instance.package ?? "")}
-          </Text>
-        </View>
-      ))}
-
-      <RecipeNote recipe={recipe()} />
+      <Confirm ask={ask()} home={home()} onConfirm={confirmed} onCancel={() => ask.set(null)} />
     </View>
-  );
-}
-
-function RecipeNote(props: { recipe: Recipe | undefined }) {
-  const source = props.recipe?.method.source;
-  if (!props.recipe || source === "unsupported") {
-    return (
-      <View style={{ gap: 0 }}>
-        <Text class="text-foreground">{t("detail.no_recipe")}</Text>
-        {props.recipe && <Text class="text-muted-foreground">{local(props.recipe.reason)}</Text>}
-        {props.recipe && <Docs href={props.recipe.docs} />}
-      </View>
-    );
-  }
-  if (source === "needsnewerapp") return <Text class="text-foreground">{t("detail.newer_app")}</Text>;
-  return (
-    <View style={{ gap: 0 }}>
-      <Text class="text-foreground">{t("detail.recipe", { source: t(`source.${source as Source}`) })}</Text>
-      <Text class="text-muted-foreground">{local(props.recipe.reason)}</Text>
-      <Docs href={props.recipe.docs} />
-    </View>
-  );
-}
-
-function Docs(props: { href: string }) {
-  return (
-    <Link href={props.href}>
-      <Text class="text-primary underline">{t("detail.docs")}</Text>
-    </Link>
   );
 }

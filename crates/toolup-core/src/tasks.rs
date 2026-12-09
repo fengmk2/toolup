@@ -1,0 +1,1165 @@
+//! Installing, updating and uninstalling: what would run, and running it.
+//!
+//! A [`Plan`] lists the commands and the deletions of one action on one tool, so the interface
+//! can show them before anything runs. [`Tasks`] runs plans and keeps what each one printed. The
+//! tasks of one source run one at a time, in the order they were added: package managers do not
+//! take two commands at once. Tasks of different sources run side by side. A task that ended
+//! goes to the history ([`crate::history`]), and [`again`] asks for a failed one once more.
+//!
+//! A migration replaces an installation from another source by the catalog's own. It installs
+//! first, checks that the new installation is there and runs, and only then uninstalls the old
+//! one through the source it came from. When the install fails, the old installation stays.
+
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+
+use crate::catalog::{self, Catalog, Method, Recipe, SourceKind, Tool};
+use crate::history::{self, History, Record};
+use crate::machine::Machine;
+use crate::scan::{self, Instance, Place, Report, Standing, ToolReport};
+use crate::{latest, process, sources, version};
+
+/// How long a command gets to end after it was asked to, before it is killed.
+const GRACE: Duration = Duration::from_secs(5);
+/// How long a new installation gets to print its version.
+const VERIFY_LIMIT: Duration = Duration::from_secs(15);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Action {
+    Install,
+    Update,
+    Uninstall,
+    /// Install the catalog's way, then uninstall one installation from another source.
+    Migrate,
+}
+
+/// What the user asked for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Request {
+    pub action: Action,
+    /// The tool's id.
+    pub tool: String,
+    /// Which installation of the tool, by its place in the report. Not for an install.
+    #[serde(default)]
+    pub instance: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Step {
+    /// A command, run without a shell.
+    Run { program: String, args: Vec<String> },
+    /// A file or a directory to delete.
+    Remove { path: PathBuf },
+    /// A check that the catalog's installation of the tool is there and prints its version. The
+    /// task stops when it is not: in a migration this stands between the install and the
+    /// uninstall. The last check of a plan also says what PATH resolves the tool's command to.
+    Verify { last: bool },
+}
+
+impl Step {
+    /// The step as one line: the command as a shell would take it, or the path to delete.
+    pub fn line(&self) -> String {
+        match self {
+            Step::Run { program, args } => {
+                let words = std::iter::once(program).chain(args);
+                words.map(|word| quote(word)).collect::<Vec<_>>().join(" ")
+            }
+            Step::Remove { path } => path.display().to_string(),
+            Step::Verify { .. } => "check the new installation".to_string(),
+        }
+    }
+}
+
+fn quote(word: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_./:=@%+,~\\".contains(c);
+    if !word.is_empty() && word.chars().all(plain) {
+        word.to_string()
+    } else {
+        format!("'{}'", word.replace('\'', "'\\''"))
+    }
+}
+
+/// Everything one action on one tool does, in order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Plan {
+    pub tool: String,
+    pub name: String,
+    pub action: Action,
+    /// The source whose commands run. Tasks of one source run one at a time.
+    pub source: SourceKind,
+    pub steps: Vec<Step>,
+    /// Paths the commands delete, as the catalog says, for the user to read before the task
+    /// starts. The task itself deletes the paths of its `Remove` steps only.
+    #[serde(default)]
+    pub also_deletes: Vec<PathBuf>,
+    /// The installation a migration replaces.
+    #[serde(default)]
+    pub replaces: Option<Replaced>,
+    /// The installation the plan updates, uninstalls or replaces. `None` for an install.
+    #[serde(default)]
+    pub target: Option<Place>,
+}
+
+impl Plan {
+    /// The sources whose commands the plan runs: its own, and for a migration the one that
+    /// uninstalls the old installation.
+    fn sources(&self) -> Vec<SourceKind> {
+        let old = self.replaces.as_ref().filter(|old| old.removed);
+        let old = old.map(|old| old.source).filter(|old| *old != self.source);
+        std::iter::once(self.source).chain(old).collect()
+    }
+}
+
+/// The installation a migration replaces.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Replaced {
+    pub source: SourceKind,
+    pub path: Option<PathBuf>,
+    /// The plan uninstalls it through its source. `false` for an installation of unknown origin:
+    /// it stays, and the task says where it is.
+    pub removed: bool,
+}
+
+/// Why Toolup does not offer an action.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "reason", rename_all = "kebab-case")]
+pub enum Refusal {
+    /// The catalog has no such tool.
+    UnknownTool,
+    /// The catalog has no install method for the tool on this platform.
+    NoRecipe,
+    /// The install method needs a newer version of Toolup.
+    NeedsNewerApp,
+    /// The tool is installed the catalog's way already.
+    AlreadyInstalled,
+    /// These tools have to be installed first.
+    Requires { tools: Vec<String> },
+    /// The report has no such installation.
+    NoInstance,
+    /// Toolup shows this installation and does not manage it.
+    ReadOnly,
+    /// The installation does not follow the registry's latest version: a crate built from a Git
+    /// repository or a folder, a uv tool installed with a version constraint.
+    Held,
+    /// This version of Toolup does not run this source's commands yet.
+    SourceNotReady { source: SourceKind },
+    /// A migration would install into the directory the old installation has its command in, and
+    /// uninstalling the old one afterwards would take the new command with it.
+    SamePlace,
+    /// The user pinned the installation, or skipped the version the update would install.
+    ByRule,
+}
+
+/// The steps of `request`, or why there are none. `report` is the scan the request refers to.
+pub fn plan(
+    catalog: &Catalog,
+    machine: &Machine,
+    report: &Report,
+    request: &Request,
+) -> Result<Plan, Refusal> {
+    let tool = catalog.tool(&request.tool).ok_or(Refusal::UnknownTool)?;
+    let found = report.tools.iter().find(|found| found.id == tool.id);
+    let planner = Planner {
+        tool,
+        recipe: tool.recipe(machine.platform),
+        found,
+        report,
+        machine,
+    };
+    let instance = || {
+        let instances = found.map(|found| &found.instances);
+        request
+            .instance
+            .and_then(|index| instances?.get(index))
+            .ok_or(Refusal::NoInstance)
+    };
+    let mut plan = Plan {
+        tool: tool.id.clone(),
+        name: tool.name.clone(),
+        action: request.action,
+        source: SourceKind::Unknown,
+        steps: Vec::new(),
+        also_deletes: Vec::new(),
+        replaces: None,
+        target: None,
+    };
+    match request.action {
+        Action::Install => (plan.source, plan.steps) = planner.install()?,
+        Action::Update | Action::Uninstall => {
+            let update = request.action == Action::Update;
+            let instance = instance()?;
+            if update && instance.rule.is_some() {
+                return Err(Refusal::ByRule);
+            }
+            plan.target = Some(instance.place());
+            (plan.source, plan.steps, plan.also_deletes) =
+                planner.through_source(instance, update)?;
+        }
+        Action::Migrate => {
+            let old = instance()?;
+            plan.target = Some(old.place());
+            (plan.source, plan.steps) = planner.install()?;
+            // An installation of unknown origin has no source to uninstall it through.
+            let uninstall = match old.source {
+                SourceKind::Unknown => None,
+                _ => Some(planner.through_source(old, false)?),
+            };
+            if uninstall.is_some() && planner.installs_beside(old) {
+                return Err(Refusal::SamePlace);
+            }
+            plan.replaces = Some(Replaced {
+                source: old.source,
+                path: old.path.clone(),
+                removed: uninstall.is_some(),
+            });
+            plan.steps.push(Step::Verify {
+                last: uninstall.is_none(),
+            });
+            if let Some((_, steps, also_deletes)) = uninstall {
+                plan.steps.extend(steps);
+                plan.steps.push(Step::Verify { last: true });
+                plan.also_deletes = also_deletes;
+            }
+        }
+    }
+    Ok(plan)
+}
+
+/// What a plan is made from.
+/// The request that asks once more for what `plan` did, on the installations of `report`.
+/// `None` when the report no longer has the installation the plan worked on.
+pub fn again(plan: &Plan, report: &Report) -> Option<Request> {
+    let instance = match (&plan.target, plan.action) {
+        (None, Action::Install) => None,
+        (None, _) => return None,
+        (Some(target), _) => {
+            let tool = report.tools.iter().find(|tool| tool.id == plan.tool)?;
+            let same = |instance: &Instance| instance.place() == *target;
+            Some(tool.instances.iter().position(same)?)
+        }
+    };
+    Some(Request {
+        action: plan.action,
+        tool: plan.tool.clone(),
+        instance,
+    })
+}
+
+struct Planner<'a> {
+    tool: &'a Tool,
+    /// The catalog's install method on this platform.
+    recipe: Option<&'a Recipe>,
+    /// What the scan found of the tool.
+    found: Option<&'a ToolReport>,
+    report: &'a Report,
+    machine: &'a Machine,
+}
+
+impl Planner<'_> {
+    fn run(&self, program: &str, args: &[&str]) -> Step {
+        Step::Run {
+            program: manager(program, self.report, self.machine),
+            args: args.iter().map(|arg| arg.to_string()).collect(),
+        }
+    }
+
+    /// `cargo install` also moves an installed crate to the newest version.
+    fn cargo_install(&self, name: &str) -> Step {
+        let locked = matches!(self.recipe.map(|recipe| &recipe.method),
+            Some(Method::Cargo(package)) if package.package == name && package.locked);
+        match locked {
+            true => self.run("cargo", &["install", "--locked", name]),
+            false => self.run("cargo", &["install", name]),
+        }
+    }
+
+    /// The catalog's install method, as steps.
+    fn install(&self) -> Result<(SourceKind, Vec<Step>), Refusal> {
+        let recipe = self.recipe.ok_or(Refusal::NoRecipe)?;
+        let recommended = |instance: &Instance| instance.standing == Standing::Recommended;
+        if self
+            .found
+            .is_some_and(|found| found.instances.iter().any(recommended))
+        {
+            return Err(Refusal::AlreadyInstalled);
+        }
+        let has = |id: &String| self.report.tools.iter().any(|found| found.id == *id);
+        let missing: Vec<String> = recipe
+            .requires
+            .iter()
+            .filter(|id| !has(id))
+            .cloned()
+            .collect();
+        if !missing.is_empty() {
+            return Err(Refusal::Requires { tools: missing });
+        }
+        Ok(match &recipe.method {
+            Method::Script(script) => (
+                SourceKind::Script,
+                commands(&script.install, self.tool, None, self.machine),
+            ),
+            Method::Homebrew(package) => (
+                SourceKind::Homebrew,
+                vec![self.run("brew", &["install", &package.package])],
+            ),
+            Method::Npm(package) => (
+                SourceKind::Npm,
+                vec![self.run("npm", &["install", "-g", &package.package])],
+            ),
+            Method::Cargo(package) => (
+                SourceKind::Cargo,
+                vec![self.cargo_install(&package.package)],
+            ),
+            Method::Uv(package) => (
+                SourceKind::Uv,
+                vec![self.run("uv", &["tool", "install", &package.package])],
+            ),
+            Method::Unsupported => return Err(Refusal::NoRecipe),
+            Method::NeedsNewerApp { .. } => return Err(Refusal::NeedsNewerApp),
+            method => match method.kind() {
+                Some(source) => return Err(Refusal::SourceNotReady { source }),
+                None => return Err(Refusal::NoRecipe),
+            },
+        })
+    }
+
+    /// An update or an uninstall of `instance`, through the source it came from: the source, the
+    /// steps, and the paths the catalog says the commands delete.
+    fn through_source(
+        &self,
+        instance: &Instance,
+        update: bool,
+    ) -> Result<(SourceKind, Vec<Step>, Vec<PathBuf>), Refusal> {
+        let package = || instance.package.as_deref().ok_or(Refusal::NoInstance);
+        if update && instance.held {
+            return Err(Refusal::Held);
+        }
+        let mut also_deletes = Vec::new();
+        let steps = match instance.source {
+            SourceKind::Homebrew => {
+                let verb = if update { "upgrade" } else { "uninstall" };
+                vec![self.run("brew", &[verb, package()?])]
+            }
+            SourceKind::Npm => {
+                let package = package()?;
+                // Without a prefix npm works in the prefix of the Node.js that PATH resolves,
+                // which may not be the one this package sits in.
+                let prefix = instance.real_path.as_deref().and_then(scan::npm_package);
+                let prefix = prefix.map(|found| found.prefix.display().to_string());
+                let latest = format!("{package}@latest");
+                let mut args = vec![if update { "install" } else { "uninstall" }, "-g"];
+                if let Some(prefix) = &prefix {
+                    args.extend(["--prefix", prefix]);
+                }
+                args.push(if update { &latest } else { package });
+                vec![self.run("npm", &args)]
+            }
+            SourceKind::Cargo => vec![match update {
+                true => self.cargo_install(package()?),
+                false => self.run("cargo", &["uninstall", package()?]),
+            }],
+            SourceKind::Uv => {
+                let verb = if update { "upgrade" } else { "uninstall" };
+                vec![self.run("uv", &["tool", verb, package()?])]
+            }
+            SourceKind::Script => {
+                // The scan calls an installation the script's only when the recipe here is a
+                // script, so anything else is a report that does not fit this catalog.
+                let Some(Method::Script(script)) = self.recipe.map(|recipe| &recipe.method) else {
+                    return Err(Refusal::ReadOnly);
+                };
+                if update {
+                    commands(&script.update, self.tool, Some(instance), self.machine)
+                } else {
+                    let uninstall = &script.uninstall;
+                    let mut steps = commands(uninstall, self.tool, Some(instance), self.machine);
+                    let told = script.uninstall_deletes.iter();
+                    also_deletes = told.map(|path| self.machine.expand(path)).collect();
+                    steps.extend(script.remove.iter().map(|path| Step::Remove {
+                        path: self.machine.expand(path),
+                    }));
+                    steps
+                }
+            }
+            source if !source.is_managed() => return Err(Refusal::ReadOnly),
+            source => return Err(Refusal::SourceNotReady { source }),
+        };
+        Ok((instance.source, steps, also_deletes))
+    }
+
+    /// Whether the recipe's script puts the tool into the directory `old` has its command in.
+    /// The source of `old` deletes that command when it uninstalls, whatever it is by then.
+    fn installs_beside(&self, old: &Instance) -> bool {
+        let Some(Method::Script(script)) = self.recipe.map(|recipe| &recipe.method) else {
+            return false;
+        };
+        let dir = old
+            .path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(sources::real);
+        dir.is_some_and(|dir| {
+            let mut bin_dirs = script.bin_dirs.iter();
+            bin_dirs.any(|bin_dir| sources::real(&self.machine.expand(bin_dir)) == dir)
+        })
+    }
+}
+
+/// The tools whose installation provides a package manager's command.
+const PROVIDERS: &[(&str, &str)] = &[("npm", "node"), ("cargo", "rustup"), ("uv", "uv")];
+
+/// How a step names a package manager's command: by its bare name when PATH has it. An install
+/// script may have put it where the PATH this program started with does not look, so the command
+/// beside an installation the scan found is next, by its full path.
+fn manager(program: &str, report: &Report, machine: &Machine) -> String {
+    let beside = || {
+        let (_, provider) = PROVIDERS.iter().find(|(command, _)| *command == program)?;
+        let found = report.tools.iter().find(|tool| tool.id == *provider)?;
+        let mut dirs = found
+            .instances
+            .iter()
+            .filter_map(|instance| instance.path.as_deref()?.parent());
+        dirs.find_map(|dir| machine.executable_in(dir, program))
+    };
+    match machine.find_all(program).is_empty() {
+        true => beside().map(|path| path.display().to_string()),
+        false => None,
+    }
+    .unwrap_or_else(|| program.to_string())
+}
+
+/// A recipe's commands as steps. A command that starts with one of the tool's own executables
+/// (`uv self update`) runs the executable of `instance`: PATH may resolve the bare name to another
+/// installation of the tool.
+fn commands(
+    commands: &[Vec<String>],
+    tool: &Tool,
+    instance: Option<&Instance>,
+    machine: &Machine,
+) -> Vec<Step> {
+    let own = |program: &String| {
+        let path = instance?.path.as_ref()?;
+        if !tool.bins.contains(program) {
+            return None;
+        }
+        let beside = if *program == instance?.bin {
+            Some(path.clone())
+        } else {
+            machine.executable_in(path.parent()?, program)
+        };
+        Some(beside?.display().to_string())
+    };
+    commands
+        .iter()
+        .filter_map(|command| {
+            let (program, args) = command.split_first()?;
+            Some(Step::Run {
+                program: own(program).unwrap_or_else(|| program.clone()),
+                args: args.to_vec(),
+            })
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    /// Waiting for another task of the same source to end.
+    Queued,
+    Running,
+    Succeeded,
+    Failed,
+    Cancelled,
+}
+
+impl Status {
+    pub fn is_over(self) -> bool {
+        !matches!(self, Status::Queued | Status::Running)
+    }
+}
+
+/// How a plan ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outcome {
+    pub status: Status,
+    /// Why it failed.
+    pub message: Option<String>,
+}
+
+/// Runs the steps of `plan` in order and stops at the first one that fails. Every command and
+/// every line a command prints goes to `line`. Setting `cancel` stops the running command.
+pub fn run(
+    plan: &Plan,
+    catalog: &Catalog,
+    machine: &Machine,
+    cancel: &AtomicBool,
+    line: &mut dyn FnMut(String),
+) -> Outcome {
+    let failed = |message: String| Outcome {
+        status: Status::Failed,
+        message: Some(message),
+    };
+    for step in &plan.steps {
+        if cancel.load(Ordering::Relaxed) {
+            return Outcome {
+                status: Status::Cancelled,
+                message: None,
+            };
+        }
+        match step {
+            Step::Run { program, args } => {
+                line(format!("$ {}", step.line()));
+                match execute(program, args, machine, cancel, line) {
+                    Ok(Ended::Succeeded) => {}
+                    Ok(Ended::Cancelled) => {
+                        return Outcome {
+                            status: Status::Cancelled,
+                            message: None,
+                        };
+                    }
+                    Ok(Ended::Failed(status)) => {
+                        return failed(format!("`{}` ended with {status}", step.line()));
+                    }
+                    Err(message) => return failed(message),
+                }
+            }
+            Step::Remove { path } => {
+                if !removable(machine, path) {
+                    return failed(format!(
+                        "{} is not deep enough inside the home directory, so it was left alone",
+                        path.display()
+                    ));
+                }
+                match remove(path) {
+                    Ok(true) => line(format!("removed {}", path.display())),
+                    Ok(false) => line(format!("{} was not there", path.display())),
+                    Err(error) => {
+                        return failed(format!("{} was not removed: {error}", path.display()));
+                    }
+                }
+            }
+            Step::Verify { last } => {
+                if let Err(message) = verify(plan, *last, catalog, machine, line) {
+                    return failed(message);
+                }
+            }
+        }
+    }
+    Outcome {
+        status: Status::Succeeded,
+        message: None,
+    }
+}
+
+/// Checks that the catalog's installation of the plan's tool is there and prints its version,
+/// and says where it is. The last check of a plan also says what PATH resolves the tool's command
+/// to, and names the old installation that a migration could not remove.
+fn verify(
+    plan: &Plan,
+    last: bool,
+    catalog: &Catalog,
+    machine: &Machine,
+    line: &mut dyn FnMut(String),
+) -> Result<(), String> {
+    let name = &plan.name;
+    let old = plan.replaces.as_ref();
+    // Before the old installation is uninstalled, a failed check leaves it in place.
+    let uninstalled = last && old.is_some_and(|old| old.removed);
+    let kept = match (uninstalled, old) {
+        (false, Some(_)) => " The old installation was left as it is.",
+        _ => "",
+    };
+    let tool = catalog
+        .tool(&plan.tool)
+        .ok_or_else(|| format!("the catalog has no tool `{}`", plan.tool))?;
+    let report = scan::scan(catalog, machine);
+    let found = report.tools.iter().find(|found| found.id == plan.tool);
+    let instances = found
+        .map(|found| found.instances.as_slice())
+        .unwrap_or_default();
+    let recommended = |instance: &&Instance| instance.standing == Standing::Recommended;
+    let Some(new) = instances.iter().find(recommended) else {
+        return Err(match uninstalled {
+            true => format!(
+                "{name} is gone: removing the old installation took the new one with it. \
+                 Install {name} again."
+            ),
+            false => format!(
+                "the install commands ended, and {name} is not where the catalog's install \
+                 method puts it.{kept}"
+            ),
+        });
+    };
+    let Some(path) = &new.path else {
+        // A package its package manager lists, with no command on PATH: the record stands.
+        let version = new.version.as_deref().unwrap_or("of an unknown version");
+        line(format!(
+            "{name} {version} is installed. Its command is not on PATH."
+        ));
+        return Ok(());
+    };
+    let output = process::run(path, &tool.version_args, VERIFY_LIMIT);
+    let version = output.and_then(|output| {
+        version::extract(&output.stdout).or_else(|| version::extract(&output.stderr))
+    });
+    let version = version.ok_or_else(|| {
+        let (path, args) = (path.display(), tool.version_args.join(" "));
+        format!("`{path} {args}` did not print a version.{kept}")
+    })?;
+    line(format!(
+        "{name} {version} is installed at {}",
+        path.display()
+    ));
+    if !last {
+        return Ok(());
+    }
+
+    let bin = &new.bin;
+    let first = instances.iter().find(|instance| instance.active);
+    match (new.active, first.and_then(|first| first.path.as_ref())) {
+        (true, _) => line(format!("PATH resolves `{bin}` to it.")),
+        (false, Some(first)) => line(format!(
+            "PATH still resolves `{bin}` to {}, which comes first.",
+            first.display()
+        )),
+        (false, None) => {
+            let dir = path.parent().unwrap_or(path).display();
+            line(format!(
+                "{dir} is not on the PATH Toolup started with. A new terminal may have it. If it \
+                 does not, add {dir} to PATH."
+            ));
+        }
+    }
+    if let Some(Replaced {
+        path: Some(stays),
+        removed: false,
+        ..
+    }) = old
+    {
+        line(format!(
+            "{} stays: Toolup does not know how it was installed. Remove it yourself.",
+            stays.display()
+        ));
+    }
+    Ok(())
+}
+
+enum Ended {
+    Succeeded,
+    Failed(std::process::ExitStatus),
+    Cancelled,
+}
+
+fn execute(
+    program: &str,
+    args: &[String],
+    machine: &Machine,
+    cancel: &AtomicBool,
+    line: &mut dyn FnMut(String),
+) -> Result<Ended, String> {
+    let named_by_path = Path::new(program).components().count() > 1;
+    let on_path = || machine.find_all(program).into_iter().next();
+    // Homebrew may be installed and not on the PATH this program started with.
+    let beside_the_cellar = || (program == "brew").then(|| latest::brew(machine)).flatten();
+    let resolved = match named_by_path {
+        true => PathBuf::from(program),
+        false => on_path()
+            .or_else(beside_the_cellar)
+            .ok_or_else(|| format!("`{program}` was not found on PATH"))?,
+    };
+    let mut command = Command::new(&resolved);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    // The command sees the machine's environment, PATH included.
+    command.env_clear().envs(&machine.env);
+    if let Ok(path) = std::env::join_paths(&machine.path) {
+        command.env("PATH", path);
+    }
+    // A group of its own, so that cancelling also ends what the command started.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("`{program}` did not start: {error}"))?;
+
+    let (sender, lines) = mpsc::channel();
+    let pipes: [Option<Box<dyn Read + Send>>; 2] = [
+        child.stdout.take().map(|pipe| Box::new(pipe) as _),
+        child.stderr.take().map(|pipe| Box::new(pipe) as _),
+    ];
+    for pipe in pipes.into_iter().flatten() {
+        let sender = sender.clone();
+        std::thread::spawn(move || forward(pipe, &sender));
+    }
+    drop(sender);
+
+    let mut exited: Option<Instant> = None;
+    loop {
+        match lines.recv_timeout(Duration::from_millis(100)) {
+            Ok(text) => {
+                line(text);
+                continue;
+            }
+            // Both pipes closed: the command and everything it started have ended.
+            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        if cancel.load(Ordering::Relaxed) {
+            stop(&mut child);
+            return Ok(Ended::Cancelled);
+        }
+        // A process the command left behind may hold the pipes open. Do not wait for it.
+        if let Ok(Some(_)) = child.try_wait() {
+            let since = *exited.get_or_insert_with(Instant::now);
+            if since.elapsed() > Duration::from_millis(500) {
+                break;
+            }
+        }
+    }
+    let status = child
+        .wait()
+        .map_err(|error| format!("`{program}` was lost: {error}"))?;
+    Ok(if status.success() {
+        Ended::Succeeded
+    } else {
+        Ended::Failed(status)
+    })
+}
+
+/// Sends what `pipe` prints, line by line. A carriage return ends a line too: progress output
+/// rewrites one line with it.
+fn forward(mut pipe: impl Read, sender: &Sender<String>) {
+    let mut pending = Vec::new();
+    let mut buffer = [0u8; 4096];
+    let send = |pending: &mut Vec<u8>| {
+        let text = plain(&String::from_utf8_lossy(pending));
+        pending.clear();
+        text.trim_end().is_empty() || sender.send(text.trim_end().to_string()).is_ok()
+    };
+    loop {
+        let read = match pipe.read(&mut buffer) {
+            Ok(0) | Err(_) => break,
+            Ok(read) => read,
+        };
+        for &byte in &buffer[..read] {
+            match byte {
+                b'\n' | b'\r' => {
+                    if !send(&mut pending) {
+                        return;
+                    }
+                }
+                byte => pending.push(byte),
+            }
+        }
+    }
+    send(&mut pending);
+}
+
+/// `text` without the escape sequences terminals take for colors and cursor moves.
+fn plain(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            // CSI: ends with a letter or one of `@` to `~`.
+            Some('[') => {
+                chars.by_ref().find(|c| ('@'..='~').contains(c));
+            }
+            // OSC: ends with BEL, or with ESC and a backslash.
+            Some(']') => {
+                let mut previous = ' ';
+                for c in chars.by_ref() {
+                    if c == '\u{7}' || (previous == '\u{1b}' && c == '\\') {
+                        break;
+                    }
+                    previous = c;
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Ends the command and what it started: asks first, kills after [`GRACE`].
+fn stop(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        let group = -(child.id() as i32);
+        // SAFETY: `kill` takes plain integers. The group is the one `execute` made for this child.
+        unsafe { libc::kill(group, libc::SIGTERM) };
+        let asked = Instant::now();
+        while asked.elapsed() < GRACE && !matches!(child.try_wait(), Ok(Some(_))) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        // SAFETY: as above.
+        unsafe { libc::kill(group, libc::SIGKILL) };
+    }
+    #[cfg(windows)]
+    {
+        let _ = GRACE;
+        let _ = Command::new("taskkill")
+            .args(["/PID", &child.id().to_string(), "/T", "/F"])
+            .output();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Whether a task may delete `path`: deep enough inside one of the user's own directories. The
+/// catalog's check allows only such paths. This looks again at the path after the machine's
+/// variables went into it: a variable that is not set leaves a path like `/pnpm`.
+fn removable(machine: &Machine, path: &Path) -> bool {
+    let plain = path.is_absolute()
+        && path
+            .components()
+            .all(|part| !matches!(part, Component::ParentDir | Component::CurDir));
+    plain
+        && catalog::REMOVABLE_ROOTS.iter().any(|(root, levels)| {
+            let root = machine.expand(root);
+            let inside = root
+                .is_absolute()
+                .then(|| path.strip_prefix(&root).ok())
+                .flatten();
+            inside.is_some_and(|inside| inside.components().count() >= *levels)
+        })
+}
+
+/// Deletes the file or the directory at `path`. A link is deleted, not what it points to.
+/// `false` when nothing was there.
+fn remove(path: &Path) -> std::io::Result<bool> {
+    let Ok(metadata) = path.symlink_metadata() else {
+        return Ok(false);
+    };
+    if metadata.is_dir() {
+        std::fs::remove_dir_all(path)?
+    } else {
+        std::fs::remove_file(path)?
+    }
+    Ok(true)
+}
+
+/// What happened to the tasks, in order. The interface reads these from where it left off.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "event", rename_all = "lowercase")]
+pub enum Event {
+    /// A task was added. `lines` are its steps as text.
+    Task {
+        id: u32,
+        plan: Plan,
+        lines: Vec<String>,
+    },
+    Status {
+        id: u32,
+        status: Status,
+        message: Option<String>,
+        /// When, in seconds since 1970.
+        at: u64,
+        /// The task's record in the history, once the task is over and the record is written.
+        file: Option<PathBuf>,
+    },
+    /// A command of the task, or a line a command printed.
+    Line { id: u32, text: String },
+}
+
+/// The tasks of this run of the app.
+#[derive(Default)]
+pub struct Tasks {
+    state: Mutex<State>,
+    changed: Condvar,
+    /// Where a task goes when it ends. `None`: nowhere.
+    history: Option<History>,
+}
+
+#[derive(Default)]
+struct State {
+    events: Vec<Event>,
+    /// The task with id `n` is at `n - 1`.
+    tasks: Vec<Entry>,
+}
+
+struct Entry {
+    plan: Plan,
+    /// The sources whose commands the task runs.
+    sources: Vec<SourceKind>,
+    status: Status,
+    cancel: Arc<AtomicBool>,
+    /// When the task was added, in seconds since 1970.
+    added: u64,
+}
+
+impl Tasks {
+    /// The tasks of the app. They go to the history of this machine's user.
+    pub fn global() -> &'static Arc<Tasks> {
+        static TASKS: OnceLock<Arc<Tasks>> = OnceLock::new();
+        TASKS.get_or_init(|| Arc::new(Tasks::keeping(History::of(&Machine::current()))))
+    }
+
+    /// Tasks that go to `history` when they end.
+    pub fn keeping(history: History) -> Tasks {
+        Tasks {
+            history: Some(history),
+            ..Tasks::default()
+        }
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Adds a task that runs `plan` on `machine`, and returns its id. It starts once the tasks
+    /// that were added before it and run commands of one of its sources are over. The built-in
+    /// catalog is the one a check in the plan reads.
+    pub fn start(self: &Arc<Self>, plan: Plan, machine: Machine) -> u32 {
+        let (id, cancel) = {
+            let mut state = self.state();
+            let id = state.tasks.len() as u32 + 1;
+            let cancel = Arc::new(AtomicBool::new(false));
+            let added = history::seconds();
+            state.tasks.push(Entry {
+                plan: plan.clone(),
+                sources: plan.sources(),
+                status: Status::Queued,
+                cancel: Arc::clone(&cancel),
+                added,
+            });
+            let lines = plan.steps.iter().map(Step::line).collect();
+            state.events.push(Event::Task {
+                id,
+                plan: plan.clone(),
+                lines,
+            });
+            state.events.push(Event::Status {
+                id,
+                status: Status::Queued,
+                message: None,
+                at: added,
+                file: None,
+            });
+            (id, cancel)
+        };
+        self.changed.notify_all();
+
+        let tasks = Arc::clone(self);
+        std::thread::spawn(move || {
+            if !tasks.wait_for_turn(id) {
+                return;
+            }
+            let outcome = run(&plan, Catalog::builtin(), &machine, &cancel, &mut |text| {
+                tasks.push(Event::Line { id, text })
+            });
+            tasks.set(id, outcome.status, outcome.message);
+        });
+        id
+    }
+
+    /// Waits until no earlier task that shares a source is left, then marks the task as running.
+    /// `false` when the task was cancelled while it waited.
+    fn wait_for_turn(&self, id: u32) -> bool {
+        let index = id as usize - 1;
+        let mut state = self.state();
+        loop {
+            let (earlier, task) = state.tasks.split_at(index);
+            if task[0].status.is_over() {
+                return false;
+            }
+            let shares = |earlier: &&Entry| {
+                let mut sources = earlier.sources.iter();
+                sources.any(|source| task[0].sources.contains(source))
+            };
+            if !earlier
+                .iter()
+                .filter(shares)
+                .any(|earlier| !earlier.status.is_over())
+            {
+                break;
+            }
+            state = self
+                .changed
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        state.tasks[index].status = Status::Running;
+        state.events.push(Event::Status {
+            id,
+            status: Status::Running,
+            message: None,
+            at: history::seconds(),
+            file: None,
+        });
+        drop(state);
+        self.changed.notify_all();
+        true
+    }
+
+    /// Stops the task: a waiting one never starts, a running one has its command ended.
+    pub fn cancel(&self, id: u32) {
+        let waiting = {
+            let state = self.state();
+            let Some(entry) = (id as usize)
+                .checked_sub(1)
+                .and_then(|index| state.tasks.get(index))
+            else {
+                return;
+            };
+            entry.cancel.store(true, Ordering::Relaxed);
+            entry.status == Status::Queued
+        };
+        if waiting {
+            self.set(id, Status::Cancelled, None);
+        }
+    }
+
+    /// The events after the first `cursor` ones, and the cursor to ask with next. Waits up to
+    /// `wait` for an event when there is none yet.
+    pub fn events(&self, cursor: usize, wait: Duration) -> (usize, Vec<Event>) {
+        let deadline = Instant::now() + wait;
+        let mut state = self.state();
+        while state.events.len() <= cursor {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            state = self
+                .changed
+                .wait_timeout(state, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        let from = cursor.min(state.events.len());
+        (state.events.len(), state.events[from..].to_vec())
+    }
+
+    fn push(&self, event: Event) {
+        self.state().events.push(event);
+        self.changed.notify_all();
+    }
+
+    /// Moves the task to `status`. `false` when the task is over already. A task that ends goes
+    /// to the history first, so the event that says it ended names its record.
+    fn set(&self, id: u32, status: Status, message: Option<String>) -> bool {
+        let at = history::seconds();
+        let record = {
+            let mut state = self.state();
+            let Some(entry) = state.tasks.get_mut(id as usize - 1) else {
+                return false;
+            };
+            if entry.status.is_over() {
+                return false;
+            }
+            entry.status = status;
+            let (plan, added) = (entry.plan.clone(), entry.added);
+            let printed = |event: &Event| match event {
+                Event::Line { id: of, text } if *of == id => Some(text.clone()),
+                _ => None,
+            };
+            status.is_over().then(|| Record {
+                steps: plan.steps.iter().map(Step::line).collect(),
+                plan,
+                status,
+                message: message.clone(),
+                output: state.events.iter().filter_map(printed).collect(),
+                added,
+                ended: at,
+            })
+        };
+        let saved = record
+            .as_ref()
+            .zip(self.history.as_ref())
+            .map(|(record, history)| history.add(record));
+        let mut state = self.state();
+        if let Some(Err(error)) = &saved {
+            let text = format!("Toolup could not write this task to its history: {error}");
+            state.events.push(Event::Line { id, text });
+        }
+        state.events.push(Event::Status {
+            id,
+            status,
+            message,
+            at,
+            file: saved.and_then(Result::ok),
+        });
+        drop(state);
+        self.changed.notify_all();
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_step_reads_as_a_shell_line() {
+        let run = |words: &[&str]| Step::Run {
+            program: words[0].to_string(),
+            args: words[1..].iter().map(|word| word.to_string()).collect(),
+        };
+        assert_eq!(
+            run(&["brew", "upgrade", "node@24"]).line(),
+            "brew upgrade node@24"
+        );
+        assert_eq!(
+            run(&[
+                "sh",
+                "-c",
+                "curl -LsSf https://astral.sh/uv/install.sh | sh"
+            ])
+            .line(),
+            "sh -c 'curl -LsSf https://astral.sh/uv/install.sh | sh'"
+        );
+        assert_eq!(run(&["echo", "it's", ""]).line(), r"echo 'it'\''s' ''");
+    }
+
+    #[test]
+    fn output_loses_its_terminal_escapes() {
+        assert_eq!(plain("\u{1b}[1;32m==>\u{1b}[0m Pouring"), "==> Pouring");
+        assert_eq!(
+            plain("\u{1b}]8;;https://brew.sh\u{7}brew.sh\u{1b}]8;;\u{7}"),
+            "brew.sh"
+        );
+        assert_eq!(plain("plain"), "plain");
+    }
+
+    #[test]
+    fn a_task_deletes_only_inside_the_users_directories() {
+        let machine = Machine {
+            platform: catalog::Platform::Linux,
+            arch: crate::machine::Arch::X64,
+            home: PathBuf::from("/home/ada"),
+            path: Vec::new(),
+            pathext: Vec::new(),
+            env: std::collections::BTreeMap::new(),
+        };
+        let ok = |path: &str| removable(&machine, Path::new(path));
+        assert!(ok("/home/ada/.local/bin/uv"));
+        assert!(ok("/home/ada/.local/share/claude"));
+        assert!(!ok("/home/ada/.local"));
+        assert!(!ok("/home/ada"));
+        assert!(!ok("/home/ada/.local/../../etc/passwd"));
+        assert!(!ok("/usr/local/bin/uv"));
+        assert!(!ok(".local/bin/uv"));
+        // Without a home directory `~` expands to nothing, and nothing may be deleted.
+        let homeless = Machine {
+            home: PathBuf::new(),
+            ..machine.clone()
+        };
+        assert!(!removable(&homeless, Path::new("/.local/bin/uv")));
+    }
+}

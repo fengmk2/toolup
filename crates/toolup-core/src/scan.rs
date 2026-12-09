@@ -6,10 +6,11 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::catalog::{Catalog, Category, Method, Platform, SourceKind, Tool};
 use crate::machine::Machine;
+use crate::rules::{self, Rule};
 use crate::sources::{self, Layout, Package};
 use crate::{process, version};
 
@@ -18,7 +19,7 @@ const PROBES: usize = 8;
 /// How long a tool gets to print its version.
 const PROBE_LIMIT: Duration = Duration::from_secs(5);
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Report {
     pub platform: Platform,
     /// The user's home directory, which the interface shortens to `~` in paths.
@@ -28,9 +29,15 @@ pub struct Report {
     /// Packages the user installed through a package manager that the catalog does not list.
     pub others: Vec<OtherPackage>,
     pub elapsed_ms: u64,
+    /// The update check ran on this report (`latest::check`).
+    #[serde(default)]
+    pub checked: bool,
+    /// What the update check could not find out, one line per source or tool.
+    #[serde(default)]
+    pub problems: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolReport {
     pub id: String,
     pub name: String,
@@ -43,7 +50,7 @@ pub struct ToolReport {
 }
 
 /// One installation of a tool.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Instance {
     pub source: SourceKind,
     /// The version manager's name when `source` is `manager`.
@@ -52,17 +59,51 @@ pub struct Instance {
     pub package: Option<String>,
     pub version: Option<String>,
     pub bin: String,
-    /// Where PATH finds the executable. `None` for a package that is installed and not on PATH.
+    /// Where the executable is. `None` for a package whose executable the scan did not find.
     pub path: Option<PathBuf>,
+    /// PATH has the executable.
+    pub on_path: bool,
     /// `path` with links resolved.
     pub real_path: Option<PathBuf>,
     /// PATH resolves the tool's command to this installation.
     pub active: bool,
     pub standing: Standing,
+    /// The newest version this installation's source offers. Set by the update check.
+    #[serde(default)]
+    pub latest: Option<String>,
+    /// The source offers a newer version than the one installed.
+    #[serde(default)]
+    pub outdated: bool,
+    /// The source keeps this installation where it is (a crate built from a Git repository or a
+    /// folder, a uv tool installed with a version constraint): Toolup offers no update for it.
+    #[serde(default)]
+    pub held: bool,
+    /// The user's rule about its updates, while the rule is in force (`rules`): Toolup offers
+    /// no update for it.
+    #[serde(default)]
+    pub rule: Option<Rule>,
+}
+
+impl Instance {
+    pub fn place(&self) -> Place {
+        Place {
+            source: self.source,
+            package: self.package.clone(),
+            path: self.path.clone(),
+        }
+    }
+}
+
+/// What tells one installation of a tool from the others, from one scan to the next.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Place {
+    pub source: SourceKind,
+    pub package: Option<String>,
+    pub path: Option<PathBuf>,
 }
 
 /// What Toolup may do with an installation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Standing {
     /// Installed the way the catalog's recipe installs it.
@@ -73,7 +114,7 @@ pub enum Standing {
     ReadOnly,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OtherPackage {
     pub source: SourceKind,
     pub name: String,
@@ -81,7 +122,7 @@ pub struct OtherPackage {
     pub bins: Vec<String>,
 }
 
-/// Scans `machine` for the tools of `catalog`.
+/// Scans `machine` for the tools of `catalog`. An installation the user pinned has its rule.
 pub fn scan(catalog: &Catalog, machine: &Machine) -> Report {
     let started = Instant::now();
     let layout = Layout::of(machine);
@@ -93,7 +134,10 @@ pub fn scan(catalog: &Catalog, machine: &Machine) -> Report {
         let (tools, packages) = find(catalog, machine, &layout, packages, || {
             npm.join().unwrap_or_default()
         });
-        finish(catalog, machine, tools, packages, started)
+        let mut report = finish(catalog, machine, tools, packages, started);
+        // The update check says so when the rules do not read.
+        let _ = rules::apply(&mut report, machine);
+        report
     })
 }
 
@@ -110,16 +154,29 @@ fn find(
     for tool in catalog.tools() {
         let recipe = tool.recipe(machine.platform).map(|recipe| &recipe.method);
         let mut instances = Vec::new();
-        let found = tool
+        let on_path = tool
             .bins
             .iter()
             .map(|bin| (bin, machine.find_all(bin)))
             .find(|(_, paths)| !paths.is_empty());
-        let mut seen: Vec<PathBuf> = Vec::new();
-        for (bin, path) in found
+        let mut candidates: Vec<(&String, PathBuf, bool)> = on_path
             .into_iter()
-            .flat_map(|(bin, paths)| paths.into_iter().map(move |path| (bin, path)))
-        {
+            .flat_map(|(bin, paths)| paths.into_iter().map(move |path| (bin, path, true)))
+            .collect();
+        // An install script may put the tool in a directory that is not on PATH, or not yet on
+        // the PATH this program started with.
+        if let Some(Method::Script(script)) = recipe {
+            for dir in &script.bin_dirs {
+                let dir = machine.expand(dir);
+                let found = tool
+                    .bins
+                    .iter()
+                    .find_map(|bin| Some((bin, machine.executable_in(&dir, bin)?)));
+                candidates.extend(found.map(|(bin, path)| (bin, path, false)));
+            }
+        }
+        let mut seen: Vec<PathBuf> = Vec::new();
+        for (bin, path, on_path) in candidates {
             let real_path = sources::real(&path);
             if seen.contains(&real_path) {
                 continue;
@@ -133,9 +190,14 @@ fn find(
                 package: origin.package,
                 version: origin.version,
                 bin: bin.clone(),
-                active: instances.is_empty(),
+                active: on_path && instances.is_empty(),
                 path: Some(path),
+                on_path,
                 real_path: Some(real_path),
+                latest: None,
+                outdated: false,
+                held: origin.held,
+                rule: None,
             });
         }
         found_tools.push((tool, instances));
@@ -174,7 +236,12 @@ fn find(
                     bin: tool.bins[0].clone(),
                     active: false,
                     path: None,
+                    on_path: false,
                     real_path: None,
+                    latest: None,
+                    outdated: false,
+                    held: package.held,
+                    rule: None,
                 });
             }
         }
@@ -222,6 +289,8 @@ fn finish(
         tools,
         others,
         elapsed_ms: started.elapsed().as_millis() as u64,
+        checked: false,
+        problems: Vec::new(),
     }
 }
 
@@ -255,6 +324,7 @@ struct Origin {
     manager: Option<String>,
     package: Option<String>,
     version: Option<String>,
+    held: bool,
 }
 
 impl Origin {
@@ -264,6 +334,7 @@ impl Origin {
             manager: None,
             package: None,
             version: None,
+            held: false,
         }
     }
 }
@@ -290,6 +361,19 @@ fn attribute(
     layout: &Layout,
     packages: &[Package],
 ) -> Origin {
+    let dir = path.parent().map(sources::real);
+    // npm links the commands of a package into its own prefix, also when the prefix is a Node.js
+    // that a version manager keeps. A link from anywhere else is judged by where it lies first:
+    // a version manager's shim may end in a package that is the manager itself.
+    let npm = npm_package(real_path);
+    let linked_by_npm = |package: &&NpmPackage| {
+        let prefix = &package.prefix;
+        dir.as_ref()
+            .is_some_and(|dir| *dir == prefix.join("bin") || dir == prefix)
+    };
+    if let Some(package) = npm.as_ref().filter(linked_by_npm) {
+        return package.origin();
+    }
     let texts = [slashes(path), slashes(real_path)];
     for (manager, markers) in MANAGERS {
         if markers
@@ -306,8 +390,8 @@ fn attribute(
     if real_path.starts_with(&layout.toolup_data) {
         return Origin::of(SourceKind::Direct);
     }
-    if let Some(package) = npm_package(real_path) {
-        return package;
+    if let Some(package) = npm {
+        return package.origin();
     }
     for cellar in &layout.cellars {
         // Cellar/<formula>/<version>/bin/<executable>
@@ -333,10 +417,11 @@ fn attribute(
         return Origin {
             package: name,
             version: package.and_then(|package| package.version.clone()),
+            held: package.is_some_and(|package| package.held),
             ..Origin::of(SourceKind::Uv)
         };
     }
-    let Some(dir) = path.parent().map(sources::real) else {
+    let Some(dir) = dir else {
         return Origin::of(SourceKind::Unknown);
     };
     let bin = path.file_stem().unwrap_or_default().to_string_lossy();
@@ -348,6 +433,7 @@ fn attribute(
         return Origin {
             package: Some(package.name.clone()),
             version: package.version.clone(),
+            held: package.held,
             ..Origin::of(SourceKind::Cargo)
         };
     }
@@ -369,31 +455,52 @@ fn attribute(
     Origin::of(SourceKind::Unknown)
 }
 
+/// A global npm package, placed by the path of one of its files.
+pub(crate) struct NpmPackage {
+    pub name: String,
+    /// npm's prefix: the directory that holds `lib/node_modules` (`node_modules` on Windows).
+    pub prefix: PathBuf,
+    /// The package's own directory.
+    dir: PathBuf,
+}
+
+impl NpmPackage {
+    fn origin(&self) -> Origin {
+        let manifest = std::fs::read_to_string(self.dir.join("package.json")).ok();
+        let manifest: Option<serde_json::Value> =
+            manifest.and_then(|text| serde_json::from_str(&text).ok());
+        Origin {
+            package: Some(self.name.clone()),
+            version: manifest.and_then(|manifest| manifest["version"].as_str().map(str::to_string)),
+            ..Origin::of(SourceKind::Npm)
+        }
+    }
+}
+
 /// The global npm package that owns `real_path`: a file under `lib/node_modules/<package>`
-/// (`node_modules/<package>` in npm's directory on Windows).
-fn npm_package(real_path: &Path) -> Option<Origin> {
+/// (`node_modules/<package>` in npm's directory on Windows). npm and corepack come with Node.js,
+/// so the commands they provide (corepack's `pnpm`) belong to that Node.js.
+pub(crate) fn npm_package(real_path: &Path) -> Option<NpmPackage> {
     let parts: Vec<String> = real_path
         .components()
         .map(|part| part.as_os_str().to_string_lossy().into_owned())
         .collect();
     let at = parts.iter().position(|part| part == "node_modules")?;
-    let global = at > 0 && (parts[at - 1] == "lib" || parts[at - 1].eq_ignore_ascii_case("npm"));
+    let under_lib = at > 0 && parts[at - 1] == "lib";
+    let in_npm_dir = at > 0 && parts[at - 1].eq_ignore_ascii_case("npm");
     let name = parts.get(at + 1)?;
     let (name, length) = match name.starts_with('@') {
         true => (format!("{name}/{}", parts.get(at + 2)?), 2),
         false => (name.clone(), 1),
     };
-    if !global || parts.len() <= at + 1 + length {
+    let global = under_lib || in_npm_dir;
+    if !global || parts.len() <= at + 1 + length || matches!(name.as_str(), "npm" | "corepack") {
         return None;
     }
-    let dir: PathBuf = parts[..=at + length].iter().collect();
-    let manifest = std::fs::read_to_string(dir.join("package.json")).ok();
-    let manifest: Option<serde_json::Value> =
-        manifest.and_then(|text| serde_json::from_str(&text).ok());
-    Some(Origin {
-        package: Some(name),
-        version: manifest.and_then(|manifest| manifest["version"].as_str().map(str::to_string)),
-        ..Origin::of(SourceKind::Npm)
+    Some(NpmPackage {
+        name,
+        prefix: parts[..at - usize::from(under_lib)].iter().collect(),
+        dir: parts[..=at + length].iter().collect(),
     })
 }
 

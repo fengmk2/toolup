@@ -67,6 +67,18 @@ impl Machine {
             .filter(|value| !value.is_empty())
     }
 
+    /// Where Toolup keeps what it remembers on this machine: the history of its tasks and the
+    /// user's rules about updates.
+    pub fn data_dir(&self) -> PathBuf {
+        if self.platform != Platform::Windows {
+            return self.home.join(".local/share/toolup");
+        }
+        let local = self.var("LOCALAPPDATA").map(PathBuf::from);
+        local
+            .unwrap_or_else(|| self.home.join("AppData").join("Local"))
+            .join("toolup")
+    }
+
     /// Replaces a leading `~` with the home directory and `%NAME%` with that variable.
     /// `%USERPROFILE%` is the home directory.
     pub fn expand(&self, template: &str) -> PathBuf {
@@ -174,6 +186,27 @@ mod tests {
             PathBuf::from("C:/Users/ada/AppData/Local/pnpm")
         );
         assert_eq!(machine.expand("%MISSING%/x"), PathBuf::from("/x"));
+    }
+
+    #[test]
+    fn keeps_its_data_where_the_platform_keeps_a_programs_data() {
+        assert_eq!(
+            machine(Platform::Macos).data_dir(),
+            PathBuf::from("/home/ada/.local/share/toolup")
+        );
+        let mut windows = machine(Platform::Windows);
+        assert_eq!(
+            windows.data_dir(),
+            PathBuf::from("C:/Users/ada/AppData/Local").join("toolup")
+        );
+        windows.env.clear();
+        assert_eq!(
+            windows.data_dir(),
+            PathBuf::from("/home/ada")
+                .join("AppData")
+                .join("Local")
+                .join("toolup")
+        );
     }
 
     #[test]

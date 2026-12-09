@@ -1,4 +1,5 @@
-// What the core hands over as JSON (`crates/toolup-core`: `catalog.rs`, `scan.rs`).
+// What the core hands over as JSON (`crates/toolup-core`: `catalog.rs`, `scan.rs`, `tasks.rs`,
+// `history.rs`, `rules.rs`), and the calls into it.
 import { Toolup } from "toolup-native";
 
 export type Platform = "macos" | "linux" | "windows";
@@ -17,6 +18,12 @@ export type Source =
   | "unknown";
 
 export type Standing = "recommended" | "other-source" | "read-only";
+
+/** The user's rule about the updates of one installation: stay at `version`, or leave `version` out. */
+export type Rule = { kind: "pin" | "skip"; version: string };
+
+/** What the user asks about the updates of one installation. `clear`: no rule. */
+export type Choice = "pin" | "skip" | "clear";
 
 /** A text of the catalog, in the app's two languages. */
 export type Text2 = { en: string; zh: string };
@@ -47,11 +54,21 @@ export type Instance = {
   package: string | null;
   version: string | null;
   bin: string;
-  /** Where PATH finds it. `null` for a package that is installed and not on PATH. */
+  /** Where the executable is. `null` for a package whose executable the scan did not find. */
   path: string | null;
   real_path: string | null;
+  /** PATH has the executable. */
+  on_path?: boolean;
+  /** PATH resolves the tool's name to this installation. */
   active: boolean;
   standing: Standing;
+  /** The newest version the installation's source offers, once the update check ran. */
+  latest?: string | null;
+  outdated?: boolean;
+  /** Its source keeps it where it is (a crate from a Git repository, a uv tool with a version constraint): no update is offered. */
+  held?: boolean;
+  /** The user's rule, while it is in force: no update is offered, also when `outdated`. */
+  rule?: Rule | null;
 };
 
 export type ToolReport = {
@@ -72,6 +89,61 @@ export type Report = {
   tools: ToolReport[];
   others: OtherPackage[];
   elapsed_ms: number;
+  /** The update check ran on this report. */
+  checked?: boolean;
+  /** What the update check could not find out. */
+  problems?: string[];
+};
+
+/** `migrate`: install the catalog's way, then uninstall one installation from another source. */
+export type Action = "install" | "update" | "uninstall" | "migrate";
+
+/** What the user asks for. `instance` is the installation's place in `ToolReport.instances`. */
+export type Request = { action: Action; tool: string; instance?: number | null };
+
+/** `verify`: a check that the catalog's installation is there and runs. The task stops when it is not. */
+export type Step =
+  | { kind: "run"; program: string; args: string[] }
+  | { kind: "remove"; path: string }
+  | { kind: "verify"; last: boolean };
+
+export type Plan = {
+  tool: string;
+  name: string;
+  action: Action;
+  source: Source;
+  steps: Step[];
+  /** Paths the plan's commands delete themselves, as the catalog says. */
+  also_deletes?: string[];
+  /** The installation a migration replaces. Not `removed`: Toolup cannot uninstall it, and it stays. */
+  replaces?: { source: Source; path: string | null; removed: boolean } | null;
+};
+
+/** Why Toolup does not offer an action. */
+export type Refusal =
+  | { reason: "unknown-tool" | "no-recipe" | "needs-newer-app" | "already-installed" | "no-instance" | "read-only" | "held" | "same-place" | "by-rule" }
+  | { reason: "requires"; tools: string[] }
+  | { reason: "source-not-ready"; source: Source };
+
+/** A plan with its steps as text (a command line, or the path to delete), or the refusal. */
+export type Planned = { plan: Plan; lines: string[]; refusal?: undefined } | { refusal: Refusal; plan?: undefined };
+
+/** A request the core gave a plan for. */
+export type Offer = { request: Request; plan: Plan; lines: string[] };
+
+export type Status = "queued" | "running" | "succeeded" | "failed" | "cancelled";
+
+/** `at`: seconds since 1970. `file`: the task's record in the history, once it is over. */
+export type TaskEvent =
+  | { event: "task"; id: number; plan: Plan; lines: string[] }
+  | { event: "status"; id: number; status: Status; message: string | null; at: number; file?: string | null }
+  | { event: "line"; id: number; text: string };
+
+/** A task that ended, from the history: the end of its output, and how many lines came before. */
+export type Past = {
+  file: string;
+  earlier: number;
+  record: { plan: Plan; steps: string[]; status: Status; message: string | null; output: string[]; added: number; ended: number };
 };
 
 export type Scan = { report: Report; catalog: Map<string, Tool> };
@@ -81,6 +153,73 @@ export async function scan(): Promise<Scan> {
   const report: Report = JSON.parse(await Toolup.scan());
   const tools: Tool[] = JSON.parse(await Toolup.catalog());
   return { report, catalog: new Map(tools.map((tool) => [tool.id, tool])) };
+}
+
+/** Asks each source for its latest versions. Resolves to the report with them filled in. */
+export async function check(report: Report): Promise<Report> {
+  return JSON.parse(await Toolup.check(JSON.stringify(report)));
+}
+
+// The same report goes to the core with every request.
+const reportJson = new WeakMap<Report, string>();
+
+function json(report: Report): string {
+  let text = reportJson.get(report);
+  if (text === undefined) reportJson.set(report, (text = JSON.stringify(report)));
+  return text;
+}
+
+/** What `request` would run, without running it. */
+export async function plan(report: Report, request: Request): Promise<Planned> {
+  const answer = JSON.parse(await Toolup.plan(json(report), JSON.stringify(request)));
+  if (answer.error) throw new Error(answer.error);
+  return answer;
+}
+
+/** `request` with its plan, or `null` when Toolup does not offer it. */
+export async function offer(report: Report, request: Request): Promise<Offer | null> {
+  const planned = await plan(report, request);
+  return planned.plan ? { request, plan: planned.plan, lines: planned.lines } : null;
+}
+
+/** Starts the task of `request` and resolves to its id. */
+export async function start(report: Report, request: Request): Promise<number> {
+  const answer = JSON.parse(await Toolup.start(json(report), JSON.stringify(request)));
+  if (typeof answer.id !== "number") throw new Error(answer.error ?? `refused: ${answer.refusal?.reason}`);
+  return answer.id;
+}
+
+/** The task events after the first `cursor` ones. Waits a moment for one when there is none. */
+export async function events(cursor: number): Promise<{ cursor: number; events: TaskEvent[] }> {
+  return JSON.parse(await Toolup.events(cursor));
+}
+
+export async function cancel(id: number): Promise<void> {
+  await Toolup.cancel(id);
+}
+
+/** The tasks that ended, oldest first. */
+export async function history(): Promise<Past[]> {
+  return JSON.parse(await Toolup.history());
+}
+
+/** What asking once more for the task of `plan` would run now, or `null` when Toolup does not offer it. */
+export async function again(report: Report, plan: Plan): Promise<Offer | null> {
+  const answer = JSON.parse(await Toolup.again(json(report), JSON.stringify(plan)));
+  if (answer.error) throw new Error(answer.error);
+  return answer.plan ? { request: answer.request, plan: answer.plan, lines: answer.lines } : null;
+}
+
+/** Sets the rule of one installation and resolves to the report with the rules applied. */
+export async function setRule(report: Report, tool: string, instance: number, rule: Choice): Promise<Report> {
+  const answer = JSON.parse(await Toolup.rule(json(report), JSON.stringify({ tool, instance, rule })));
+  if (!answer.report) throw new Error(answer.error ?? "the core gave no report");
+  return answer.report;
+}
+
+/** An update Toolup offers: a newer version that no rule of the user holds back. */
+export function updatable(instance: Instance): boolean {
+  return instance.outdated === true && !instance.rule;
 }
 
 /** The installation that stands for the tool in the table: the one PATH resolves to, else the first. */

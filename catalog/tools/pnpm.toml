@@ -9,6 +9,9 @@ bins = ["pnpm"]
 en = "Fast, disk space efficient package manager for JavaScript"
 zh = "快速、节省磁盘空间的 JavaScript 包管理器"
 
+[latest]
+npm = "pnpm"
+
 [[recipe]]
 platforms = ["macos"]
 source = "script"

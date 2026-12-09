@@ -1,0 +1,53 @@
+// Texts the pages share.
+import { t } from "nsh/i18n";
+import { fromOtherSource } from "./core";
+import type { Instance, Source, Status, Text2, ToolReport } from "./core";
+
+/** A text of the catalog in the language the app shows. */
+export function local(text: Text2): string {
+  return t("lang") === "zh" ? text.zh : text.en;
+}
+
+export function sourceName(from: { source: Source; manager?: string | null }): string {
+  return from.manager ?? t(`source.${from.source}`);
+}
+
+export function note(tool: ToolReport, instance: Instance): string {
+  if (fromOtherSource(tool, instance)) return t("note.other_source");
+  return instance.standing === "read-only" ? t("note.read_only") : "";
+}
+
+/** `path` with the home directory written as `~`. */
+export function short(path: string, home: string): string {
+  const inside = home !== "" && path.startsWith(home) && /^[\\/]/.test(path.slice(home.length));
+  return inside ? `~${path.slice(home.length)}` : path;
+}
+
+/** Every mention of the home directory in `line` written as `~`. */
+export function shortLine(line: string, home: string): string {
+  return home === "" ? line : line.split(home).join("~");
+}
+
+export function statusName(status: Status): string {
+  return t(`status.${status}`);
+}
+
+/** A moment (seconds since 1970) as the date and the time of day here: `2026-12-10 14:03`. */
+export function when(seconds: number): string {
+  const date = new Date(seconds * 1000);
+  const two = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`;
+}
+
+export function matches(name: string, query: string): boolean {
+  return name.toLowerCase().includes(query.trim().toLowerCase());
+}
+
+// A table's texts take the theme's colors: its own default is dark text, on any background.
+export const tableClasses = {
+  headerCell: "text-muted-foreground",
+  cell: "text-foreground",
+  rowSelected: "bg-accent",
+};
+
+export const buttonClass = "px-3 py-1 rounded-md border border-border";

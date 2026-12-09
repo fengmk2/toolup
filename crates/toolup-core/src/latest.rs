@@ -1,0 +1,437 @@
+//! The update check: which installations have a newer version to move to.
+//!
+//! A package manager knows the newest version of its own packages, so Homebrew answers for the
+//! formulae it installed. A package from npm, cargo or uv is compared with the registry that
+//! package manager installs from: npm's registry, crates.io, PyPI. For a tool installed by its
+//! official script, the catalog says where the maker publishes the latest version (`[latest]`).
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use crate::catalog::{Catalog, Latest, SourceKind};
+use crate::machine::Machine;
+use crate::scan::{Instance, Report};
+use crate::sources::{self, Layout};
+use crate::{process, rules, version};
+
+/// How long Homebrew gets to answer. It may download its formula list first.
+const BREW_LIMIT: Duration = Duration::from_secs(120);
+
+/// The most a page may hold. PyPI lists every file of every release of a package.
+#[cfg(feature = "http")]
+const PAGE_LIMIT: u64 = 64 * 1024 * 1024;
+
+/// What the check reads from the network.
+pub trait Web: Sync {
+    /// The address a request for `url` ends at, after redirects.
+    fn landing(&self, url: &str) -> Result<String, String>;
+    /// The text at `url`.
+    fn text(&self, url: &str) -> Result<String, String>;
+}
+
+/// The network, over HTTPS.
+#[cfg(feature = "http")]
+pub struct Https {
+    agent: ureq::Agent,
+}
+
+#[cfg(feature = "http")]
+impl Default for Https {
+    fn default() -> Https {
+        let agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(20)))
+            .user_agent(concat!("toolup/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .into();
+        Https { agent }
+    }
+}
+
+#[cfg(feature = "http")]
+impl Web for Https {
+    fn landing(&self, url: &str) -> Result<String, String> {
+        use ureq::ResponseExt;
+        let response = self
+            .agent
+            .head(url)
+            .call()
+            .map_err(|error| error.to_string())?;
+        Ok(response.get_uri().to_string())
+    }
+
+    fn text(&self, url: &str) -> Result<String, String> {
+        let mut response = self
+            .agent
+            .get(url)
+            .call()
+            .map_err(|error| error.to_string())?;
+        response
+            .body_mut()
+            .with_config()
+            .limit(PAGE_LIMIT)
+            .read_to_string()
+            .map_err(|error| error.to_string())
+    }
+}
+
+/// The latest stable version the tool's maker publishes.
+pub fn upstream(latest: &Latest, web: &dyn Web) -> Result<String, String> {
+    match latest {
+        Latest::Github { repo, tag } => {
+            // The page of the latest release redirects to the page of its tag. This is a plain
+            // web request: it does not use the GitHub API or its rate limit.
+            let landed = web.landing(&format!("https://github.com/{repo}/releases/latest"))?;
+            let name = landed.split_once("/releases/tag/").map(|(_, name)| name);
+            let (before, after) = tag.split_once("{version}").unwrap_or((tag, ""));
+            name.and_then(|name| name.strip_prefix(before)?.strip_suffix(after))
+                .filter(|version| !version.is_empty())
+                .map(str::to_string)
+                .ok_or_else(|| format!("{repo} has no latest release tagged like `{tag}` (the request ended at {landed})"))
+        }
+        Latest::Npm { package } => npm_latest(package, web),
+        Latest::Url { url, after } => {
+            let text = web.text(url)?;
+            let rest = match after {
+                Some(after) => text.split_once(after.as_str()).map(|(_, rest)| rest),
+                None => Some(text.as_str()),
+            };
+            rest.and_then(version::extract)
+                .ok_or_else(|| format!("{url} shows no version"))
+        }
+    }
+}
+
+/// The version the `latest` tag of an npm package points at.
+fn npm_latest(package: &str, web: &dyn Web) -> Result<String, String> {
+    named(package, "-._~@/")?;
+    let text = web.text(&format!("https://registry.npmjs.org/{package}/latest"))?;
+    let json: serde_json::Value = serde_json::from_str(&text).map_err(|error| error.to_string())?;
+    json["version"]
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| format!("the npm registry gave no version for {package}"))
+}
+
+/// The newest release of a crate that is not yanked and not a pre-release, from the index cargo
+/// itself reads. The index has one line of JSON per release.
+fn crate_latest(name: &str, web: &dyn Web) -> Result<String, String> {
+    named(name, "-_")?;
+    let name = name.to_ascii_lowercase();
+    let dir = match name.len() {
+        1 | 2 => name.len().to_string(),
+        3 => format!("3/{}", &name[..1]),
+        _ => format!("{}/{}", &name[..2], &name[2..4]),
+    };
+    let text = web.text(&format!("https://index.crates.io/{dir}/{name}"))?;
+    text.lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|release| release["yanked"].as_bool() != Some(true))
+        .filter_map(|release| release["vers"].as_str().map(str::to_string))
+        .filter(|version| !version.contains('-'))
+        .reduce(|newest, version| match version::newer(&version, &newest) {
+            true => version,
+            false => newest,
+        })
+        .ok_or_else(|| format!("crates.io lists no release of {name}"))
+}
+
+/// The version PyPI shows for a package: its newest release that is not a pre-release.
+fn pypi_latest(name: &str, web: &dyn Web) -> Result<String, String> {
+    named(name, "-._")?;
+    let text = web.text(&format!("https://pypi.org/pypi/{name}/json"))?;
+    let json: serde_json::Value = serde_json::from_str(&text).map_err(|error| error.to_string())?;
+    json["info"]["version"]
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| format!("PyPI gave no version for {name}"))
+}
+
+/// A package name goes into an address as it is, so it may hold only letters, digits and the
+/// marks the registry allows in a name.
+fn named(name: &str, marks: &str) -> Result<(), String> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || marks.contains(c);
+    match !name.is_empty() && name.chars().all(plain) && !name.contains("..") {
+        true => Ok(()),
+        false => Err(format!("`{name}` is not a name the registry knows")),
+    }
+}
+
+/// What the check asks about: a tool's own releases for an installation from its official
+/// script, or a package in the registry of the package manager that installed it. Installations
+/// that share one get one request.
+type Question = (SourceKind, String);
+
+fn question(tool: &str, instance: &Instance) -> Option<Question> {
+    match instance.source {
+        SourceKind::Script => Some((SourceKind::Script, tool.to_string())),
+        // A held installation does not follow the registry.
+        SourceKind::Npm | SourceKind::Cargo | SourceKind::Uv if !instance.held => {
+            Some((instance.source, instance.package.clone()?))
+        }
+        _ => None,
+    }
+}
+
+/// `None` when there is nowhere to ask.
+fn answer(question: &Question, catalog: &Catalog, web: &dyn Web) -> Option<Result<String, String>> {
+    let (source, name) = question;
+    match source {
+        SourceKind::Script => {
+            let latest = catalog.tool(name)?.latest.as_ref()?;
+            Some(upstream(latest, web))
+        }
+        SourceKind::Npm => Some(npm_latest(name, web)),
+        SourceKind::Cargo => Some(crate_latest(name, web)),
+        SourceKind::Uv => Some(pypi_latest(name, web)),
+        _ => None,
+    }
+}
+
+/// Fills `latest` and `outdated` for the installations Toolup can update: the ones from
+/// Homebrew, npm, cargo and uv, and the ones an official script installed. What it could not
+/// find out goes to `problems`. The user's rules about updates are applied again, so `outdated`
+/// with a rule means: newer, and held back.
+pub fn check(mut report: Report, catalog: &Catalog, machine: &Machine, web: &dyn Web) -> Report {
+    let mut has_homebrew = false;
+    let mut questions: Vec<Question> = Vec::new();
+    for tool in &report.tools {
+        for instance in &tool.instances {
+            has_homebrew |= instance.source == SourceKind::Homebrew;
+            if let Some(question) = question(&tool.id, instance)
+                && !questions.contains(&question)
+            {
+                questions.push(question);
+            }
+        }
+    }
+
+    const STOPPED: &str = "the check stopped unexpectedly";
+    let (homebrew, answers) = std::thread::scope(|scope| {
+        let homebrew = has_homebrew.then(|| scope.spawn(|| homebrew_outdated(machine)));
+        let asked: Vec<_> = questions
+            .iter()
+            .map(|question| scope.spawn(move || answer(question, catalog, web)))
+            .collect();
+        let answers: BTreeMap<&Question, Result<String, String>> = questions
+            .iter()
+            .zip(asked)
+            .filter_map(|(question, handle)| {
+                let answer = handle
+                    .join()
+                    .unwrap_or_else(|_| Some(Err(STOPPED.to_string())));
+                Some((question, answer?))
+            })
+            .collect();
+        let homebrew =
+            homebrew.map(|handle| handle.join().unwrap_or_else(|_| Err(STOPPED.to_string())));
+        (homebrew, answers)
+    });
+
+    let mut problems = Vec::new();
+    if let Some(Err(problem)) = &homebrew {
+        problems.push(format!("Homebrew: {problem}"));
+    }
+    for tool in &mut report.tools {
+        // One line per question that failed, however many installations asked it.
+        let mut failed: Vec<Question> = Vec::new();
+        for instance in &mut tool.instances {
+            let question = question(&tool.id, instance);
+            let answer = question.as_ref().and_then(|question| answers.get(question));
+            (instance.latest, instance.outdated) = match (instance.source, answer) {
+                (SourceKind::Homebrew, _) => match (&homebrew, &instance.package) {
+                    (Some(Ok(outdated)), Some(package)) => match outdated.get(package) {
+                        Some(newer) => (Some(newer.clone()), true),
+                        None => (instance.version.clone(), false),
+                    },
+                    _ => (None, false),
+                },
+                (_, Some(Ok(latest))) => {
+                    let current = instance.version.as_deref();
+                    let outdated = current.is_some_and(|current| version::newer(latest, current));
+                    (Some(latest.clone()), outdated)
+                }
+                (_, Some(Err(problem))) => {
+                    if let Some(question) = question.filter(|question| !failed.contains(question)) {
+                        problems.push(format!("{}: {problem}", tool.name));
+                        failed.push(question);
+                    }
+                    (None, false)
+                }
+                (_, None) => (None, false),
+            };
+        }
+    }
+    report.checked = true;
+    // A skipped version is known only now.
+    problems.extend(rules::apply(&mut report, machine).err());
+    report.problems = problems;
+    report
+}
+
+/// The formulae Homebrew can upgrade, with the version it would install. A pinned formula is
+/// left out: the user told Homebrew to keep it.
+fn homebrew_outdated(machine: &Machine) -> Result<BTreeMap<String, String>, String> {
+    let brew = brew(machine).ok_or("the `brew` command was not found")?;
+    let args = ["outdated", "--formula", "--json=v2"].map(String::from);
+    let output = process::run(&brew, &args, BREW_LIMIT).ok_or("`brew outdated` did not answer")?;
+    let json: serde_json::Value = serde_json::from_str(&output.stdout)
+        .map_err(|_| format!("`brew outdated` printed no JSON: {}", output.stderr.trim()))?;
+    let formulae = json["formulae"]
+        .as_array()
+        .ok_or("`brew outdated` listed no formulae")?;
+    Ok(formulae
+        .iter()
+        .filter(|formula| formula["pinned"].as_bool() != Some(true))
+        .filter_map(|formula| {
+            // A formula from a tap is named `owner/tap/name`. The Cellar has the last part.
+            let name = formula["name"].as_str()?.rsplit('/').next()?;
+            let newer = formula["current_version"].as_str()?;
+            Some((name.to_string(), sources::keg_version(newer)))
+        })
+        .collect())
+}
+
+/// Homebrew's command: the one on PATH, else the one beside a Cellar.
+pub(crate) fn brew(machine: &Machine) -> Option<PathBuf> {
+    machine.find_all("brew").into_iter().next().or_else(|| {
+        let layout = Layout::of(machine);
+        layout
+            .cellars
+            .iter()
+            .find_map(|cellar| machine.executable_in(&cellar.parent()?.join("bin"), "brew"))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A network that answers from a table.
+    pub struct Pages(pub &'static [(&'static str, &'static str)]);
+
+    impl Web for Pages {
+        fn landing(&self, url: &str) -> Result<String, String> {
+            self.text(url)
+        }
+
+        fn text(&self, url: &str) -> Result<String, String> {
+            let page = self.0.iter().find(|(address, _)| *address == url);
+            page.map(|(_, text)| text.to_string())
+                .ok_or_else(|| format!("no page at {url}"))
+        }
+    }
+
+    #[test]
+    fn asks_the_registry_a_package_manager_installs_from() {
+        const RELEASE: &str = r#"{"name":"x","vers":"1.2.0","yanked":false}"#;
+        let web = Pages(&[
+            ("https://index.crates.io/1/a", RELEASE),
+            ("https://index.crates.io/2/fd", RELEASE),
+            ("https://index.crates.io/3/b/bat", RELEASE),
+            (
+                "https://index.crates.io/ca/rg/cargo-nextest",
+                "{\"vers\":\"0.9.9\"}\n{\"vers\":\"0.9.146\"}\n{\"vers\":\"0.9.10\"}\nnot a release\n",
+            ),
+            (
+                "https://index.crates.io/go/ne/gone",
+                r#"{"name":"gone","vers":"1.0.0","yanked":true}"#,
+            ),
+            (
+                "https://pypi.org/pypi/pre-commit/json",
+                r#"{"info": {"version": "4.7.0"}}"#,
+            ),
+            (
+                "https://registry.npmjs.org/@google/gemini-cli/latest",
+                r#"{"version": "0.73.0"}"#,
+            ),
+        ]);
+        // The index files a crate by the length and the first letters of its name, in lower case.
+        for name in ["a", "fd", "bat"] {
+            assert_eq!(crate_latest(name, &web).unwrap(), "1.2.0");
+        }
+        // The newest release by its numbers, wherever its line is.
+        assert_eq!(crate_latest("Cargo-Nextest", &web).unwrap(), "0.9.146");
+        assert_eq!(
+            crate_latest("gone", &web).unwrap_err(),
+            "crates.io lists no release of gone"
+        );
+        assert_eq!(pypi_latest("pre-commit", &web).unwrap(), "4.7.0");
+        assert_eq!(npm_latest("@google/gemini-cli", &web).unwrap(), "0.73.0");
+
+        // A name that could change the address is not sent.
+        for name in ["", "../bacon", "bacon?x=1", "ba con"] {
+            let problem = crate_latest(name, &web).unwrap_err();
+            assert!(
+                problem.ends_with("is not a name the registry knows"),
+                "{problem}"
+            );
+        }
+        assert!(npm_latest("@google/../x", &web).is_err());
+    }
+
+    #[test]
+    fn reads_the_latest_version_from_where_the_maker_publishes_it() {
+        let web = Pages(&[
+            (
+                "https://github.com/astral-sh/uv/releases/latest",
+                "https://github.com/astral-sh/uv/releases/tag/0.13.13",
+            ),
+            (
+                "https://github.com/jqlang/jq/releases/latest",
+                "https://github.com/jqlang/jq/releases/tag/jq-1.8.2",
+            ),
+            (
+                "https://github.com/rust-lang/rustup/releases/latest",
+                "https://github.com/rust-lang/rustup/releases",
+            ),
+            (
+                "https://registry.npmjs.org/@anthropic-ai/claude-code/latest",
+                r#"{"name": "x", "version": "2.1.337"}"#,
+            ),
+            (
+                "https://static.rust-lang.org/rustup/release-stable.toml",
+                "schema-version = '1'\nversion = '1.29.3'\n",
+            ),
+        ]);
+        let github = |repo: &str, tag: &str| Latest::Github {
+            repo: repo.to_string(),
+            tag: tag.to_string(),
+        };
+        assert_eq!(
+            upstream(&github("astral-sh/uv", "{version}"), &web).unwrap(),
+            "0.13.13"
+        );
+        assert_eq!(
+            upstream(&github("jqlang/jq", "jq-{version}"), &web).unwrap(),
+            "1.8.2"
+        );
+        assert!(
+            upstream(&github("jqlang/jq", "v{version}"), &web)
+                .unwrap_err()
+                .contains("tagged like `v{version}`")
+        );
+        assert!(upstream(&github("rust-lang/rustup", "{version}"), &web).is_err());
+
+        let npm = Latest::Npm {
+            package: "@anthropic-ai/claude-code".to_string(),
+        };
+        assert_eq!(upstream(&npm, &web).unwrap(), "2.1.337");
+
+        let url = "https://static.rust-lang.org/rustup/release-stable.toml".to_string();
+        let page = Latest::Url {
+            url: url.clone(),
+            after: Some("version = '".to_string()),
+        };
+        assert_eq!(upstream(&page, &web).unwrap(), "1.29.3");
+        let page = Latest::Url {
+            url,
+            after: Some("stable = ".to_string()),
+        };
+        assert!(
+            upstream(&page, &web)
+                .unwrap_err()
+                .contains("shows no version")
+        );
+    }
+}
