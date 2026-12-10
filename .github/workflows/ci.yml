@@ -172,13 +172,6 @@ jobs:
         working-directory: app/ext/toolup-native
         run: cargo clippy --locked -- -D warnings
 
-      # PROBE (temporary): the mount batches around the press that changed nothing on Windows.
-      - name: Trace of the real scan's tests (temporary)
-        if: runner.os == 'Windows'
-        timeout-minutes: 75
-        continue-on-error: true
-        run: nsh test machine.test.tsx --trace -v < /dev/null
-
       # App.test.tsx puts stand-ins in place of the core. machine.test.tsx scans the runner
       # with the real core, and changes nothing.
       - name: Tests, headless
@@ -210,9 +203,3 @@ jobs:
             app/target
             app/ext/toolup-native/target
           key: ${{ job.status == 'success' && steps.cache.outputs.cache-primary-key || format('{0}-partial-{1}', steps.cache.outputs.cache-primary-key, github.run_id) }}
-
-      # PROBE (temporary): the probes are not for merging. This keeps the check red while they
-      # are in, also when this run's presses all work.
-      - name: The probes are still in (temporary)
-        if: ${{ always() && runner.os == 'Windows' }}
-        run: exit 1
