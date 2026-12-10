@@ -1,0 +1,200 @@
+name: CI
+
+# The core library's checks and tests, and the app's tests, on macOS, Linux and Windows.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/**"
+      - "catalog/**"
+      - "app/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/ci.yml"
+  pull_request:
+    paths:
+      - "crates/**"
+      - "catalog/**"
+      - "app/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The Rust the checks ran with before a push. Clippy's lints change from version to version:
+  # with the runner's own Rust, a commit that passed can fail a month later. Raise it by hand.
+  RUST_TOOLCHAIN: "1.100.1"
+  # NSH's installer reads this.
+  NSH_VERSION: v0.9.0
+  # Less build output to cache.
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  format:
+    name: Format
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt --no-self-update
+          rustup default "$RUST_TOOLCHAIN"
+
+      - name: The core library
+        run: cargo fmt --all -- --check
+
+      - name: The app's Rust module
+        working-directory: app/ext/toolup-native
+        run: cargo fmt --check
+
+  core:
+    name: Core (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows on arm64 waits for the decision the design leaves open about it.
+        os: [macos-latest, ubuntu-latest, ubuntu-24.04-arm, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy --no-self-update
+          rustup default "$RUST_TOOLCHAIN"
+          rustc --version --verbose
+
+      - name: Restore the build cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: core-${{ matrix.os }}-rust-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: core-${{ matrix.os }}-rust-${{ env.RUST_TOOLCHAIN }}-
+
+      - name: Clippy
+        run: cargo clippy -p toolup-core --all-targets --locked -- -D warnings
+
+      # The catalog's checks are among these. The tests that build a machine out of shell
+      # scripts (`brew`, `npm`, `sh`, the tools) run on macOS and Linux. On Windows the unit
+      # tests and the tests of the catalog's delivery run.
+      - name: Tests
+        run: cargo test -p toolup-core --locked
+
+      # The scan as the app runs it, on a machine no test built. It reads and changes nothing.
+      - name: Scan the runner
+        run: cargo run -p toolup-core --locked --example scan
+
+  app:
+    name: App (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy --no-self-update
+          rustup default "$RUST_TOOLCHAIN"
+
+      # NSH builds the app's Rust module, and a terminal host with it, in `.nsh`: NSH's own
+      # crates from source. With this cache a run builds the app's crates only.
+      - name: Restore the build cache
+        id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            app/.nsh
+            app/ext/toolup-native/target
+          key: app-${{ matrix.os }}-rust-${{ env.RUST_TOOLCHAIN }}-nsh-${{ env.NSH_VERSION }}-${{ hashFiles('app/nsh.json', 'app/nsh.lock', 'app/ext/toolup-native/Cargo.lock', 'Cargo.lock') }}
+          restore-keys: app-${{ matrix.os }}-rust-${{ env.RUST_TOOLCHAIN }}-nsh-${{ env.NSH_VERSION }}-
+
+      - name: Install NSH
+        if: runner.os != 'Windows'
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install NSH (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          irm https://nsh.dev/install.ps1 | iex
+          "$env:LOCALAPPDATA\nsh\bin" >> $env:GITHUB_PATH
+
+      - name: Versions
+        run: |
+          nsh --version
+          rustc --version
+          cargo --version
+
+      # -v shows cargo's output. Without it a build of many minutes prints nothing.
+      - name: Type check
+        timeout-minutes: 40
+        run: nsh check -v
+
+      # One system is enough: the module has no code of its own per system.
+      - name: Clippy on the Rust module
+        if: runner.os == 'Linux'
+        working-directory: app/ext/toolup-native
+        run: cargo clippy --locked -- -D warnings
+
+      # App.test.tsx puts stand-ins in place of the core. machine.test.tsx scans the runner
+      # with the real core, and changes nothing.
+      - name: Tests, headless
+        timeout-minutes: 40
+        run: nsh test -v < /dev/null
+
+      # The same scan in the terminal app, on an in-memory terminal. macOS is left out: a Mac
+      # runs this step before a push, and the host's first build takes a runner 12 to 35 minutes.
+      - name: The real scan in the terminal app
+        if: runner.os != 'macOS'
+        timeout-minutes: 60
+        run: nsh test machine.test.tsx --target tui -v < /dev/null
+
+      - name: Size of the build output
+        if: always()
+        run: du -sh .nsh/* ext/toolup-native/target ~/.cargo/registry 2>/dev/null || true
+
+      # A job that failed or timed out keeps what it built under a key of its own, so the next
+      # run goes on from there.
+      - name: Save the build cache
+        if: ${{ always() && steps.cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            app/.nsh
+            app/ext/toolup-native/target
+          key: ${{ job.status == 'success' && steps.cache.outputs.cache-primary-key || format('{0}-partial-{1}', steps.cache.outputs.cache-primary-key, github.run_id) }}

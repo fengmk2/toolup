@@ -146,6 +146,20 @@ nsh test machine.test.tsx --target tui     # the real scan on the terminal host 
 
 `App.test.tsx` puts stand-ins in place of the core: a fixed scan report, a fixed update check, tasks that only
 record what the app asked for, and a history, rules, settings and an address of a newer catalog that live in the
-test. NSH supports stand-ins in headless
-runs only. `machine.test.tsx` uses the real core to scan and to check for updates. It starts no task and sets no
-rule, so it is the file to run with `--target`.
+test. NSH supports stand-ins in headless runs only. `machine.test.tsx` uses the real core to scan and to check
+for updates. It starts no task and sets no rule, so it is the file to run with `--target`.
+
+## CI
+
+[.github/workflows/ci.yml](.github/workflows/ci.yml) runs on a push to `main` and on a pull request, when either
+changes the core, the catalog or the app:
+
+- `cargo fmt --check` on the core and on the app's Rust module.
+- Clippy, `cargo test -p toolup-core` and the `scan` example on macOS (arm64), Linux (x64 and arm64) and Windows
+  (x64). On Windows, cargo runs the unit tests and the tests of the catalog's delivery. The tests that build a
+  machine out of shell scripts need macOS or Linux.
+- `nsh check` and `nsh test` on macOS, Linux and Windows, then `nsh test machine.test.tsx --target tui` on Linux
+  and Windows: the real scan of the runner in the terminal app.
+
+The workflow installs the Rust and the NSH named at its top (`RUST_TOOLCHAIN`, `NSH_VERSION`), the versions the
+checks ran with before the push. Raise them there by hand.
