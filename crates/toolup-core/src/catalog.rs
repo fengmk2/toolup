@@ -11,6 +11,9 @@ use serde::{Deserialize, Serialize};
 /// The data format this version of the app reads. A file with a higher number needs a newer app.
 pub const FORMAT: u32 = 1;
 
+// `FILES`: the tool files built into the app. `VERSION`: the version of the catalog they are.
+// `URL` and `ROOTS`: where this build asks for a newer catalog, and the root keys it trusts for
+// one (`delivery`).
 include!(concat!(env!("OUT_DIR"), "/catalog_files.rs"));
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -146,6 +149,8 @@ pub struct Recipe {
     pub docs: String,
     /// Tools that must be installed first, by id.
     pub requires: Vec<String>,
+    /// Why the catalog took this method back. Toolup installs nothing by a withdrawn recipe.
+    pub withdrawn: Option<Text>,
     pub method: Method,
 }
 
@@ -389,7 +394,14 @@ const TOOL_KEYS: &[&str] = &[
     "latest",
     "recipe",
 ];
-const RECIPE_KEYS: &[&str] = &["platforms", "source", "reason", "docs", "requires"];
+const RECIPE_KEYS: &[&str] = &[
+    "platforms",
+    "source",
+    "reason",
+    "docs",
+    "requires",
+    "withdrawn",
+];
 const PLACEHOLDERS: &[&str] = &["version", "arch", "asset"];
 
 fn parse_tool(file: &str, text: &str, problems: &mut Vec<String>) -> Option<Tool> {
@@ -508,6 +520,7 @@ fn parse_recipe(mut table: toml::Table, problems: &mut Vec<String>) -> Result<Re
         docs: String,
         #[serde(default)]
         requires: Vec<String>,
+        withdrawn: Option<Text>,
     }
     let mut common = toml::Table::new();
     for key in RECIPE_KEYS {
@@ -543,6 +556,7 @@ fn parse_recipe(mut table: toml::Table, problems: &mut Vec<String>) -> Result<Re
                 reason: common.reason,
                 docs: common.docs,
                 requires: common.requires,
+                withdrawn: common.withdrawn,
                 method: Method::NeedsNewerApp {
                     detail: format!("source `{other}`"),
                 },
@@ -582,6 +596,7 @@ fn parse_recipe(mut table: toml::Table, problems: &mut Vec<String>) -> Result<Re
         reason: common.reason,
         docs: common.docs,
         requires: common.requires,
+        withdrawn: common.withdrawn,
         method,
     })
 }
@@ -696,6 +711,9 @@ fn check_recipe(tool: &Tool, recipe: &Recipe, problems: &mut Vec<String>) {
         problems.push("`platforms` is empty".to_string());
     }
     check_text("reason", &recipe.reason, problems);
+    if let Some(withdrawn) = &recipe.withdrawn {
+        check_text("withdrawn", withdrawn, problems);
+    }
     check_url("docs", &recipe.docs, problems);
     if recipe.requires.contains(&tool.id) {
         problems.push("the tool requires itself".to_string());
@@ -982,6 +1000,37 @@ reason = { en = "static", zh = "静态" }
             .recipe(Platform::Linux)
             .unwrap();
         assert!(matches!(recipe.method, Method::NeedsNewerApp { .. }));
+    }
+
+    #[test]
+    fn a_recipe_says_why_the_catalog_took_it_back() {
+        let (catalog, problems) = parse_one("ripgrep.toml", RIPGREP);
+        assert_eq!(problems, Vec::<String>::new());
+        let recipe = catalog.tool("ripgrep").unwrap().recipe(Platform::Linux);
+        assert_eq!(recipe.unwrap().withdrawn, None);
+
+        let source = "source = \"direct\"\n";
+        let why =
+            "withdrawn = { en = \"The release files moved.\", zh = \"发布文件换了地址。\" }\n";
+        let text = RIPGREP.replace(source, &format!("{source}{why}"));
+        let (catalog, problems) = parse_one("ripgrep.toml", &text);
+        assert_eq!(problems, Vec::<String>::new());
+        let tool = catalog.tool("ripgrep").unwrap();
+        let recipe = tool.recipe(Platform::Linux).unwrap();
+        assert_eq!(
+            recipe.withdrawn,
+            Some(Text {
+                en: "The release files moved.".to_string(),
+                zh: "发布文件换了地址。".to_string()
+            })
+        );
+        // The method is still there to read: an installation it made is still the catalog's.
+        assert_eq!(recipe.method.kind(), Some(SourceKind::Direct));
+        assert_eq!(tool.recipe(Platform::Macos).unwrap().withdrawn, None);
+
+        let text = text.replace("发布文件换了地址。", "");
+        let (_, problems) = parse_one("ripgrep.toml", &text);
+        assert_eq!(problems, ["recipe 2: `withdrawn` needs both `en` and `zh`"]);
     }
 
     #[test]

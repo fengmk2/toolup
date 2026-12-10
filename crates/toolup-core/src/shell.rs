@@ -1,7 +1,8 @@
 //! The one change Toolup makes outside its own directories: a line in the configuration of the
 //! user's shell that puts the bin directory of the binaries it installs on PATH. A plan shows
 //! the file and the line before a task adds them. The task adds them once, under a comment that
-//! says what added them, and a user who said no is not asked to say it again.
+//! says what added them, and a user who said no is not asked to say it again. The settings page
+//! shows where the directory stands with PATH, adds the line, and takes it out again.
 
 use std::fs;
 use std::io::Write;
@@ -11,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::catalog::Platform;
 use crate::machine::Machine;
+use crate::settings::Settings;
 use crate::{sources, store};
 
 /// The comment above the line.
@@ -128,29 +130,121 @@ pub fn add(file: &Path, line: &str) -> std::io::Result<bool> {
     Ok(true)
 }
 
-fn settings(machine: &Machine) -> PathBuf {
-    machine.data_dir().join("settings.json")
+/// Takes the line out of `file`, with the comment above it and the empty line Toolup put before
+/// the comment. `false` when the file does not have the line under that comment: a line the user
+/// wrote is the user's. The rest of the file stays as it is, a link to the file stays a link, and
+/// a file with nothing left in it goes.
+pub fn remove(file: &Path, line: &str) -> std::io::Result<bool> {
+    let text = match fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let ours = |at: &usize| lines[*at].trim() == line && lines[*at - 1].trim() == MARK;
+    let Some(at) = (1..lines.len()).find(ours) else {
+        return Ok(false);
+    };
+    let from = match at >= 2 && lines[at - 2].trim().is_empty() {
+        true => at - 2,
+        false => at - 1,
+    };
+    let rest: String = lines[..from]
+        .iter()
+        .chain(&lines[at + 1..])
+        .copied()
+        .collect();
+    let linked = fs::symlink_metadata(file).is_ok_and(|metadata| metadata.is_symlink());
+    if rest.is_empty() && !linked {
+        fs::remove_file(file)?;
+        return Ok(true);
+    }
+    // The new text takes the place of the file the name leads to, in one step.
+    let real = fs::canonicalize(file)?;
+    let name = real.file_name().unwrap_or_default().to_string_lossy();
+    let draft = real.with_file_name(format!(
+        ".{name}.{}.{}.tmp",
+        std::process::id(),
+        store::next()
+    ));
+    let written = fs::write(&draft, rest)
+        .and_then(|()| fs::set_permissions(&draft, fs::metadata(&real)?.permissions()))
+        .and_then(|()| fs::rename(&draft, &real));
+    written.inspect_err(|_| {
+        let _ = fs::remove_file(&draft);
+    })?;
+    Ok(true)
 }
 
-const DECLINED: &str = "path_declined";
+/// Where the bin directory stands with PATH, for the settings page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct State {
+    pub dir: PathBuf,
+    /// The PATH this program started with has the directory.
+    pub on_path: bool,
+    /// The configuration file of the user's shell and the line for it. `None` for a shell Toolup
+    /// does not know, and on Windows.
+    pub file: Option<PathBuf>,
+    pub line: Option<String>,
+    /// The file has the line: a new terminal has the directory on PATH.
+    pub added: bool,
+    /// The line stands under Toolup's comment, so Toolup can take it out again.
+    pub ours: bool,
+}
+
+pub fn state(machine: &Machine) -> State {
+    let dir = machine.bin_dir();
+    let known = line_for(machine, &dir);
+    let text = known
+        .as_ref()
+        .and_then(|(file, _)| fs::read_to_string(file).ok())
+        .unwrap_or_default();
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    let line = known.as_ref().map(|(_, line)| line.as_str());
+    let at = lines.iter().position(|found| Some(*found) == line);
+    State {
+        on_path: on_path(machine, &dir),
+        dir,
+        added: at.is_some(),
+        ours: lines
+            .windows(2)
+            .any(|pair| pair[0] == MARK && Some(pair[1]) == line),
+        file: known.as_ref().map(|(file, _)| file.clone()),
+        line: known.map(|(_, line)| line),
+    }
+}
+
+/// Adds the line or takes it out, as the user asked on the settings page, and keeps that as the
+/// answer the next plan starts from. `false` when there was nothing to change.
+pub fn set(machine: &Machine, add_it: bool) -> Result<bool, String> {
+    let (file, line) = line_for(machine, &machine.bin_dir())
+        .ok_or("Toolup does not know the configuration file of this shell")?;
+    let changed = match add_it {
+        true => add(&file, &line),
+        false => remove(&file, &line),
+    };
+    let changed =
+        changed.map_err(|error| format!("{} was not changed: {error}", file.display()))?;
+    let mut settings = Settings::load(machine);
+    if settings.path_declined == add_it {
+        settings.path_declined = !add_it;
+        let kept = settings.save(machine);
+        kept.map_err(|error| format!("the answer was not kept: {error}"))?;
+    }
+    Ok(changed)
+}
 
 /// Whether the user said no to the line before.
 pub fn declined(machine: &Machine) -> bool {
-    let text = fs::read_to_string(settings(machine)).unwrap_or_default();
-    let json: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
-    json[DECLINED].as_bool() == Some(true)
+    Settings::load(machine).path_declined
 }
 
 /// Keeps the user's answer to an offer, so that the next plan starts from it.
 pub fn remember(machine: &Machine, offer: &PathLine) -> std::io::Result<()> {
-    if declined(machine) == !offer.add {
+    let mut settings = Settings::load(machine);
+    if settings.path_declined == !offer.add {
         return Ok(());
     }
-    let file = settings(machine);
-    let text = fs::read_to_string(&file).unwrap_or_default();
-    let json: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
-    let mut settings = json.as_object().cloned().unwrap_or_default();
-    settings.insert(DECLINED.to_string(), (!offer.add).into());
-    let text = serde_json::to_string_pretty(&settings)?;
-    store::save(&file, &text)
+    settings.path_declined = !offer.add;
+    settings.save(machine)
 }

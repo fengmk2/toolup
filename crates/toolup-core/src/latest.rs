@@ -5,6 +5,9 @@
 //! package manager installs from: npm's registry, crates.io, PyPI. For a tool installed by its
 //! official script, the catalog says where the maker publishes the latest version (`[latest]`).
 //! For a binary Toolup installed itself, the recipe names the GitHub repository with the releases.
+//!
+//! A registry whose mirror the user turned on is read at the mirror: an update installs from
+//! there, and a mirror may be behind. Every request goes through the proxy the user set.
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -14,6 +17,7 @@ use std::time::Duration;
 use crate::catalog::{Catalog, Latest, Method, Platform, SourceKind};
 use crate::machine::Machine;
 use crate::scan::{Instance, Report};
+use crate::settings::{Registries, Settings};
 use crate::sources::{self, Layout};
 use crate::{process, rules, version};
 
@@ -36,12 +40,16 @@ pub trait Web: Sync {
     }
 }
 
-/// The network of this build: HTTPS, or none when the build has no HTTPS client.
-pub fn web() -> Box<dyn Web + Send> {
+/// The network as `machine` reaches it: HTTPS through the proxy the user set in Toolup, else
+/// through the one the machine's environment names. None when the build has no HTTPS client.
+pub fn web(machine: &Machine) -> Box<dyn Web + Send> {
     #[cfg(feature = "http")]
-    return Box::new(Https::default());
+    return Box::new(Https::of(machine));
     #[cfg(not(feature = "http"))]
-    Box::new(Offline)
+    {
+        let _ = machine;
+        Box::new(Offline)
+    }
 }
 
 /// No network: every request fails.
@@ -71,13 +79,57 @@ pub struct Https {
 
 #[cfg(feature = "http")]
 impl Default for Https {
+    /// Through the proxy the environment of this program names.
     fn default() -> Https {
+        Https::through(ureq::Proxy::try_from_env())
+    }
+}
+
+#[cfg(feature = "http")]
+impl Https {
+    fn through(proxy: Option<ureq::Proxy>) -> Https {
         let agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(20)))
             .user_agent(concat!("toolup/", env!("CARGO_PKG_VERSION")))
+            .proxy(proxy)
             .build()
             .into();
         Https { agent }
+    }
+
+    /// Through the proxy the user set in Toolup. Without one, through the proxy the environment
+    /// of `machine` names for HTTPS, as curl reads it. `NO_PROXY` lists the hosts to reach
+    /// directly.
+    pub fn of(machine: &Machine) -> Https {
+        let settings = Settings::load(machine);
+        let var = |names: &[&str]| names.iter().find_map(|name| machine.var(name));
+        let named = var(&["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]);
+        let url = match settings.proxy.is_empty() {
+            true => named,
+            false => Some(settings.proxy.as_str()),
+        };
+        let proxy = url.and_then(|url| {
+            // ureq reads the list of direct hosts only with a proxy it found itself.
+            let parsed = ureq::Proxy::new(url).ok()?;
+            let mut proxy = ureq::Proxy::builder(parsed.protocol())
+                .host(parsed.host())
+                .port(parsed.port())
+                .resolve_target(parsed.resolve_target());
+            if let Some(name) = parsed.username() {
+                proxy = proxy.username(name);
+            }
+            if let Some(password) = parsed.password() {
+                proxy = proxy.password(password);
+            }
+            let direct = var(&["NO_PROXY", "no_proxy"]).unwrap_or_default();
+            for host in direct.split(',').map(str::trim) {
+                if !host.is_empty() {
+                    proxy = proxy.no_proxy(host);
+                }
+            }
+            proxy.build().ok()
+        });
+        Https::through(proxy)
     }
 }
 
@@ -135,7 +187,8 @@ pub fn upstream(latest: &Latest, web: &dyn Web) -> Result<String, String> {
                 .map(str::to_string)
                 .ok_or_else(|| format!("{repo} has no latest release tagged like `{tag}` (the request ended at {landed})"))
         }
-        Latest::Npm { package } => npm_latest(package, web),
+        // The maker publishes on npm's own registry, whatever mirror npm installs from.
+        Latest::Npm { package } => npm_latest(package, OFFICIAL.npm, web),
         Latest::Url { url, after } => {
             let text = web.text(url)?;
             let rest = match after {
@@ -148,20 +201,27 @@ pub fn upstream(latest: &Latest, web: &dyn Web) -> Result<String, String> {
     }
 }
 
-/// The version the `latest` tag of an npm package points at.
-fn npm_latest(package: &str, web: &dyn Web) -> Result<String, String> {
+/// The official registries.
+const OFFICIAL: Registries = Registries {
+    npm: "https://registry.npmjs.org",
+    crates: "https://index.crates.io",
+    pypi: "https://pypi.org",
+};
+
+/// The version the `latest` tag of an npm package points at, in the registry at `registry`.
+fn npm_latest(package: &str, registry: &str, web: &dyn Web) -> Result<String, String> {
     named(package, "-._~@/")?;
-    let text = web.text(&format!("https://registry.npmjs.org/{package}/latest"))?;
+    let text = web.text(&format!("{registry}/{package}/latest"))?;
     let json: serde_json::Value = serde_json::from_str(&text).map_err(|error| error.to_string())?;
     json["version"]
         .as_str()
         .map(str::to_string)
-        .ok_or_else(|| format!("the npm registry gave no version for {package}"))
+        .ok_or_else(|| format!("{registry} gave no version for {package}"))
 }
 
 /// The newest release of a crate that is not yanked and not a pre-release, from the index cargo
-/// itself reads. The index has one line of JSON per release.
-fn crate_latest(name: &str, web: &dyn Web) -> Result<String, String> {
+/// itself reads, at `index`. The index has one line of JSON per release.
+fn crate_latest(name: &str, index: &str, web: &dyn Web) -> Result<String, String> {
     named(name, "-_")?;
     let name = name.to_ascii_lowercase();
     let dir = match name.len() {
@@ -169,7 +229,7 @@ fn crate_latest(name: &str, web: &dyn Web) -> Result<String, String> {
         3 => format!("3/{}", &name[..1]),
         _ => format!("{}/{}", &name[..2], &name[2..4]),
     };
-    let text = web.text(&format!("https://index.crates.io/{dir}/{name}"))?;
+    let text = web.text(&format!("{index}/{dir}/{name}"))?;
     text.lines()
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
         .filter(|release| release["yanked"].as_bool() != Some(true))
@@ -179,18 +239,19 @@ fn crate_latest(name: &str, web: &dyn Web) -> Result<String, String> {
             true => version,
             false => newest,
         })
-        .ok_or_else(|| format!("crates.io lists no release of {name}"))
+        .ok_or_else(|| format!("{index} lists no release of {name}"))
 }
 
-/// The version PyPI shows for a package: its newest release that is not a pre-release.
-fn pypi_latest(name: &str, web: &dyn Web) -> Result<String, String> {
+/// The version PyPI, or its mirror at `registry`, shows for a package: its newest release that
+/// is not a pre-release.
+fn pypi_latest(name: &str, registry: &str, web: &dyn Web) -> Result<String, String> {
     named(name, "-._")?;
-    let text = web.text(&format!("https://pypi.org/pypi/{name}/json"))?;
+    let text = web.text(&format!("{registry}/pypi/{name}/json"))?;
     let json: serde_json::Value = serde_json::from_str(&text).map_err(|error| error.to_string())?;
     json["info"]["version"]
         .as_str()
         .map(str::to_string)
-        .ok_or_else(|| format!("PyPI gave no version for {name}"))
+        .ok_or_else(|| format!("{registry} gave no version for {name}"))
 }
 
 /// A package name goes into an address as it is, so it may hold only letters, digits and the
@@ -224,6 +285,7 @@ fn answer(
     question: &Question,
     catalog: &Catalog,
     platform: Platform,
+    registries: &Registries,
     web: &dyn Web,
 ) -> Option<Result<String, String>> {
     let (source, name) = question;
@@ -245,9 +307,9 @@ fn answer(
             };
             Some(upstream(&latest, web))
         }
-        SourceKind::Npm => Some(npm_latest(name, web)),
-        SourceKind::Cargo => Some(crate_latest(name, web)),
-        SourceKind::Uv => Some(pypi_latest(name, web)),
+        SourceKind::Npm => Some(npm_latest(name, registries.npm, web)),
+        SourceKind::Cargo => Some(crate_latest(name, registries.crates, web)),
+        SourceKind::Uv => Some(pypi_latest(name, registries.pypi, web)),
         _ => None,
     }
 }
@@ -272,11 +334,17 @@ pub fn check(mut report: Report, catalog: &Catalog, machine: &Machine, web: &dyn
     }
 
     const STOPPED: &str = "the check stopped unexpectedly";
+    let settings = Settings::load(machine);
+    let registries = settings.mirrors.registries();
+    let (settings, registries) = (&settings, &registries);
     let (homebrew, answers) = std::thread::scope(|scope| {
-        let homebrew = has_homebrew.then(|| scope.spawn(|| homebrew_outdated(machine)));
+        let homebrew = has_homebrew.then(|| scope.spawn(|| homebrew_outdated(machine, settings)));
         let asked: Vec<_> = questions
             .iter()
-            .map(|question| scope.spawn(move || answer(question, catalog, machine.platform, web)))
+            .map(|question| {
+                let platform = machine.platform;
+                scope.spawn(move || answer(question, catalog, platform, registries, web))
+            })
             .collect();
         let answers: BTreeMap<&Question, Result<String, String>> = questions
             .iter()
@@ -335,11 +403,18 @@ pub fn check(mut report: Report, catalog: &Catalog, machine: &Machine, web: &dyn
 }
 
 /// The formulae Homebrew can upgrade, with the version it would install. A pinned formula is
-/// left out: the user told Homebrew to keep it.
-fn homebrew_outdated(machine: &Machine) -> Result<BTreeMap<String, String>, String> {
+/// left out: the user told Homebrew to keep it. Homebrew may fetch its formula list first, which
+/// it does through the user's proxy and from the mirror, as an upgrade would.
+fn homebrew_outdated(
+    machine: &Machine,
+    settings: &Settings,
+) -> Result<BTreeMap<String, String>, String> {
     let brew = brew(machine).ok_or("the `brew` command was not found")?;
     let args = ["outdated", "--formula", "--json=v2"].map(String::from);
-    let output = process::run(&brew, &args, BREW_LIMIT).ok_or("`brew outdated` did not answer")?;
+    let mut env = settings.proxy_env();
+    env.extend(settings.mirrors.homebrew_env());
+    let output = process::run_with(&brew, &args, &env, BREW_LIMIT)
+        .ok_or("`brew outdated` did not answer")?;
     let json: serde_json::Value = serde_json::from_str(&output.stdout)
         .map_err(|_| format!("`brew outdated` printed no JSON: {}", output.stderr.trim()))?;
     let formulae = json["formulae"]
@@ -412,27 +487,37 @@ mod tests {
             ),
         ]);
         // The index files a crate by the length and the first letters of its name, in lower case.
+        let crate_latest = |name: &str| crate_latest(name, OFFICIAL.crates, &web);
         for name in ["a", "fd", "bat"] {
-            assert_eq!(crate_latest(name, &web).unwrap(), "1.2.0");
+            assert_eq!(crate_latest(name).unwrap(), "1.2.0");
         }
         // The newest release by its numbers, wherever its line is.
-        assert_eq!(crate_latest("Cargo-Nextest", &web).unwrap(), "0.9.146");
+        assert_eq!(crate_latest("Cargo-Nextest").unwrap(), "0.9.146");
         assert_eq!(
-            crate_latest("gone", &web).unwrap_err(),
-            "crates.io lists no release of gone"
+            crate_latest("gone").unwrap_err(),
+            "https://index.crates.io lists no release of gone"
         );
-        assert_eq!(pypi_latest("pre-commit", &web).unwrap(), "4.7.0");
-        assert_eq!(npm_latest("@google/gemini-cli", &web).unwrap(), "0.73.0");
+        assert_eq!(
+            pypi_latest("pre-commit", OFFICIAL.pypi, &web).unwrap(),
+            "4.7.0"
+        );
+        let npm_latest = |name: &str| npm_latest(name, OFFICIAL.npm, &web);
+        assert_eq!(npm_latest("@google/gemini-cli").unwrap(), "0.73.0");
 
         // A name that could change the address is not sent.
         for name in ["", "../bacon", "bacon?x=1", "ba con"] {
-            let problem = crate_latest(name, &web).unwrap_err();
+            let problem = crate_latest(name).unwrap_err();
             assert!(
                 problem.ends_with("is not a name the registry knows"),
                 "{problem}"
             );
         }
-        assert!(npm_latest("@google/../x", &web).is_err());
+        assert!(npm_latest("@google/../x").is_err());
+    }
+
+    #[test]
+    fn the_official_registries_are_the_ones_without_a_mirror() {
+        assert_eq!(crate::settings::Mirrors::default().registries(), OFFICIAL);
     }
 
     #[test]

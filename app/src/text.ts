@@ -1,7 +1,7 @@
 // Texts the pages share.
 import { t } from "nsh/i18n";
 import { fromOtherSource } from "./core";
-import type { Instance, Source, Status, Text2, ToolReport } from "./core";
+import type { Finding, Instance, Source, Status, Text2, ToolReport } from "./core";
 
 /** A text of the catalog in the language the app shows. */
 export function local(text: Text2): string {
@@ -15,6 +15,20 @@ export function sourceName(from: { source: Source; manager?: string | null }): s
 export function note(tool: ToolReport, instance: Instance): string {
   if (fromOtherSource(tool, instance)) return t("note.other_source");
   return instance.standing === "read-only" ? t("note.read_only") : "";
+}
+
+/** What a finding says about `tool`, in one line or (`long`) as a sentence. */
+export function findingText(finding: Finding, tool: ToolReport, long = false): string {
+  const count = tool.instances.length;
+  const active = finding.active === null ? undefined : tool.instances[finding.active];
+  const newest = tool.instances[finding.newer[0] ?? -1];
+  const running = { version: active?.version ?? "?", source: active ? sourceName(active) : "" };
+  if (!active) return t(long ? "diagnostics.explain_none" : "diagnostics.row_none", { tool: tool.name, count });
+  if (finding.kind === "shadowed" && newest) {
+    const newer = { newer: newest.version ?? "?", newer_source: sourceName(newest) };
+    return t(long ? "diagnostics.explain_shadowed" : "diagnostics.row_shadowed", { bin: active.bin, ...running, ...newer });
+  }
+  return t(long ? "diagnostics.explain_duplicate" : "diagnostics.row_duplicate", { tool: tool.name, bin: active.bin, count, ...running });
 }
 
 /** `path` with the home directory written as `~`. */

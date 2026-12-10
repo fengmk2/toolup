@@ -1,7 +1,8 @@
 // The question before a task starts: every command it runs, every file it downloads and every
 // path it deletes. A switch to the recommended method also says which installation goes, and in
 // which order. When a plan links a command into a directory that PATH does not have, the box
-// offers the line that puts it there, and the user says whether Toolup adds it.
+// offers the line that puts it there, and the user says whether Toolup adds it. A command that
+// installs from a mirror names the mirror, and the box says which proxy the task goes through.
 import { platform, Scroll, signal, Text, View } from "nsh";
 import { Button, Checkbox, Dialog } from "nsh/base";
 import { t } from "nsh/i18n";
@@ -25,6 +26,8 @@ export function Confirm(props: { ask: Ask | null; home: string; onConfirm: (path
     if (confirmed) props.onConfirm(path);
     else props.onCancel();
   };
+  // The proxy the user set. Every plan of one question has the same.
+  const proxy = () => props.ask?.offers.find((offer) => offer.plan.proxy)?.plan.proxy ?? null;
   // What Toolup does with an official binary. The version is known when the task runs.
   const directLines = (step: Extract<Step, { kind: "direct" }>) => {
     const named = (text: string) => text.split("{version}").join(t("confirm.latest"));
@@ -109,6 +112,7 @@ export function Confirm(props: { ask: Ask | null; home: string; onConfirm: (path
     >
       <Text class="text-foreground" style={{ fontSize: 16, fontWeight: "700" }}>{props.ask?.title ?? ""}</Text>
       <Text class="text-muted-foreground">{lead()}</Text>
+      {proxy() ? <Text class="text-muted-foreground">{t("confirm.proxy", { proxy: proxy()! })}</Text> : null}
       <Scroll style={{ flexShrink: 1 }}>
         <View style={{ gap: terminal ? 0 : 8 }}>
           {sections().map((section) => (

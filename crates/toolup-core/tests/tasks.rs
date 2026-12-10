@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use common::{formula, script, write};
+use toolup_core::catalog::{FILES, Text};
 use toolup_core::history::History;
 use toolup_core::latest::{self, Web};
 use toolup_core::machine::Arch;
@@ -516,11 +517,13 @@ fn brew(action: Action, verb: &str, formula: &str) -> Plan {
         steps: vec![Step::Run {
             program: "brew".to_string(),
             args: vec![verb.to_string(), formula.to_string()],
+            env: Vec::new(),
         }],
         also_deletes: Vec::new(),
         replaces: None,
         target: None,
         path: None,
+        proxy: None,
     }
 }
 
@@ -656,6 +659,7 @@ fn a_failed_command_stops_the_task_and_keeps_its_output() {
         steps: vec![Step::Run {
             program: "winget".to_string(),
             args: vec![],
+            env: Vec::new(),
         }],
         ..brew(Action::Install, "install", "x")
     };
@@ -791,6 +795,7 @@ fn tasks_of_one_source_take_turns_and_other_sources_do_not_wait() {
         steps: vec![Step::Run {
             program: "tool".to_string(),
             args: vec![],
+            env: Vec::new(),
         }],
         ..brew(Action::Update, "", "tool")
     };
@@ -1250,6 +1255,81 @@ fn switching_installs_the_catalogs_way_then_uninstalls_the_old_installation() {
 }
 
 #[test]
+fn a_method_the_catalog_took_back_installs_and_updates_nothing() {
+    // The built-in catalog, with uv's install script for macOS and Linux taken back.
+    let taken_back = r#"source = "script"
+withdrawn = { en = "The install script moved.", zh = "安装脚本换了地址。" }
+"#;
+    let files: Vec<(&str, String)> = FILES
+        .iter()
+        .map(|(name, text)| match *name {
+            "uv.toml" => (*name, text.replacen("source = \"script\"\n", taken_back, 1)),
+            _ => (*name, text.to_string()),
+        })
+        .collect();
+    let (catalog, problems) = Catalog::parse(files.iter().map(|(name, text)| (*name, &**text)));
+    assert_eq!(problems, []);
+    let refused = Some(Refusal::Withdrawn {
+        why: Text {
+            en: "The install script moved.".to_string(),
+            zh: "安装脚本换了地址。".to_string(),
+        },
+    });
+
+    // No install on a machine without uv.
+    let bare = fixture(|_, _| {});
+    let report = scan(&catalog, &bare.machine);
+    let install = request(Action::Install, "uv", None);
+    assert_eq!(
+        plan(&catalog, &bare.machine, &report, &install).err(),
+        refused
+    );
+    let planned = plan(Catalog::builtin(), &bare.machine, &bare.scan(), &install);
+    assert!(planned.is_ok(), "{planned:?}");
+
+    // uv from the script and from Homebrew.
+    let both = fixture(developer);
+    let machine = &both.machine;
+    let report = scan(&catalog, machine);
+    let own = instance(&report, "uv", SourceKind::Script);
+    let other = instance(&report, "uv", SourceKind::Homebrew);
+    let ask = |action, instance| plan(&catalog, machine, &report, &request(action, "uv", instance));
+
+    // The installation the script made is not updated by the script, and can still go.
+    assert_eq!(ask(Action::Update, own).err(), refused);
+    let bin = both.home.join(".local/bin");
+    assert_eq!(
+        lines(&ask(Action::Uninstall, own).unwrap()),
+        ["uv", "uvx"].map(|name| bin.join(name).display().to_string())
+    );
+    // The one from Homebrew is Homebrew's to update.
+    assert_eq!(
+        lines(&ask(Action::Update, other).unwrap()),
+        ["brew upgrade uv"]
+    );
+    // The built-in catalog offers the update the other one refuses.
+    let update = request(Action::Update, "uv", own);
+    let planned = plan(Catalog::builtin(), machine, &both.scan(), &update);
+    assert_eq!(
+        lines(&planned.unwrap()),
+        [format!("{} self update", bin.join("uv").display())]
+    );
+
+    // A switch would run the script: none where uv is from Homebrew only.
+    let brewed = fixture(uv_from_homebrew);
+    let machine = &brewed.machine;
+    let report = scan(&catalog, machine);
+    let switch = request(
+        Action::Migrate,
+        "uv",
+        instance(&report, "uv", SourceKind::Homebrew),
+    );
+    assert_eq!(plan(&catalog, machine, &report, &switch).err(), refused);
+    let planned = plan(Catalog::builtin(), machine, &brewed.scan(), &switch);
+    assert!(planned.is_ok(), "{planned:?}");
+}
+
+#[test]
 fn a_switch_that_does_not_install_keeps_the_old_installation() {
     let system = |fixture: &Fixture| fixture.home.parent().unwrap().join("system/sh");
     let switch = |fixture: &Fixture| {
@@ -1457,6 +1537,7 @@ fn a_switch_waits_for_the_tasks_of_both_its_sources() {
         steps: vec![Step::Run {
             program: tool.to_string(),
             args: vec![],
+            env: Vec::new(),
         }],
         replaces: replaces.map(|source| Replaced {
             source,

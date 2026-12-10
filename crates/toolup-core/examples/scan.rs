@@ -7,7 +7,7 @@
 //! catalog names for the tools an official script installed). It then prints the plan of every
 //! update, without running one.
 
-use toolup_core::latest::{self, Https};
+use toolup_core::latest;
 use toolup_core::scan::Standing;
 use toolup_core::tasks::{self, Action, Request, Step};
 use toolup_core::{Catalog, Machine, scan};
@@ -19,7 +19,7 @@ fn main() {
     let mut report = scan(catalog, &machine);
     if check {
         let started = std::time::Instant::now();
-        report = latest::check(report, catalog, &machine, &Https::default());
+        report = latest::check(report, catalog, &machine, &*latest::web(&machine));
         eprintln!("the update check took {} ms", started.elapsed().as_millis());
     }
     if args.iter().any(|arg| arg == "--json") {

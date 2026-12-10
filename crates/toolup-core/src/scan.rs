@@ -1,5 +1,5 @@
-//! Finding what is installed: which catalog tools are on PATH, where each came from, and what
-//! else the package managers report.
+//! Finding what is installed: which catalog tools are on PATH, where each came from, what else
+//! the package managers report, and what is wrong with the installations (`diagnose`).
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::{Catalog, Category, Method, Platform, SourceKind, Tool};
+use crate::diagnose::{self, Finding};
 use crate::machine::Machine;
 use crate::rules::{self, Rule};
 use crate::sources::{self, Layout, Package};
@@ -35,6 +36,10 @@ pub struct Report {
     /// What the update check could not find out, one line per source or tool.
     #[serde(default)]
     pub problems: Vec<String>,
+    /// What is wrong with the installations: a command PATH resolves to an older version than
+    /// another installation has, and a tool installed more than once (`diagnose`).
+    #[serde(default)]
+    pub findings: Vec<Finding>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -300,6 +305,7 @@ fn finish(
     Report {
         platform: machine.platform,
         home: machine.home.clone(),
+        findings: diagnose::findings(&tools),
         tools,
         others,
         elapsed_ms: started.elapsed().as_millis() as u64,

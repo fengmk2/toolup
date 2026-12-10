@@ -1,13 +1,14 @@
-// The panel beside the table: where the selected tool is installed, what Toolup can do with each
-// installation, how Toolup installs the tool here, and the tool's latest tasks.
+// The panel beside the table: where the selected tool is installed, what the scan found wrong
+// with its installations, what Toolup can do with each, how Toolup installs the tool here, and
+// the tool's latest tasks.
 import { resource, Text, View } from "nsh";
 import { Button, Link } from "nsh/base";
 import { t } from "nsh/i18n";
 import type { Ask } from "./Confirm";
 import { offer, plan, updatable } from "./core";
-import type { Choice, Instance, Offer, Recipe, Refusal, Scan, Source, Tool, ToolReport } from "./core";
+import type { Choice, Finding, Instance, Offer, Recipe, Refusal, Scan, Source, Tool, ToolReport } from "./core";
 import type { Task } from "./tasks";
-import { buttonClass, local, note, short, sourceName, statusName, when } from "./text";
+import { buttonClass, findingText, local, note, short, sourceName, statusName, when } from "./text";
 
 /** How many of the tool's tasks the panel lists. The Tasks view has all of them. */
 const RECENT = 3;
@@ -45,6 +46,8 @@ export function Detail(props: {
   entry: Tool | undefined;
   /** The tool as the scan found it. `null`: not installed. */
   tool: ToolReport | null;
+  /** What the scan found wrong with the tool's installations. */
+  finding: Finding | null;
   scanned: Scan;
   /** A task of this tool is waiting or running. */
   busy: boolean;
@@ -69,6 +72,15 @@ export function Detail(props: {
   const where = (instance: Instance) => {
     if (instance.active) return t("detail.active");
     return instance.path && instance.on_path !== false ? t("detail.shadowed") : t("detail.not_on_path");
+  };
+  // An installation the command does not reach, with a newer version than the one it runs.
+  const newer = (index: number) => (props.finding?.newer.includes(index) ? t("detail.newer") : "");
+  // What to do about the finding. The buttons of each installation do it.
+  const fix = () => {
+    const finding = props.finding!;
+    const active = finding.active === null ? undefined : props.tool?.instances[finding.active];
+    if (finding.kind === "shadowed" && active) return t("diagnostics.fix_shadowed", { source: sourceName(active) });
+    return t("diagnostics.fix_duplicate");
   };
   // The user's rule, and the newer version it holds back.
   const ruled = (instance: Instance) => {
@@ -113,11 +125,20 @@ export function Detail(props: {
       {props.entry && <Text class="text-muted-foreground">{local(props.entry.description)}</Text>}
       {props.busy && <Text class="text-foreground">{t("detail.busy")}</Text>}
 
+      {props.tool && props.finding ? (
+        <View style={{ gap: 0 }} testID="finding">
+          <Text class="text-foreground" style={{ fontWeight: "700" }}>{t(`diagnostics.${props.finding.kind}`)}</Text>
+          <Text class="text-foreground">{findingText(props.finding, props.tool, true)}</Text>
+          <Text class="text-muted-foreground">{fix()}</Text>
+        </View>
+      ) : null}
       {props.tool && <Text class="text-foreground" style={{ fontWeight: "700" }}>{t("detail.installations")}</Text>}
       {props.tool?.instances.map((instance, index) => (
         <View style={{ gap: 0 }}>
           <Text class="text-foreground" style={{ numberOfLines: 1 }}>
-            {[instance.version ?? "?", sourceName(instance), where(instance), note(props.tool!, instance), ruled(instance)].filter(Boolean).join("  ·  ")}
+            {[instance.version ?? "?", sourceName(instance), where(instance), newer(index), note(props.tool!, instance), ruled(instance)]
+              .filter(Boolean)
+              .join("  ·  ")}
           </Text>
           <Text class="text-muted-foreground" style={{ numberOfLines: 1, textOverflow: "ellipsis-middle", userSelect: "text" }}>
             {instance.path ? short(instance.path, props.scanned.report.home) : (instance.package ?? "")}
@@ -183,6 +204,15 @@ function RecipeNote(props: { recipe: Recipe | undefined }) {
         <Text class="text-foreground">{t("detail.no_recipe")}</Text>
         {props.recipe && <Text class="text-muted-foreground">{local(props.recipe.reason)}</Text>}
         {props.recipe && <Docs href={props.recipe.docs} />}
+      </View>
+    );
+  }
+  if (props.recipe.withdrawn) {
+    return (
+      <View style={{ gap: 0 }}>
+        <Text class="text-destructive">{t("detail.withdrawn")}</Text>
+        <Text class="text-foreground">{local(props.recipe.withdrawn)}</Text>
+        <Docs href={props.recipe.docs} />
       </View>
     );
   }

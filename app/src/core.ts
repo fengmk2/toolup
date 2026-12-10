@@ -1,5 +1,6 @@
-// What the core hands over as JSON (`crates/toolup-core`: `catalog.rs`, `scan.rs`, `tasks.rs`,
-// `history.rs`, `rules.rs`), and the calls into it.
+// What the core hands over as JSON (`crates/toolup-core`: `catalog.rs`, `delivery.rs`, `scan.rs`,
+// `tasks.rs`, `diagnose.rs`, `history.rs`, `rules.rs`, `settings.rs`, `shell.rs`), and the calls
+// into it.
 import { Toolup } from "toolup-native";
 
 export type Platform = "macos" | "linux" | "windows";
@@ -33,6 +34,8 @@ export type Recipe = {
   reason: Text2;
   docs: string;
   requires: string[];
+  /** Why the catalog took the method back: Toolup installs and updates nothing with it. */
+  withdrawn?: Text2 | null;
   /** `source` is "unsupported" or "needsnewerapp" when the recipe installs nothing here. */
   method: { source: string; package?: string };
 };
@@ -93,7 +96,16 @@ export type Report = {
   checked?: boolean;
   /** What the update check could not find out. */
   problems?: string[];
+  /** What is wrong with the installations. The commands PATH resolves to an older version come first. */
+  findings?: Finding[];
 };
+
+/**
+ * `shadowed`: PATH resolves the tool's command to one installation, and another has a newer version.
+ * `duplicate`: the tool is installed more than once. `active`: the installation PATH resolves to, by its place
+ * among the tool's installations, `null` when PATH has none. `newer`: the ones with a newer version, newest first.
+ */
+export type Finding = { kind: "shadowed" | "duplicate"; tool: string; active: number | null; newer: number[] };
 
 /** `migrate`: install the catalog's way, then uninstall one installation from another source. */
 export type Action = "install" | "update" | "uninstall" | "migrate";
@@ -106,13 +118,14 @@ export type Request = { action: Action; tool: string; instance?: number | null; 
 export type Link = { at: string; file: string };
 
 /**
+ * `run`: a command. `env` has the variables that point a package manager at a mirror.
  * `verify`: a check that the catalog's installation is there and runs. The task stops when it is not.
  * `direct`: an official binary that Toolup downloads, verifies, unpacks and links itself. `{version}` in
  * its names stands for the latest version, which the task finds when it runs.
  * `path`: a line the task adds to the configuration of the user's shell.
  */
 export type Step =
-  | { kind: "run"; program: string; args: string[] }
+  | { kind: "run"; program: string; args: string[]; env?: [string, string][] }
   | { kind: "remove"; path: string }
   | { kind: "verify"; last: boolean }
   | { kind: "direct"; repo: string; tag: string; asset: string; checksum: string | null; dir: string; links: Link[] }
@@ -133,12 +146,15 @@ export type Plan = {
   replaces?: { source: Source; path: string | null; removed: boolean } | null;
   /** The plan links a command into a directory that PATH does not have. */
   path?: PathLine | null;
+  /** The proxy the user set, without its login: the plan's commands and downloads go through it. */
+  proxy?: string | null;
 };
 
 /** Why Toolup does not offer an action. */
 export type Refusal =
   | { reason: "unknown-tool" | "no-recipe" | "needs-newer-app" | "already-installed" | "no-instance" | "read-only" | "held" | "same-place" | "by-rule" }
   | { reason: "requires"; tools: string[] }
+  | { reason: "withdrawn"; why: Text2 }
   | { reason: "source-not-ready"; source: Source }
   | { reason: "in-the-way"; path: string };
 
@@ -232,6 +248,65 @@ export async function setRule(report: Report, tool: string, instance: number, ru
   const answer = JSON.parse(await Toolup.rule(json(report), JSON.stringify({ tool, instance, rule })));
   if (!answer.report) throw new Error(answer.error ?? "the core gave no report");
   return answer.report;
+}
+
+/** The mirror preset: `on` for all registries, and one switch per registry to leave it out. `asked`: the user answered the question about mirrors. */
+export type Mirrors = { on: boolean; asked: boolean; npm: boolean; homebrew: boolean; cargo: boolean; uv: boolean };
+
+/** `proxy`: `http://host:port`, or empty for none of Toolup's own. `catalog.auto`: the app looks for a newer catalog at start and once a day. */
+export type Settings = { path_declined: boolean; proxy: string; mirrors: Mirrors; catalog: { auto: boolean; url: string } };
+
+/**
+ * The catalog the app works with, and its last look for a newer one. Times are seconds since 1970.
+ * `published`: when the catalog was signed, `null` for the one built into the app. `unread`: its files
+ * that need a newer app. `address`: where the app asks, `null` when this build takes no other catalog.
+ * `checked.error`: why the last look gave nothing.
+ */
+export type CatalogStatus = {
+  info: { version: number; builtin: number; published: number | null; unread: string[] };
+  address: string | null;
+  checked: { at: number | null; error: string | null; fetched: number | null };
+};
+
+/** The mirror of one registry in the preset, and who runs it. */
+export type Mirror = { source: "npm" | "homebrew" | "cargo" | "uv"; by: string; url: string };
+
+/**
+ * Where the bin directory of official binaries stands with PATH. `file` and `line`: the configuration file of
+ * the user's shell and the line for it, `null` for a shell Toolup does not know. `added`: the file has the
+ * line. `ours`: under Toolup's comment, so Toolup can take it out.
+ */
+export type PathState = { dir: string; on_path: boolean; file: string | null; line: string | null; added: boolean; ours: boolean };
+
+/** The settings and what the settings page shows beside them. `inherited_proxy`: the proxy this program started with. */
+export type Preferences = { settings: Settings; file: string; mirrors: Mirror[]; inherited_proxy: string | null; path: PathState; catalog: CatalogStatus };
+
+function preferencesOf(text: string): Preferences {
+  const answer = JSON.parse(text);
+  if (answer.error) throw new Error(answer.error);
+  return answer;
+}
+
+export async function preferences(): Promise<Preferences> {
+  return preferencesOf(await Toolup.settings());
+}
+
+/** Keeps the proxy and the mirrors, and with `catalog` whether the app looks for a newer catalog by itself. Rejects with what is wrong with the proxy. */
+export async function configure(proxy: string, mirrors: Mirrors, catalog?: { auto: boolean }): Promise<Preferences> {
+  return preferencesOf(await Toolup.configure(JSON.stringify({ proxy, mirrors, catalog })));
+}
+
+/**
+ * Asks for a newer catalog: at the app's start, once a day while it runs, or because the user asked.
+ * `updated`: the app works with another catalog now, so the last scan is out of date.
+ */
+export async function lookForCatalog(ask: "start" | "daily" | "manual"): Promise<{ updated: boolean; preferences: Preferences }> {
+  return JSON.parse(await Toolup.refresh(ask));
+}
+
+/** Adds the line that puts the bin directory on PATH to the configuration of the user's shell, or takes it out. */
+export async function setPath(add: boolean): Promise<Preferences> {
+  return preferencesOf(await Toolup.path(add));
 }
 
 /** An update Toolup offers: a newer version that no rule of the user holds back. */

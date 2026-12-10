@@ -10,8 +10,8 @@ a window and in a terminal:
 - It scans the machine and lists every installation of each catalog tool with its source and path. It marks the
   ones that came from another source than the catalog's recipe.
 - It checks for updates. Homebrew answers for its formulae. A package from npm, cargo or uv is compared with the
-  registry its package manager installs from: the npm registry, crates.io, PyPI. For a tool an official script
-  installed, the catalog names the page that publishes the latest version.
+  registry its package manager installs from: the npm registry, crates.io, PyPI, or the mirror the settings turn
+  on. For a tool an official script installed, the catalog names the page that publishes the latest version.
 - It installs, updates and uninstalls through Homebrew, npm, cargo, uv and official install scripts. Before a task
   starts, the app shows every command the task runs and every path it deletes. Tasks of one source run one at a
   time, and a running task can be cancelled.
@@ -40,10 +40,49 @@ a window and in a terminal:
 - It holds an update back when the user says so, per installation. A pin keeps an installation at the version it
   has, for as long as it has that version. A skip leaves out one version, until its source offers a newer one.
   Neither shows among the updates, and "Update all" leaves both out.
+- It says what the scan found wrong with the installations, in its Diagnostics view. A command that PATH resolves
+  to an older version than another installation of the tool has comes first, with both versions and their sources.
+  The other tools installed more than once follow, each with the installation its command runs. A row opens the
+  tool's installations, where the user updates or uninstalls one through its source. An installation whose
+  version the scan could not read is neither older nor newer than another. An older version a version manager
+  keeps in front on purpose shows too: the view states what PATH resolves to, and changes nothing.
+- It takes a proxy in its settings: `http://`, `https://`, `socks5://` or `socks5h://`. Each command of a task gets
+  the address as `HTTPS_PROXY`, `HTTP_PROXY` and `ALL_PROXY`, in capitals and in small letters. Toolup's own
+  downloads and version checks go through it too. Without one, they use the proxy of the environment Toolup
+  started in, and reach the hosts of `NO_PROXY` directly. The question before a task names the proxy without its
+  login, and so does the task's output.
+- It has a preset of mirrors in China: npmmirror for npm, TUNA for Homebrew and PyPI, RsProxy for crates.io. One
+  switch turns the four on, and each can go back to its official registry alone. A mirror goes to the one command
+  that installs from it, and the question before the task shows it: `--registry=` for npm, two `--config`
+  arguments for cargo, `--default-index` for uv, `HOMEBREW_API_DOMAIN` and `HOMEBREW_BOTTLE_DOMAIN` for Homebrew.
+  Toolup writes no mirror into the configuration of a package manager, and does not set Homebrew's Git remotes
+  (`brew update` would rewrite the remotes of the user's Homebrew checkout). Official scripts and official binaries
+  come from their maker's address. A first start in Chinese asks about the preset once.
+- uv keeps the index with each tool it installs, in the tool's `uv-receipt.toml`. A tool installed from the mirror
+  upgrades from the mirror outside Toolup too. With the mirror off, the next update in Toolup passes
+  `--default-index https://pypi.org/simple`, and uv records PyPI again. An index the user chose stays.
+- Its settings say whether PATH has `~/.local/bin`, add the line for it, and take it out again. Taking it out
+  removes the line under Toolup's comment and the empty line before it. A line the user wrote stays, a linked file
+  stays a link, and the file keeps its permissions.
+- It can take a catalog newer than the one built into it, so a recipe that stops working is fixed without a new
+  app. A catalog travels as a signed NSH package (`nsh-package`): the tool files are the package's assets, and the
+  catalog's version is its build number. The app takes a package when a root key built into the app certified the
+  signing key for the catalog's id, the signature and the hash of every file check out, and the version is higher
+  than the one in use. It keeps the package and checks it again at every start. It refuses a version older than one
+  it took before, and a package signed by a key the root revoked. It asks at start and once a day, through the
+  proxy. The settings turn that off, have a button that asks now, and show the catalog's version and the last
+  look. A tool file in the format of a later app gives way to the file the app was built with, and the settings
+  name it. This build trusts no key and has no address to ask: it works with the catalog built into it.
+- It installs nothing by a recipe the catalog took back (`withdrawn`, with the reason in both languages): no
+  install, no switch to it, and no update of an installation it made. The tool's page shows the reason.
+  Uninstalling stays, and so does updating an installation from another source.
 
 What Toolup keeps is in `~/.local/share/toolup` (`%LOCALAPPDATA%\toolup` on Windows): `history/` has one JSON
 file per task, `update-rules.json` has the pins and the skips, `tools/` has the official binaries with a
-`receipt.json` per tool, and `settings.json` has the answer about PATH.
+`receipt.json` per tool, and `settings.json` has the proxy, the mirrors, the answer about PATH and whether the app
+looks for a newer catalog. The proxy is there as typed, with its password when it has one. On macOS and Linux
+only the user can read the file. `catalog/` has the package of a newer catalog, the record of the last look, and
+the highest version and the revocations the app has seen.
 
 The tests install official binaries from release files they make themselves, with a network that answers from a
 table. The core has also installed from GitHub once, through a small driver program in a Debian 12 container on
@@ -51,14 +90,32 @@ arm64 (2026-12-10): ripgrep 16.0.0, jq 1.8.2 and fd 10.5.2, with the PATH line i
 the three uninstalls. The app itself has not started such a task on Linux, and nothing has run on x64. The recipes
 of bat and the GitHub CLI match what GitHub publishes (tags, file names, sums), and neither was installed.
 
+The tests of the settings run `brew`, `npm`, `cargo` and `uv` as shell scripts, and the proxy is a listener on the
+test's machine. Two mirror arguments met the real tools, with nothing installed (2026-12-10): cargo resolved a
+dependency through the RsProxy index with the two `--config` arguments and wrote crates.io as its source into the
+lock file, and `npm view --registry=` answered from npmmirror. How uv records an index was read off uv 0.13.13,
+with a wheel made by hand. No task has installed through a mirror or a proxy on a real machine.
+
+The Diagnostics view has run on one Mac, in a window and in a terminal, and listed three tools installed more
+than once. A command that runs an older version has shown up only on the machines the tests build.
+
+The tests of the catalog's delivery sign packages with keys they make, and the address is a table in memory. One
+test fetches from a listener on its own machine with the app's HTTPS client. One rehearsal ran the app with its
+real core on a Mac (2026-12-10): a build that trusted a test root key and asked an address on the same machine
+took catalog 2 at its first start and listed the tool only catalog 2 had, read the kept package at the next
+start, and went on with it when the address stopped answering. The data directory was a temporary one, and the
+build went back to trusting no key. No catalog has been published: the project has no root key and no address.
+
 Not built yet: tasks through WinGet and Scoop, archives other than `.tar.gz` for official binaries, the PATH
-setting on Windows, taking the PATH line back from the app, and everything on Windows and Linux beyond the code
+setting on Windows, the other settings of the design (the sources to scan, language and theme), the run of every
+recipe on three platforms before a catalog is signed, and everything on Windows and Linux beyond the code
 compiling.
 
 - [product-design.md](product-design.md): user needs, product design and the v1 scope (in Chinese)
-- [catalog](catalog): the tools and their install methods, one TOML file per tool
-- [crates/toolup-core](crates/toolup-core): the core library: the catalog, the scan, the update check, the tasks,
-  the install of official binaries, the history and the rules about updates
+- [catalog](catalog): the tools and their install methods, one TOML file per tool, and how a catalog is published
+- [crates/toolup-core](crates/toolup-core): the core library: the catalog and the delivery of a newer one, the
+  scan and its findings, the update check, the tasks, the install of official binaries, the history, the rules
+  about updates and the settings
 - [app](app): the NSH app (TSX), and `ext/toolup-native`, the Rust module that hands the core to it
 - [prototypes](prototypes): direct install of official binaries, terminal app packaging, reading WinGet
 - [placeholder/crate](placeholder/crate): the `toolup` 0.0.1 crate that holds the name on crates.io
@@ -88,6 +145,7 @@ nsh test machine.test.tsx --target tui     # the real scan on the terminal host 
 ```
 
 `App.test.tsx` puts stand-ins in place of the core: a fixed scan report, a fixed update check, tasks that only
-record what the app asked for, and a history and rules that live in the test. NSH supports stand-ins in headless
+record what the app asked for, and a history, rules, settings and an address of a newer catalog that live in the
+test. NSH supports stand-ins in headless
 runs only. `machine.test.tsx` uses the real core to scan and to check for updates. It starts no task and sets no
 rule, so it is the file to run with `--target`.

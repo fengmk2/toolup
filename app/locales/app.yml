@@ -44,9 +44,9 @@ view:
   other_source:
     en: "Other source %{count}"
     zh: "非推荐渠道 %{count}"
-  several:
-    en: "Several installations %{count}"
-    zh: "多个实例 %{count}"
+  diagnostics:
+    en: "Diagnostics %{count}"
+    zh: "诊断 %{count}"
   available:
     en: "Not installed %{count}"
     zh: "未安装 %{count}"
@@ -59,6 +59,9 @@ view:
   tasks_idle:
     en: Tasks
     zh: 任务
+  settings:
+    en: Settings
+    zh: 设置
 latest:
   current:
     en: Up to date
@@ -93,6 +96,9 @@ available:
   newer_app:
     en: Needs a newer Toolup
     zh: 需要新版 Toolup
+  withdrawn:
+    en: Withdrawn
+    zh: 已撤回
 action:
   install:
     en: Install
@@ -204,6 +210,9 @@ confirm:
   path_without:
     en: Toolup leaves the file as it is, and does not ask again. Add the directory to PATH yourself.
     zh: Toolup 不改这个文件，之后也不再默认勾选。请自己把这个目录加入 PATH。
+  proxy:
+    en: "Through the proxy %{proxy}."
+    zh: "经过代理 %{proxy}。"
   cancel:
     en: Cancel
     zh: 取消
@@ -278,6 +287,9 @@ column:
   package:
     en: Package
     zh: 包名
+  finding:
+    en: Finding
+    zh: 问题
 source:
   script:
     en: Official script
@@ -338,6 +350,9 @@ detail:
   not_on_path:
     en: not on PATH
     zh: 不在 PATH 上
+  newer:
+    en: newer than the one on PATH
+    zh: 比生效的那份新
   recipe:
     en: "Toolup's install method here: %{source}"
     zh: "Toolup 在本平台的装法：%{source}"
@@ -347,6 +362,9 @@ detail:
   newer_app:
     en: This install method needs a newer version of Toolup.
     zh: 这个装法需要更新版本的 Toolup。
+  withdrawn:
+    en: The catalog took this install method back. Toolup installs and updates nothing with it.
+    zh: 目录已经撤回这个装法，Toolup 不再用它安装和更新。
   docs:
     en: Official documentation
     zh: 官方文档
@@ -404,3 +422,159 @@ detail:
   homepage:
     en: Homepage
     zh: 主页
+settings:
+  proxy:
+    en: Proxy
+    zh: 代理
+  proxy_placeholder:
+    en: "http://127.0.0.1:7890"
+    zh: "http://127.0.0.1:7890"
+  save:
+    en: Save
+    zh: 保存
+  proxy_why:
+    en: "The commands Toolup runs get this address as HTTPS_PROXY, HTTP_PROXY and ALL_PROXY, and Toolup's own downloads and version checks go through it. It takes http://, https://, socks5:// and socks5h://."
+    zh: "Toolup 运行的命令会以 HTTPS_PROXY、HTTP_PROXY 和 ALL_PROXY 拿到这个地址，Toolup 自己的下载和版本检查也经过它。支持 http://、https://、socks5:// 和 socks5h://。"
+  proxy_set:
+    en: "This proxy takes the place of the one Toolup was started with."
+    zh: "这个代理会取代 Toolup 启动时环境里的代理。"
+  proxy_inherited:
+    en: "No proxy is set here. Toolup was started with the proxy %{proxy}, and uses that."
+    zh: "这里没有设置代理。Toolup 启动时的环境里有代理 %{proxy}，就用它。"
+  proxy_none:
+    en: "No proxy is set here, and Toolup was started without one."
+    zh: "这里没有设置代理，Toolup 启动时的环境里也没有。"
+  mirrors:
+    en: Mirrors
+    zh: 镜像
+  mirrors_on:
+    en: Install from mirrors in China
+    zh: 从国内镜像安装
+  mirror:
+    en: "%{source}: %{url} (%{by})"
+    zh: "%{source}：%{url}（%{by}）"
+  mirrors_why:
+    en: "A mirror goes to the one command that installs from it, as arguments or variables, and the question before a task shows them. Toolup does not write it into the configuration of npm, Homebrew, cargo or uv. Official scripts and official binaries come from their maker's own address. The update check reads the mirror too, and a mirror may be behind: untick one registry to go back to the official one."
+    zh: "镜像只交给从它安装的那一条命令，作为参数或环境变量，任务开始前的确认框会把它们列出来。Toolup 不会把镜像写进 npm、Homebrew、cargo 或 uv 的配置。官方脚本和官方二进制只从官方地址下载。更新检查也读镜像，而镜像可能比官方慢一步：取消勾选某一项，它就回到官方源。"
+  mirrors_uv:
+    en: "uv keeps the index with each tool it installs. A tool installed from the mirror upgrades from it outside Toolup too. With the mirror off, the next update here moves the tool back to PyPI."
+    zh: "uv 会把索引地址记在它装的每个工具上。从镜像装的工具，在 Toolup 之外升级时也走镜像。关掉镜像后，下一次在这里更新会把它改回 PyPI。"
+  catalog:
+    en: Catalog
+    zh: 目录
+  catalog_builtin:
+    en: "Version %{version}, built into this app."
+    zh: "版本 %{version}，随应用内置。"
+  catalog_signed:
+    en: "Version %{version}, signed %{published}."
+    zh: "版本 %{version}，签发于 %{published}。"
+  catalog_unread:
+    en: "Files of this catalog that need a newer Toolup: %{files}. For these tools the app works with the data it was built with."
+    zh: "这份目录里要新版 Toolup 才能读取的文件：%{files}。这些工具沿用应用内置的数据。"
+  catalog_none:
+    en: "This build works with the catalog built into it: the project publishes no other yet."
+    zh: "这个版本只使用内置的目录：项目还没有单独发布目录。"
+  catalog_auto:
+    en: Look for a newer catalog at start and once a day
+    zh: 启动时和每天检查一次新目录
+  catalog_check:
+    en: Check now
+    zh: 立即检查
+  catalog_checking:
+    en: Checking…
+    zh: 正在检查…
+  catalog_never:
+    en: Not checked yet.
+    zh: 还没有检查过。
+  catalog_checked:
+    en: "Last check %{at}: no newer catalog."
+    zh: "上次检查 %{at}：没有更新的目录。"
+  catalog_failed:
+    en: "The check at %{at} gave no catalog: %{error}"
+    zh: "%{at} 的检查没有拿到目录：%{error}"
+  catalog_why:
+    en: "Toolup takes a catalog only with the project's signature, and only one newer than it has. It asks %{address}, through the proxy above."
+    zh: "Toolup 只接受带项目签名、并且比当前更新的目录。检查的地址是 %{address}，经过上面的代理。"
+  path:
+    en: PATH
+    zh: PATH
+  path_on:
+    en: "PATH has %{dir}, where the commands of official binaries go."
+    zh: "官方二进制的命令放在 %{dir}，它已经在 PATH 上。"
+  path_added:
+    en: "%{file} has the line that puts %{dir} on PATH: a new terminal has it. The PATH Toolup was started with does not."
+    zh: "%{file} 里已有把 %{dir} 加入 PATH 的那一行，新开的终端里有它。Toolup 启动时的 PATH 里还没有。"
+  path_off:
+    en: "PATH does not have %{dir}, where the commands of official binaries go."
+    zh: "官方二进制的命令放在 %{dir}，它不在 PATH 上。"
+  path_line:
+    en: "The line for %{file}:"
+    zh: "写进 %{file} 的那一行："
+  path_add:
+    en: Add the line
+    zh: 添加这一行
+  path_remove:
+    en: Take the line out
+    zh: 撤销这一行
+  path_yours:
+    en: "The file has this line, and Toolup did not write it: it stays."
+    zh: "文件里已有这一行，不是 Toolup 写的，保持原样。"
+  path_unknown:
+    en: "Toolup does not know the configuration file of this shell. Add the directory to PATH yourself."
+    zh: "Toolup 不认识这个 shell 的配置文件，请自己把这个目录加入 PATH。"
+  file:
+    en: "These settings are in %{file}."
+    zh: "这些设置保存在 %{file}。"
+mirrors:
+  question:
+    en: Install from mirrors in China?
+    zh: 从国内镜像安装？
+  why:
+    en: "npm, Homebrew, cargo and uv then download from these mirrors when Toolup runs them. Nothing in their own configuration changes."
+    zh: "Toolup 运行 npm、Homebrew、cargo 和 uv 时，让它们从下面的镜像下载。它们自己的配置不会被改动。"
+  later:
+    en: "The settings have the switch, and one per registry."
+    zh: "之后可以在“设置”里开关，也可以逐项调整。"
+  yes:
+    en: Use the mirrors
+    zh: 使用镜像
+  no:
+    en: Official registries
+    zh: 用官方源
+diagnostics:
+  hint:
+    en: "From the last scan. Select a row for the installations and what Toolup can do with each."
+    zh: "来自上一次扫描。选一行，查看各个安装实例和可以做的操作。"
+  none:
+    en: "No finding: no tool is installed more than once."
+    zh: "没有发现问题：没有工具被重复安装。"
+  shadowed:
+    en: PATH runs an older version
+    zh: 生效的是旧版本
+  duplicate:
+    en: Installed more than once
+    zh: 重复安装
+  row_shadowed:
+    en: "runs %{version} (%{source}), has %{newer} (%{newer_source})"
+    zh: "生效 %{version}（%{source}），另有 %{newer}（%{newer_source}）"
+  row_duplicate:
+    en: "%{count} installations, runs %{version} (%{source})"
+    zh: "%{count} 个安装实例，生效 %{version}（%{source}）"
+  row_none:
+    en: "%{count} installations, none on PATH"
+    zh: "%{count} 个安装实例，都不在 PATH 上"
+  explain_shadowed:
+    en: "The command %{bin} runs %{version} from %{source}, the first on PATH. %{newer_source} has %{newer}."
+    zh: "命令 %{bin} 运行的是 %{source} 的 %{version}，它在 PATH 上排第一。%{newer_source} 的那份是 %{newer}。"
+  explain_duplicate:
+    en: "%{tool} is installed %{count} times. The command %{bin} runs %{version} from %{source}."
+    zh: "%{tool} 装了 %{count} 份。命令 %{bin} 运行的是 %{source} 的 %{version}。"
+  explain_none:
+    en: "%{tool} is installed %{count} times, and PATH has none of them."
+    zh: "%{tool} 装了 %{count} 份，都不在 PATH 上。"
+  fix_shadowed:
+    en: "To run the newer one, update or uninstall the %{source} installation, or put the newer one's directory earlier on PATH."
+    zh: "想用新的那份：更新或卸载 %{source} 的这一份，或者把新的那份所在的目录在 PATH 上往前放。"
+  fix_duplicate:
+    en: "The other installations take disk space, and their sources still update them. Uninstall the ones you do not use."
+    zh: "其余几份占着磁盘，它们的渠道还会继续更新它们。不用的可以卸载。"

@@ -1,17 +1,20 @@
-//! The Toolup core for the interface: the catalog, the scan, the update check, the tasks, their
-//! history and the user's rules about updates. Values cross as JSON. `src/core.ts` has their
-//! TypeScript types.
+//! The Toolup core for the interface: the catalog and the look for a newer one, the scan, the
+//! update check, the tasks, their history, the user's rules about updates and the user's
+//! settings. Values cross as JSON. `src/core.ts` has their TypeScript types.
 
+use std::sync::{OnceLock, PoisonError, RwLock};
 use std::time::Duration;
 
 use nsh_core::prelude::*;
 use serde_json::json;
+use toolup_core::delivery::{self, Ask, Current, Outcome, Shipped};
 use toolup_core::history::History;
-use toolup_core::latest::{self, Https};
+use toolup_core::latest;
 use toolup_core::rules;
+use toolup_core::settings::{self, MIRRORS, PROXY_VARS};
 use toolup_core::shell;
 use toolup_core::tasks::{self, Plan, Refusal, Request, Step};
-use toolup_core::{Catalog, Machine, Report, Tasks};
+use toolup_core::{Catalog, Machine, Report, Settings, Tasks};
 
 /// How many lines of an earlier task's output go to the interface: it draws the end of a long
 /// output, and the history file has all of it.
@@ -28,15 +31,48 @@ pub struct Toolup;
 
 #[module]
 impl Toolup {
-    /// The tools of the built-in catalog with their recipes, as JSON: `Tool[]`.
+    /// The tools of the catalog the app works with, each with its recipes, as JSON: `Tool[]`.
     pub fn catalog() -> String {
-        serde_json::to_string(Catalog::builtin().tools()).unwrap_or_default()
+        serde_json::to_string(current().catalog.tools()).unwrap_or_default()
+    }
+
+    /// Asks for a newer catalog, off the interface's thread. `ask` says why: "start", "daily"
+    /// (the app has been running for a while) or "manual". Resolves to `{ "updated": boolean,
+    /// "preferences": Preferences }`. `updated`: the app works with another catalog now, and
+    /// what `catalog` and `scan` gave before is out of date.
+    pub async fn refresh(ask: String) -> Result<String, String> {
+        let ask = match ask.as_str() {
+            "start" => Ask::Start,
+            "daily" => Ask::Daily,
+            "manual" => Ask::Manual,
+            other => return Err(format!("`{other}` is no reason to ask for a catalog")),
+        };
+        let looked = blocking(move || {
+            let machine = Machine::current();
+            let shipped = Shipped::builtin();
+            let web = latest::web(&machine);
+            let outcome = delivery::refresh(&machine, &shipped, &*web, ask, delivery::now());
+            let mut updated = false;
+            if outcome != Outcome::Skipped {
+                // What the data directory has now: a newer catalog, or none any more once a
+                // revocation list took back the key of the kept one.
+                let next = delivery::load(&machine, &shipped);
+                let mut shelf = shelf().write().unwrap_or_else(PoisonError::into_inner);
+                updated = shelf.info != next.info;
+                *shelf = next;
+            }
+            json!({ "updated": updated, "preferences": preferences(&machine) }).to_string()
+        });
+        looked
+            .await
+            .map_err(|error| format!("the look for a newer catalog stopped: {error}"))
     }
 
     /// Scans this machine for installed tools, off the interface's thread. Resolves to the
     /// report as JSON: `Report`.
     pub async fn scan() -> Result<String, String> {
-        let report = blocking(|| toolup_core::scan(Catalog::builtin(), &Machine::current()));
+        let catalog = current().catalog;
+        let report = blocking(move || toolup_core::scan(&catalog, &Machine::current()));
         let report = report
             .await
             .map_err(|error| format!("the scan stopped: {error}"))?;
@@ -46,15 +82,14 @@ impl Toolup {
     /// Asks each source for its latest versions: Homebrew for its formulae, and the pages the
     /// catalog names for the tools an official script installed. Takes a report as JSON and
     /// resolves to it with `latest` and `outdated` filled in. Changes nothing on the machine.
+    /// The requests go through the user's proxy, and to the mirrors the user turned on.
     pub async fn check(report: String) -> Result<String, String> {
         let report: Report = serde_json::from_str(&report).map_err(|error| error.to_string())?;
+        let catalog = current().catalog;
         let checked = blocking(move || {
-            latest::check(
-                report,
-                Catalog::builtin(),
-                &Machine::current(),
-                &Https::default(),
-            )
+            let machine = Machine::current();
+            let web = latest::web(&machine);
+            latest::check(report, &catalog, &machine, &*web)
         });
         let checked = checked
             .await
@@ -66,7 +101,7 @@ impl Toolup {
     /// the request (`Request`) as JSON. Returns `{ "plan": Plan, "lines": string[] }`, or
     /// `{ "refusal": Refusal }` when Toolup does not offer the action.
     pub fn plan(report: String, request: String) -> String {
-        match planned(&report, &request) {
+        match planned(&report, &request, &current().catalog) {
             Ok(Ok(plan)) => {
                 let lines: Vec<String> = plan.steps.iter().map(Step::line).collect();
                 json!({ "plan": plan, "lines": lines }).to_string()
@@ -79,7 +114,9 @@ impl Toolup {
     /// Starts the task of a request. The core plans it again from the same report, so what runs
     /// is what `plan` showed. Returns `{ "id": number }`, or `{ "refusal": Refusal }`.
     pub fn start(report: String, request: String) -> String {
-        match planned(&report, &request) {
+        // The catalog the plan is made from is the one the task's checks read.
+        let catalog = current().catalog;
+        match planned(&report, &request, &catalog) {
             Ok(Ok(plan)) => {
                 let machine = Machine::current();
                 // The answer to the offer to put the bin directory on PATH is where the next
@@ -87,7 +124,7 @@ impl Toolup {
                 if let Some(offer) = &plan.path {
                     let _ = shell::remember(&machine, offer);
                 }
-                json!({ "id": Tasks::global().start(plan, machine) }).to_string()
+                json!({ "id": Tasks::global().start_with(plan, machine, catalog) }).to_string()
             }
             Ok(Err(refusal)) => json!({ "refusal": refusal }).to_string(),
             Err(error) => json!({ "error": error }).to_string(),
@@ -141,7 +178,7 @@ impl Toolup {
                 return Ok(Err(Refusal::NoInstance));
             };
             let machine = Machine::current();
-            let planned = tasks::plan(Catalog::builtin(), &machine, &report, &request);
+            let planned = tasks::plan(&current().catalog, &machine, &report, &request);
             Ok(planned.map(|plan| (request, plan)))
         };
         match asked() {
@@ -179,17 +216,86 @@ impl Toolup {
             Err(error) => json!({ "error": error }).to_string(),
         }
     }
+
+    /// The user's settings and what the settings page shows beside them, as JSON: `Preferences`.
+    pub fn settings() -> String {
+        preferences(&Machine::current()).to_string()
+    }
+
+    /// Keeps the proxy and the mirrors of `{ "proxy": string, "mirrors": Mirrors }`, and with
+    /// `"catalog": { "auto": boolean }` whether the app looks for a newer catalog by itself.
+    /// Returns `Preferences` as they are now, or `{ "error": string }` when the proxy is no
+    /// address or the file could not be written.
+    pub fn configure(wanted: String) -> String {
+        let machine = Machine::current();
+        let set = || -> Result<(), String> {
+            let asked: serde_json::Value =
+                serde_json::from_str(&wanted).map_err(|error| format!("the settings: {error}"))?;
+            let auto = asked
+                .pointer("/catalog/auto")
+                .and_then(|auto| auto.as_bool());
+            let wanted: Settings =
+                serde_json::from_value(asked).map_err(|error| format!("the settings: {error}"))?;
+            // What this call does not carry stays as the file has it.
+            let mut settings = Settings::load(&machine);
+            settings.proxy = settings::proxy(&wanted.proxy)?;
+            settings.mirrors = wanted.mirrors;
+            settings.catalog.auto = auto.unwrap_or(settings.catalog.auto);
+            let kept = settings.save(&machine);
+            kept.map_err(|error| format!("the settings were not kept: {error}"))
+        };
+        match set() {
+            Ok(()) => preferences(&machine).to_string(),
+            Err(error) => json!({ "error": error }).to_string(),
+        }
+    }
+
+    /// Adds the line that puts the bin directory on PATH to the configuration of the user's
+    /// shell, or takes it out. Returns `Preferences`, or `{ "error": string }`.
+    pub fn path(add: bool) -> String {
+        let machine = Machine::current();
+        match shell::set(&machine, add) {
+            Ok(_) => preferences(&machine).to_string(),
+            Err(error) => json!({ "error": error }).to_string(),
+        }
+    }
 }
 
-fn planned(report: &str, request: &str) -> Result<Result<Plan, Refusal>, String> {
+/// The catalog the app works with: the built-in one, or a newer one the data directory has.
+fn shelf() -> &'static RwLock<Current> {
+    static SHELF: OnceLock<RwLock<Current>> = OnceLock::new();
+    SHELF.get_or_init(|| RwLock::new(delivery::load(&Machine::current(), &Shipped::builtin())))
+}
+
+fn current() -> Current {
+    let shelf = shelf().read().unwrap_or_else(PoisonError::into_inner);
+    shelf.clone()
+}
+
+/// The settings, the file they are in, the mirrors of the preset, the proxy this program
+/// started with (without a login), where the bin directory stands with PATH, and which catalog
+/// the app works with. The proxy the user set crosses with its login: the settings page is
+/// where the user typed it.
+fn preferences(machine: &Machine) -> serde_json::Value {
+    let inherited = PROXY_VARS.iter().find_map(|name| machine.var(name));
+    json!({
+        "settings": Settings::load(machine),
+        "file": Settings::file(machine),
+        "mirrors": MIRRORS,
+        "inherited_proxy": inherited.map(settings::without_login),
+        "path": shell::state(machine),
+        "catalog": delivery::status(machine, &Shipped::builtin(), &current()),
+    })
+}
+
+fn planned(
+    report: &str,
+    request: &str,
+    catalog: &Catalog,
+) -> Result<Result<Plan, Refusal>, String> {
     let report: Report =
         serde_json::from_str(report).map_err(|error| format!("the report: {error}"))?;
     let request: Request =
         serde_json::from_str(request).map_err(|error| format!("the request: {error}"))?;
-    Ok(tasks::plan(
-        Catalog::builtin(),
-        &Machine::current(),
-        &report,
-        &request,
-    ))
+    Ok(tasks::plan(catalog, &Machine::current(), &report, &request))
 }

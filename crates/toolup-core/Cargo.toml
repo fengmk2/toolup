@@ -12,17 +12,22 @@ http = ["dep:ureq"]
 
 [dependencies]
 flate2 = "1.1.11"
+# The signed package a newer catalog arrives in. The app links NSH's own copy: keep its version.
+nsh-package = "0.9.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"
 tar = "0.4.46"
 toml = "1.2.3"
 # NSH 0.9.0 holds its own ureq at 3.5, and one build takes one 3.x: the floor stays at 3.5.2.
-ureq = { version = "3.5.2", optional = true }
+ureq = { version = "3.5.2", optional = true, features = ["socks-proxy"] }
 
 [[example]]
 name = "scan"
 required-features = ["http"]
+
+[[example]]
+name = "publish_catalog"
 
 [target."cfg(unix)".dependencies]
 libc = "0.2.191"

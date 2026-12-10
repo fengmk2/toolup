@@ -11,6 +11,10 @@
 //! goes to, the plan offers the line that puts it there ([`crate::shell`]), and the request says
 //! whether the user took the offer.
 //!
+//! The user's settings ([`crate::settings`]) shape a plan and its run. A command that installs
+//! from a registry whose mirror is on names the mirror, in its arguments or its variables, so the
+//! plan shows it. Every command runs with the proxy the user set.
+//!
 //! A migration replaces an installation from another source by the catalog's own. It installs
 //! first, checks that the new installation is there and runs, and only then uninstalls the old
 //! one through the source it came from. When the install fails, the old installation stays.
@@ -31,6 +35,7 @@ use crate::history::{self, History, Record};
 use crate::latest::Web;
 use crate::machine::Machine;
 use crate::scan::{self, Instance, Place, Report, Standing, ToolReport};
+use crate::settings::{MIRRORS, Mirrors, Settings};
 use crate::shell::{self, PathLine};
 use crate::{latest, process, sources, version};
 
@@ -67,8 +72,14 @@ pub struct Request {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Step {
-    /// A command, run without a shell.
-    Run { program: String, args: Vec<String> },
+    /// A command, run without a shell. `env`: variables the command gets beside the ones of
+    /// this program, which point a package manager at a mirror.
+    Run {
+        program: String,
+        args: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        env: Vec<(String, String)>,
+    },
     /// A file or a directory to delete.
     Remove { path: PathBuf },
     /// A check that the catalog's installation of the tool is there and prints its version. The
@@ -88,9 +99,12 @@ impl Step {
     /// address of the release file to download.
     pub fn line(&self) -> String {
         match self {
-            Step::Run { program, args } => {
-                let words = std::iter::once(program).chain(args);
-                words.map(|word| quote(word)).collect::<Vec<_>>().join(" ")
+            Step::Run { program, args, env } => {
+                let set = env
+                    .iter()
+                    .map(|(name, value)| format!("{name}={}", quote(value)));
+                let words = std::iter::once(program).chain(args).map(|word| quote(word));
+                set.chain(words).collect::<Vec<_>>().join(" ")
             }
             Step::Remove { path } => path.display().to_string(),
             Step::Verify { .. } => "check the new installation".to_string(),
@@ -132,6 +146,10 @@ pub struct Plan {
     /// puts it there, and whether the plan adds it.
     #[serde(default)]
     pub path: Option<PathLine>,
+    /// The proxy the user set, without its login: the plan's commands and downloads go through
+    /// it.
+    #[serde(default)]
+    pub proxy: Option<String>,
 }
 
 impl Plan {
@@ -164,6 +182,9 @@ pub enum Refusal {
     NoRecipe,
     /// The install method needs a newer version of Toolup.
     NeedsNewerApp,
+    /// The catalog took the install method back, and `why` says what for. Toolup installs and
+    /// updates nothing by it. What is installed can still be uninstalled.
+    Withdrawn { why: catalog::Text },
     /// The tool is installed the catalog's way already.
     AlreadyInstalled,
     /// These tools have to be installed first.
@@ -195,12 +216,14 @@ pub fn plan(
 ) -> Result<Plan, Refusal> {
     let tool = catalog.tool(&request.tool).ok_or(Refusal::UnknownTool)?;
     let found = report.tools.iter().find(|found| found.id == tool.id);
+    let settings = Settings::load(machine);
     let planner = Planner {
         tool,
         recipe: tool.recipe(machine.platform),
         found,
         report,
         machine,
+        mirrors: settings.mirrors,
     };
     let instance = || {
         let instances = found.map(|found| &found.instances);
@@ -219,6 +242,7 @@ pub fn plan(
         replaces: None,
         target: None,
         path: None,
+        proxy: None,
     };
     match request.action {
         Action::Install => (plan.source, plan.steps) = planner.install()?,
@@ -227,6 +251,10 @@ pub fn plan(
             let instance = instance()?;
             if update && instance.rule.is_some() {
                 return Err(Refusal::ByRule);
+            }
+            // An update of the catalog's own installation runs the method the catalog took back.
+            if update && instance.standing == Standing::Recommended {
+                planner.in_force()?;
             }
             plan.target = Some(instance.place());
             (plan.source, plan.steps, plan.also_deletes) =
@@ -271,6 +299,10 @@ pub fn plan(
         }
         plan.path = Some(offer);
     }
+    let reaches_out = |step: &Step| matches!(step, Step::Run { .. } | Step::Direct(_));
+    if plan.steps.iter().any(reaches_out) {
+        plan.proxy = settings.proxy_shown();
+    }
     Ok(plan)
 }
 
@@ -303,6 +335,8 @@ struct Planner<'a> {
     found: Option<&'a ToolReport>,
     report: &'a Report,
     machine: &'a Machine,
+    /// The mirrors the user turned on.
+    mirrors: Mirrors,
 }
 
 impl Planner<'_> {
@@ -310,17 +344,41 @@ impl Planner<'_> {
         Step::Run {
             program: manager(program, self.report, self.machine),
             args: args.iter().map(|arg| arg.to_string()).collect(),
+            env: Vec::new(),
         }
+    }
+
+    /// A `brew` command that downloads: with the mirror of its formula list and its bottles.
+    fn brew(&self, verb: &str, formula: &str) -> Step {
+        let mut step = self.run("brew", &[verb, formula]);
+        if let Step::Run { env, .. } = &mut step {
+            *env = self.mirrors.homebrew_env();
+        }
+        step
     }
 
     /// `cargo install` also moves an installed crate to the newest version.
     fn cargo_install(&self, name: &str) -> Step {
         let locked = matches!(self.recipe.map(|recipe| &recipe.method),
             Some(Method::Cargo(package)) if package.package == name && package.locked);
-        match locked {
-            true => self.run("cargo", &["install", "--locked", name]),
-            false => self.run("cargo", &["install", name]),
-        }
+        let mirror = self.mirrors.cargo_args();
+        let mut args = vec!["install"];
+        args.extend(mirror.iter().map(String::as_str));
+        args.extend(locked.then_some("--locked"));
+        args.push(name);
+        self.run("cargo", &args)
+    }
+
+    /// `uv tool install` or `uv tool upgrade`, from the index the settings and the tool's own
+    /// record lead to.
+    fn uv_tool(&self, verb: &str, package: &str) -> Step {
+        let layout = sources::Layout::of(self.machine);
+        let recorded = sources::uv_index(&layout, package);
+        let index = self.mirrors.uv_args(recorded.as_deref());
+        let mut args = vec!["tool", verb];
+        args.extend(index.iter().map(String::as_str));
+        args.push(package);
+        self.run("uv", &args)
     }
 
     /// The download of an official binary, as a step.
@@ -334,8 +392,17 @@ impl Planner<'_> {
     }
 
     /// The catalog's install method, as steps.
-    fn install(&self) -> Result<(SourceKind, Vec<Step>), Refusal> {
+    /// The catalog's install method on this platform, unless the catalog took it back.
+    fn in_force(&self) -> Result<&Recipe, Refusal> {
         let recipe = self.recipe.ok_or(Refusal::NoRecipe)?;
+        match &recipe.withdrawn {
+            Some(why) => Err(Refusal::Withdrawn { why: why.clone() }),
+            None => Ok(recipe),
+        }
+    }
+
+    fn install(&self) -> Result<(SourceKind, Vec<Step>), Refusal> {
+        let recipe = self.in_force()?;
         let recommended = |instance: &Instance| instance.standing == Standing::Recommended;
         if self
             .found
@@ -360,19 +427,22 @@ impl Planner<'_> {
             ),
             Method::Homebrew(package) => (
                 SourceKind::Homebrew,
-                vec![self.run("brew", &["install", &package.package])],
+                vec![self.brew("install", &package.package)],
             ),
-            Method::Npm(package) => (
-                SourceKind::Npm,
-                vec![self.run("npm", &["install", "-g", &package.package])],
-            ),
+            Method::Npm(package) => {
+                let registry = self.mirrors.npm_args();
+                let mut args = vec!["install", "-g"];
+                args.extend(registry.iter().map(String::as_str));
+                args.push(&package.package);
+                (SourceKind::Npm, vec![self.run("npm", &args)])
+            }
             Method::Cargo(package) => (
                 SourceKind::Cargo,
                 vec![self.cargo_install(&package.package)],
             ),
             Method::Uv(package) => (
                 SourceKind::Uv,
-                vec![self.run("uv", &["tool", "install", &package.package])],
+                vec![self.uv_tool("install", &package.package)],
             ),
             Method::Direct(recipe) => (SourceKind::Direct, vec![self.direct(recipe)?]),
             Method::Unsupported => return Err(Refusal::NoRecipe),
@@ -397,10 +467,10 @@ impl Planner<'_> {
         }
         let mut also_deletes = Vec::new();
         let steps = match instance.source {
-            SourceKind::Homebrew => {
-                let verb = if update { "upgrade" } else { "uninstall" };
-                vec![self.run("brew", &[verb, package()?])]
-            }
+            SourceKind::Homebrew => vec![match update {
+                true => self.brew("upgrade", package()?),
+                false => self.run("brew", &["uninstall", package()?]),
+            }],
             SourceKind::Npm => {
                 let package = package()?;
                 // Without a prefix npm works in the prefix of the Node.js that PATH resolves,
@@ -408,7 +478,12 @@ impl Planner<'_> {
                 let prefix = instance.real_path.as_deref().and_then(scan::npm_package);
                 let prefix = prefix.map(|found| found.prefix.display().to_string());
                 let latest = format!("{package}@latest");
+                let registry = match update {
+                    true => self.mirrors.npm_args(),
+                    false => Vec::new(),
+                };
                 let mut args = vec![if update { "install" } else { "uninstall" }, "-g"];
+                args.extend(registry.iter().map(String::as_str));
                 if let Some(prefix) = &prefix {
                     args.extend(["--prefix", prefix]);
                 }
@@ -419,10 +494,10 @@ impl Planner<'_> {
                 true => self.cargo_install(package()?),
                 false => self.run("cargo", &["uninstall", package()?]),
             }],
-            SourceKind::Uv => {
-                let verb = if update { "upgrade" } else { "uninstall" };
-                vec![self.run("uv", &["tool", verb, package()?])]
-            }
+            SourceKind::Uv => vec![match update {
+                true => self.uv_tool("upgrade", package()?),
+                false => self.run("uv", &["tool", "uninstall", package()?]),
+            }],
             SourceKind::Script => {
                 // The scan calls an installation the script's only when the recipe here is a
                 // script, so anything else is a report that does not fit this catalog.
@@ -536,6 +611,7 @@ fn commands(
             Some(Step::Run {
                 program: own(program).unwrap_or_else(|| program.clone()),
                 args: args.to_vec(),
+                env: Vec::new(),
             })
         })
         .collect()
@@ -580,6 +656,14 @@ pub fn run(
         status: Status::Failed,
         message: Some(message),
     };
+    // The proxy as it is set now: a task may have waited for its turn.
+    let settings = Settings::load(machine);
+    let reaches_out = |step: &Step| matches!(step, Step::Run { .. } | Step::Direct(_));
+    if let Some(proxy) = settings.proxy_shown()
+        && plan.steps.iter().any(reaches_out)
+    {
+        line(format!("through the proxy {proxy}"));
+    }
     for step in &plan.steps {
         if cancel.load(Ordering::Relaxed) {
             return Outcome {
@@ -588,9 +672,11 @@ pub fn run(
             };
         }
         match step {
-            Step::Run { program, args } => {
+            Step::Run { program, args, env } => {
                 line(format!("$ {}", step.line()));
-                match execute(program, args, machine, cancel, line) {
+                let mut set = settings.proxy_env();
+                set.extend(env.iter().cloned());
+                match execute(program, args, &set, machine, cancel, line) {
                     Ok(Ended::Succeeded) => {}
                     Ok(Ended::Cancelled) => {
                         return Outcome {
@@ -599,7 +685,20 @@ pub fn run(
                         };
                     }
                     Ok(Ended::Failed(status)) => {
-                        return failed(format!("`{}` ended with {status}", step.line()));
+                        // A mirror may be behind its registry, or lack a file.
+                        let command = step.line();
+                        let mirror = MIRRORS.iter().find(|mirror| command.contains(mirror.url));
+                        let hint = mirror.map(|mirror| {
+                            format!(
+                                ". It used the mirror {}, which may be behind the official \
+                                 registry: the settings can leave this mirror out.",
+                                mirror.url
+                            )
+                        });
+                        return failed(format!(
+                            "`{command}` ended with {status}{}",
+                            hint.unwrap_or_default()
+                        ));
                     }
                     Err(message) => return failed(message),
                 }
@@ -773,6 +872,7 @@ enum Ended {
 fn execute(
     program: &str,
     args: &[String],
+    env: &[(String, String)],
     machine: &Machine,
     cancel: &AtomicBool,
     line: &mut dyn FnMut(String),
@@ -798,6 +898,8 @@ fn execute(
     if let Ok(path) = std::env::join_paths(&machine.path) {
         command.env("PATH", path);
     }
+    // The user's proxy, and the mirror of the step.
+    command.envs(env.iter().map(|(name, value)| (name, value)));
     // A group of its own, so that cancelling also ends what the command started.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
@@ -1034,10 +1136,20 @@ impl Tasks {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Adds a task that runs `plan` on `machine`, and returns its id. It starts once the tasks
-    /// that were added before it and run commands of one of its sources are over. The built-in
-    /// catalog is the one a check in the plan reads.
+    /// `start_with` the catalog built into the app.
     pub fn start(self: &Arc<Self>, plan: Plan, machine: Machine) -> u32 {
+        self.start_with(plan, machine, Arc::new(Catalog::builtin().clone()))
+    }
+
+    /// Adds a task that runs `plan` on `machine`, and returns its id. It starts once the tasks
+    /// that were added before it and run commands of one of its sources are over. `catalog` is
+    /// the one the plan was made from: a check in the plan reads it.
+    pub fn start_with(
+        self: &Arc<Self>,
+        plan: Plan,
+        machine: Machine,
+        catalog: Arc<Catalog>,
+    ) -> u32 {
         let (id, cancel) = {
             let mut state = self.state();
             let id = state.tasks.len() as u32 + 1;
@@ -1072,9 +1184,9 @@ impl Tasks {
             if !tasks.wait_for_turn(id) {
                 return;
             }
-            let web = latest::web();
+            let web = latest::web(&machine);
             let said = &mut |text| tasks.push(Event::Line { id, text });
-            let outcome = run(&plan, Catalog::builtin(), &machine, &*web, &cancel, said);
+            let outcome = run(&plan, &catalog, &machine, &*web, &cancel, said);
             tasks.set(id, outcome.status, outcome.message);
         });
         id
@@ -1221,6 +1333,7 @@ mod tests {
         let run = |words: &[&str]| Step::Run {
             program: words[0].to_string(),
             args: words[1..].iter().map(|word| word.to_string()).collect(),
+            env: Vec::new(),
         };
         assert_eq!(
             run(&["brew", "upgrade", "node@24"]).line(),
@@ -1236,6 +1349,19 @@ mod tests {
             "sh -c 'curl -LsSf https://astral.sh/uv/install.sh | sh'"
         );
         assert_eq!(run(&["echo", "it's", ""]).line(), r"echo 'it'\''s' ''");
+        // A variable of the step stands before the command, as a shell takes it.
+        let mirrored = Step::Run {
+            program: "brew".to_string(),
+            args: vec!["install".to_string(), "fd".to_string()],
+            env: vec![(
+                "HOMEBREW_BOTTLE_DOMAIN".to_string(),
+                "https://mirror.example/b b".to_string(),
+            )],
+        };
+        assert_eq!(
+            mirrored.line(),
+            "HOMEBREW_BOTTLE_DOMAIN='https://mirror.example/b b' brew install fd"
+        );
     }
 
     #[test]

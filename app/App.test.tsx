@@ -1,11 +1,12 @@
 // `nsh test` runs the app headless. Stand-ins take the place of the core: the scan is a fixed
 // report, the update check a fixed answer, a task "runs" by adding its events to a list, and the
-// history and the rules about updates live in the test. So these tests do not depend on what
-// this machine has installed, and they change nothing on it.
+// history, the rules about updates, the settings and the address of a newer catalog live in the
+// test. So these tests do not depend on what this machine has installed, and they change nothing
+// on it.
 // Stand-ins work in headless runs only: `machine.test.tsx` is the file to run on a platform
 // (`--target`).
 import { expect, open, test } from "nsh/test";
-import type { Past, PathLine, Plan, Report, Request, Rule, Status, Step, TaskEvent, Tool } from "./src/core";
+import type { CatalogStatus, Finding, Mirror, Mirrors, Past, PathLine, PathState, Plan, Preferences, Report, Request, Rule, Settings, Status, Step, TaskEvent, Tool } from "./src/core";
 
 const text = (en: string, zh: string) => ({ en, zh });
 
@@ -185,6 +186,8 @@ const report: Report = {
     { source: "homebrew", name: "wget", version: "1.25.0", bins: ["wget"] },
     { source: "cargo", name: "cargo-deny", version: "0.19.0", bins: ["cargo-deny"] },
   ],
+  // Like the core: Node.js is there twice, and PATH resolves to the newer one.
+  findings: [{ kind: "duplicate", tool: "node", active: 0, newer: [] }],
 };
 
 /** The report after the update check: ripgrep, uv and pnpm have a newer version. */
@@ -205,19 +208,36 @@ function checked(from: Report): Report {
 }
 
 /** The core's planner, as far as these tests go. */
-function plan(reportJson: string, requestJson: string): string {
+const BREW_MIRROR = "https://mirrors.tuna.tsinghua.edu.cn/homebrew-bottles";
+const mirrors: Mirror[] = [
+  { source: "npm", by: "npmmirror", url: "https://registry.npmmirror.com" },
+  { source: "homebrew", by: "TUNA", url: BREW_MIRROR },
+  { source: "cargo", by: "RsProxy", url: "https://rsproxy.cn/index" },
+  { source: "uv", by: "TUNA", url: "https://pypi.tuna.tsinghua.edu.cn" },
+];
+/** The settings of a user who answered the question about mirrors with a no. */
+const noMirrors: Mirrors = { on: false, asked: true, npm: true, homebrew: true, cargo: true, uv: true };
+
+/** Like the core: Homebrew installs from the mirror the settings turn on, and a plan that downloads names the proxy. */
+function plan(reportJson: string, requestJson: string, settings?: Settings): string {
   const from: Report = JSON.parse(reportJson);
   const request: Request = JSON.parse(requestJson);
-  const run = (program: string, ...args: string[]): Step => ({ kind: "run", program, args });
+  const mirrored = settings?.mirrors.on && settings.mirrors.homebrew;
+  const run = (program: string, ...args: string[]): Step => {
+    if (!mirrored || program !== "brew" || args[0] === "uninstall") return { kind: "run", program, args };
+    return { kind: "run", program, args, env: [["HOMEBREW_API_DOMAIN", `${BREW_MIRROR}/api`], ["HOMEBREW_BOTTLE_DOMAIN", BREW_MIRROR]] };
+  };
   const line = (step: Step) => {
     if (step.kind === "verify") return "check the new installation";
     if (step.kind === "direct") return `https://github.com/${step.repo}/releases/download/${step.tag}/${step.asset}`;
     if (step.kind === "path") return `${step.line} >> ${step.file}`;
-    return step.kind === "run" ? [step.program, ...step.args].join(" ") : step.path;
+    if (step.kind !== "run") return step.path;
+    return [...(step.env ?? []).map(([name, value]) => `${name}=${value}`), step.program, ...step.args].join(" ");
   };
   const planned = (source: string, steps: Step[], also_deletes: string[] = [], replaces: object | null = null, path: PathLine | null = null) => {
     const name = catalog.find((tool) => tool.id === request.tool)?.name ?? request.tool;
-    const plan = { tool: request.tool, name, action: request.action, source, steps, also_deletes, replaces, path };
+    const proxy = settings?.proxy ? settings.proxy.replace(/\/\/[^@/]*@/, "//") : null;
+    const plan = { tool: request.tool, name, action: request.action, source, steps, also_deletes, replaces, path, proxy };
     return JSON.stringify({ plan, lines: steps.map(line) });
   };
   const refused = (refusal: object) => JSON.stringify({ refusal });
@@ -288,8 +308,67 @@ function past(number: number, tool: string, status: Status, ended: number): Past
   };
 }
 
+/** A catalog at the address the app asks. `tools`: what it has, when that differs from the catalog in use. */
+type Newer = { version: number; tools?: Tool[]; unread?: string[] };
+
 /** The app over stand-ins for the core, and what the app asked the core to do. */
-function launch(options: { locale?: string; scan?: Stub; check?: Stub; slow?: boolean; lines?: number; history?: Past[]; catalog?: Tool[] } = {}) {
+function launch(
+  options: {
+    /** A build that takes a newer catalog. `auto`: the setting at the start. Without it, the build has no address to ask. */
+    delivery?: { newer?: Newer; auto?: boolean };
+    locale?: string;
+    scan?: Stub;
+    check?: Stub;
+    slow?: boolean;
+    lines?: number;
+    history?: Past[];
+    catalog?: Tool[];
+    mirrors?: Partial<Mirrors>;
+    shell?: Partial<PathState>;
+    inheritedProxy?: string;
+  } = {},
+) {
+  // The settings, and what the app asked to keep.
+  const settings: Settings = {
+    path_declined: false,
+    proxy: "",
+    mirrors: { ...noMirrors, ...options.mirrors },
+    catalog: { auto: options.delivery?.auto ?? true, url: "" },
+  };
+  // The catalog the app works with, what its address has, and why the address gives nothing.
+  let tools = options.catalog ?? catalog;
+  const address: { newer: Newer | null; error: string | null } = { newer: options.delivery?.newer ?? null, error: null };
+  const delivered: CatalogStatus = {
+    info: { version: 1, builtin: 1, published: null, unread: [] },
+    address: options.delivery ? "https://catalog.test/toolup" : null,
+    checked: { at: null, error: null, fetched: null },
+  };
+  const looks: string[] = [];
+  const autoSet: boolean[] = [];
+  const shell: PathState = { dir: "/Users/dev/.local/bin", on_path: true, file: "/Users/dev/.zshrc", line: 'export PATH="$HOME/.local/bin:$PATH"', added: false, ours: false, ...options.shell };
+  const kept: { proxy: string; mirrors: Mirrors }[] = [];
+  const pathSet: boolean[] = [];
+  const preferences = (): string => {
+    const answer: Preferences = {
+      settings,
+      file: "/Users/dev/.local/share/toolup/settings.json",
+      mirrors,
+      inherited_proxy: options.inheritedProxy ?? null,
+      path: shell,
+      catalog: delivered,
+    };
+    return JSON.stringify(answer);
+  };
+  // Like the core: a method the catalog took back installs nothing, and updates nothing it installed.
+  const planNow = (reportJson: string, requestJson: string) => {
+    const from: Report = JSON.parse(reportJson);
+    const request: Request = JSON.parse(requestJson);
+    const recipe = tools.find((tool) => tool.id === request.tool)?.recipes.find((recipe) => recipe.platforms.includes(from.platform));
+    const found = from.tools.find((tool) => tool.id === request.tool)?.instances[request.instance ?? -1];
+    const byMethod = request.action === "install" || request.action === "migrate" || (request.action === "update" && found?.standing === "recommended");
+    if (recipe?.withdrawn && byMethod) return JSON.stringify({ refusal: { reason: "withdrawn", why: recipe.withdrawn } });
+    return plan(reportJson, requestJson, settings);
+  };
   const log: TaskEvent[] = [];
   const started: Request[] = [];
   const cancelled: number[] = [];
@@ -310,7 +389,23 @@ function launch(options: { locale?: string; scan?: Stub; check?: Stub; slow?: bo
     })),
   });
   const core = {
-    "Toolup.catalog": JSON.stringify(options.catalog ?? catalog),
+    "Toolup.catalog": () => JSON.stringify(tools),
+    // Like the core: a build without an address asks nobody, the app's own looks follow the
+    // setting, and a look takes a catalog that is newer than the one in use.
+    "Toolup.refresh": (ask: string) => {
+      looks.push(ask);
+      let updated = false;
+      if (delivered.address !== null && (ask === "manual" || settings.catalog.auto)) {
+        const newer = address.error === null && address.newer && address.newer.version > delivered.info.version ? address.newer : null;
+        delivered.checked = { at: NOW, error: address.error, fetched: newer ? NOW : delivered.checked.fetched };
+        if (newer) {
+          delivered.info = { version: newer.version, builtin: 1, published: NOW - DAY, unread: newer.unread ?? [] };
+          tools = newer.tools ?? tools;
+          updated = true;
+        }
+      }
+      return JSON.stringify({ updated, preferences: JSON.parse(preferences()) });
+    },
     "Toolup.scan":
       options.scan ??
       (() => {
@@ -318,7 +413,7 @@ function launch(options: { locale?: string; scan?: Stub; check?: Stub; slow?: bo
         return JSON.stringify(withRules(report));
       }),
     "Toolup.check": options.check ?? ((json: string) => JSON.stringify(withRules(checked(JSON.parse(json))))),
-    "Toolup.plan": plan,
+    "Toolup.plan": planNow,
     "Toolup.history": JSON.stringify(options.history ?? []),
     // The request of a plan: the stand-in's plans work on the first installation from their source.
     "Toolup.again": (reportJson: string, planJson: string) => {
@@ -328,7 +423,7 @@ function launch(options: { locale?: string; scan?: Stub; check?: Stub; slow?: bo
       const index = instances.findIndex((found) => found.source === (old.replaces?.source ?? old.source));
       if (old.action !== "install" && index < 0) return JSON.stringify({ refusal: { reason: "no-instance" } });
       const request: Request = old.action === "install" ? { action: "install", tool: old.tool } : { action: old.action, tool: old.tool, instance: index };
-      return JSON.stringify({ request, ...JSON.parse(plan(reportJson, JSON.stringify(request))) });
+      return JSON.stringify({ request, ...JSON.parse(planNow(reportJson, JSON.stringify(request))) });
     },
     "Toolup.rule": (reportJson: string, requestJson: string) => {
       const from: Report = JSON.parse(reportJson);
@@ -341,7 +436,7 @@ function launch(options: { locale?: string; scan?: Stub; check?: Stub; slow?: bo
       return JSON.stringify({ report: withRules(from) });
     },
     "Toolup.start": (reportJson: string, requestJson: string) => {
-      const answer = JSON.parse(plan(reportJson, requestJson));
+      const answer = JSON.parse(planNow(reportJson, requestJson));
       const id = started.push(JSON.parse(requestJson));
       log.push({ event: "task", id, plan: answer.plan, lines: answer.lines });
       log.push({ event: "status", id, status: "queued", message: null, at: NOW });
@@ -368,9 +463,35 @@ function launch(options: { locale?: string; scan?: Stub; check?: Stub; slow?: bo
       cancelled.push(id);
       log.push({ event: "status", id, status: "cancelled", message: null, at: NOW });
     },
+    "Toolup.settings": preferences,
+    // Like the core: an address without a scheme is an HTTP proxy, and a scheme that is no proxy's is refused.
+    "Toolup.configure": (wanted: string) => {
+      const asked: { proxy: string; mirrors: Mirrors; catalog?: { auto: boolean } } = JSON.parse(wanted);
+      const typed = asked.proxy.trim();
+      const scheme = /^([a-z0-9]+):\/\//.exec(typed)?.[1];
+      if (scheme && !["http", "https", "socks5", "socks5h"].includes(scheme)) {
+        return JSON.stringify({ error: `\`${scheme}://\` is not a proxy Toolup can use: it takes http://, https://, socks5:// and socks5h://` });
+      }
+      settings.proxy = typed === "" || scheme ? typed : `http://${typed}`;
+      settings.mirrors = asked.mirrors;
+      if (asked.catalog) {
+        settings.catalog.auto = asked.catalog.auto;
+        autoSet.push(asked.catalog.auto);
+      } else {
+        kept.push({ proxy: settings.proxy, mirrors: asked.mirrors });
+      }
+      return preferences();
+    },
+    "Toolup.path": (add: boolean) => {
+      pathSet.push(add);
+      shell.added = add;
+      shell.ours = add;
+      settings.path_declined = !add;
+      return preferences();
+    },
   };
   const app = open("./App.tsx", { locale: options.locale ?? "en-US", width: 1280, height: 720, modules: { "toolup-native": core } });
-  return { app, started, cancelled, ruled, scans: () => scans };
+  return { app, started, cancelled, ruled, kept, pathSet, scans: () => scans, looks, autoSet, address };
 }
 
 type App = Awaited<ReturnType<typeof launch>["app"]>;
@@ -396,10 +517,6 @@ test("narrows the table by view and by name", async () => {
   await app.press("Other source 1");
   expect(app.shows("text:uv")).toBe(true);
   expect(app.shows("text:ripgrep")).toBe(false);
-
-  await app.press("Several installations 1");
-  expect(app.shows("text:Node.js")).toBe(true);
-  expect(app.shows("text:uv")).toBe(false);
 
   await app.press("Installed 4");
   await app.type("text:Search by name", "RIP");
@@ -891,4 +1008,346 @@ test("an official binary says what Toolup downloads and where it goes, and asks 
   await app.press("Run");
   await app.waitUntil(() => started.length === 2);
   expect(started[1]).toEqual({ action: "install", tool: "jq", path: true });
+});
+
+test("keeps a proxy, and a task's question names it without the login", async () => {
+  const { app: opening, kept, scans } = launch({ inheritedProxy: "http://127.0.0.1:7890" });
+  const app = await opening;
+  await app.waitUntil(() => app.shows("Updates 3"));
+  await app.press("Settings");
+  await app.waitUntil(() => app.shows("id:proxy"));
+  expect(app.texts()).toContain("No proxy is set here. Toolup was started with the proxy http://127.0.0.1:7890, and uses that.");
+  expect(app.texts()).toContain("These settings are in ~/.local/share/toolup/settings.json.");
+  expect(app.accessibility("id:proxy-save")!.disabled).toBe(true);
+
+  // An address no proxy has is not kept, and the page says why.
+  await app.type("id:proxy", "ftp://proxy.corp.example");
+  await app.press("id:proxy-save");
+  await app.waitUntil(() => app.shows("`ftp://` is not a proxy Toolup can use: it takes http://, https://, socks5:// and socks5h://"));
+  expect(kept).toEqual([]);
+
+  await app.clear("id:proxy");
+  await app.type("id:proxy", "ada:secret@proxy.corp.example:3128");
+  const before = scans();
+  await app.press("id:proxy-save");
+  await app.waitUntil(() => app.shows("This proxy takes the place of the one Toolup was started with."));
+  expect(kept).toEqual([{ proxy: "http://ada:secret@proxy.corp.example:3128", mirrors: noMirrors }]);
+  expect(app.shows("`ftp://` is not a proxy Toolup can use: it takes http://, https://, socks5:// and socks5h://")).toBe(false);
+  // The update check goes another way from now on: the app asks again.
+  await app.waitUntil(() => scans() > before);
+
+  await app.press("Not installed 2");
+  await app.press("text:fd");
+  await app.waitUntil(() => app.shows("id:install"));
+  await app.press("id:install");
+  expect(app.texts()).toContain("Through the proxy http://proxy.corp.example:3128.");
+  expect(app.texts().join("\n")).not.toContain("secret");
+  await app.press("Cancel");
+});
+
+test("turns the mirrors on, leaves one registry out, and shows the mirror in a command", async () => {
+  const { app: opening, kept, started } = launch();
+  const app = await opening;
+  await app.waitUntil(() => app.shows("Updates 3"));
+  await app.press("Settings");
+  await app.waitUntil(() => app.shows("id:mirrors-on"));
+  expect(app.texts()).toContain("Homebrew: https://mirrors.tuna.tsinghua.edu.cn/homebrew-bottles (TUNA)");
+  expect(app.texts()).toContain("cargo: https://rsproxy.cn/index (RsProxy)");
+  expect(app.accessibility("id:mirrors-on")!.checked).toBe("false");
+  // A registry has its mirror once the preset is on.
+  expect(app.accessibility("id:mirror-cargo")!.disabled).toBe(true);
+
+  await app.press("id:mirrors-on");
+  await app.waitUntil(() => app.accessibility("id:mirrors-on")!.checked === "true");
+  expect(app.accessibility("id:mirror-cargo")!.checked).toBe("true");
+  await app.press("id:mirror-cargo");
+  await app.waitUntil(() => app.accessibility("id:mirror-cargo")!.checked === "false");
+  expect(kept.map((asked) => asked.mirrors)).toEqual([
+    { ...noMirrors, on: true },
+    { ...noMirrors, on: true, cargo: false },
+  ]);
+
+  await app.press("Not installed 2");
+  await app.press("text:fd");
+  await app.waitUntil(() => app.shows("id:install"));
+  await app.press("id:install");
+  const command = `$ HOMEBREW_API_DOMAIN=${BREW_MIRROR}/api HOMEBREW_BOTTLE_DOMAIN=${BREW_MIRROR} brew install fd`;
+  expect(app.texts()).toContain(command);
+  await app.press("Run");
+  await app.waitUntil(() => app.shows("Install fd: Succeeded"));
+  expect(started).toEqual([{ action: "install", tool: "fd" }]);
+});
+
+test("adds the line for PATH from the settings, and takes it out again", async () => {
+  const { app: opening, pathSet } = launch({ shell: { on_path: false } });
+  const app = await opening;
+  await app.waitUntil(() => app.shows("Updates 3"));
+  await app.press("Settings");
+  await app.waitUntil(() => app.shows("id:path-add"));
+  expect(app.texts()).toContain("PATH does not have ~/.local/bin, where the commands of official binaries go.");
+  expect(app.texts()).toContain("The line for ~/.zshrc:");
+  expect(app.texts()).toContain('export PATH="$HOME/.local/bin:$PATH"');
+
+  await app.press("id:path-add");
+  await app.waitUntil(() => app.shows("id:path-remove"));
+  expect(app.texts()).toContain("~/.zshrc has the line that puts ~/.local/bin on PATH: a new terminal has it. The PATH Toolup was started with does not.");
+  expect(app.shows("id:path-add")).toBe(false);
+  await app.press("id:path-remove");
+  await app.waitUntil(() => app.shows("id:path-add"));
+  expect(pathSet).toEqual([true, false]);
+});
+
+test("leaves a line for PATH that the user wrote, and a shell it does not know", async () => {
+  const theirs = await launch({ shell: { on_path: false, added: true, ours: false } }).app;
+  await theirs.press("Settings");
+  await theirs.waitUntil(() => theirs.shows("The file has this line, and Toolup did not write it: it stays."));
+  expect(theirs.shows("id:path-add") || theirs.shows("id:path-remove")).toBe(false);
+
+  const unknown = await launch({ shell: { on_path: false, file: null, line: null } }).app;
+  await unknown.press("Settings");
+  await unknown.waitUntil(() => unknown.shows("Toolup does not know the configuration file of this shell. Add the directory to PATH yourself."));
+  expect(unknown.shows("id:path-add")).toBe(false);
+
+  const onPath = await launch().app;
+  await onPath.press("Settings");
+  await onPath.waitUntil(() => onPath.shows("PATH has ~/.local/bin, where the commands of official binaries go."));
+  // PATH has the directory: there is no line to offer.
+  expect(onPath.shows("id:path-add")).toBe(false);
+  expect(onPath.shows("The line for ~/.zshrc:")).toBe(false);
+});
+
+test("asks a user whose language is Chinese about mirrors, once", async () => {
+  const { app: opening, kept, scans } = launch({ locale: "zh-Hans-CN", mirrors: { asked: false } });
+  const app = await opening;
+  await app.waitUntil(() => app.shows("从国内镜像安装？"));
+  expect(app.texts()).toContain("npm：https://registry.npmmirror.com（npmmirror）");
+  expect(app.texts()).toContain("uv：https://pypi.tuna.tsinghua.edu.cn（TUNA）");
+  const before = scans();
+  await app.press("使用镜像");
+  await app.waitUntil(() => kept.length === 1);
+  expect(kept).toEqual([{ proxy: "", mirrors: { ...noMirrors, on: true } }]);
+  expect(app.shows("id:mirror-question")).toBe(false);
+  // The update check reads the mirrors from now on.
+  await app.waitUntil(() => scans() > before);
+  await app.press("设置");
+  await app.waitUntil(() => app.shows("id:mirrors-on"));
+  expect(app.accessibility("id:mirrors-on")!.checked).toBe("true");
+
+  // A no is an answer too.
+  const second = launch({ locale: "zh-Hans-CN", mirrors: { asked: false } });
+  const official = await second.app;
+  await official.waitUntil(() => official.shows("用官方源"));
+  await official.press("用官方源");
+  await official.waitUntil(() => second.kept.length === 1);
+  expect(second.kept).toEqual([{ proxy: "", mirrors: noMirrors }]);
+
+  // English, or an answer already given: no question.
+  const english = await launch({ mirrors: { asked: false } }).app;
+  await english.waitUntil(() => english.shows("Updates 3"));
+  expect(english.shows("id:mirror-question")).toBe(false);
+  const answered = await launch({ locale: "zh-Hans-CN" }).app;
+  await answered.waitUntil(() => answered.shows("可更新 3"));
+  expect(answered.shows("id:mirror-question")).toBe(false);
+});
+
+test("the Diagnostics view lists a tool installed more than once, and says which installation runs", async () => {
+  const { app: opening, started } = launch();
+  const app = await opening;
+  await app.press("Diagnostics 1");
+  expect(app.texts()).toContain("From the last scan. Select a row for the installations and what Toolup can do with each.");
+  expect(rows(app, "findings")).toEqual(["Installed more than once Node.js 2 installations, runs 26.15.0 (vp)"]);
+
+  await app.press("text:Node.js");
+  const texts = app.texts();
+  expect(texts).toContain("Node.js is installed 2 times. The command node runs 26.15.0 from vp.");
+  expect(texts).toContain("The other installations take disk space, and their sources still update them. Uninstall the ones you do not use.");
+  expect(texts).toContain("26.15.0  ·  vp  ·  on PATH  ·  Read-only");
+  expect(texts).toContain("24.13.0  ·  Homebrew  ·  not on PATH");
+  // Neither is newer than the one the command runs.
+  expect(texts.some((text) => text.includes("newer than the one on PATH"))).toBe(false);
+
+  // The installation the user does not use goes from here, through its source.
+  await app.waitUntil(() => app.shows("id:uninstall-1"));
+  expect(app.shows("id:uninstall-0")).toBe(false);
+  await app.press("id:uninstall-1");
+  expect(app.texts()).toContain("Uninstall Node.js?");
+  expect(app.texts()).toContain("$ brew uninstall node@24");
+  await app.press("Run");
+  await app.waitUntil(() => app.shows("Uninstall Node.js: Succeeded"));
+  expect(started).toEqual([{ action: "uninstall", tool: "node", instance: 1 }]);
+});
+
+test("the Diagnostics view puts a command that runs an older version first", async () => {
+  // cargo built ripgrep long ago, and its directory is before Homebrew's on PATH.
+  const old = { ...instance, source: "cargo" as const, package: "ripgrep", version: "14.1.0", bin: "rg", standing: "other-source" as const };
+  const fromCargo = { ...old, path: "/Users/dev/.cargo/bin/rg", real_path: "/Users/dev/.cargo/bin/rg" };
+  const twice = (tool: Report["tools"][number]) => ({ ...tool, instances: [fromCargo, { ...tool.instances[0], active: false }] });
+  const tools = report.tools.map((tool) => (tool.id === "ripgrep" ? twice(tool) : tool));
+  const findings: Finding[] = [{ kind: "shadowed", tool: "ripgrep", active: 0, newer: [1] }, ...report.findings!];
+  const app = await launch({ scan: () => JSON.stringify({ ...report, tools, findings }) }).app;
+
+  await app.press("Diagnostics 2");
+  expect(rows(app, "findings")).toEqual([
+    "PATH runs an older version ripgrep runs 14.1.0 (cargo), has 15.1.0 (Homebrew)",
+    "Installed more than once Node.js 2 installations, runs 26.15.0 (vp)",
+  ]);
+  await app.press("text:ripgrep");
+  const texts = app.texts();
+  expect(texts).toContain("The command rg runs 14.1.0 from cargo, the first on PATH. Homebrew has 15.1.0.");
+  expect(texts).toContain("To run the newer one, update or uninstall the cargo installation, or put the newer one's directory earlier on PATH.");
+  expect(texts).toContain("14.1.0  ·  cargo  ·  on PATH  ·  Other source");
+  expect(texts).toContain("15.1.0  ·  Homebrew  ·  shadowed  ·  newer than the one on PATH");
+
+  // The search narrows the findings by the tool's name.
+  await app.type("text:Search by name", "node");
+  expect(app.shows("text:2 installations, runs 26.15.0 (vp)")).toBe(true);
+  expect(app.shows("text:runs 14.1.0 (cargo), has 15.1.0 (Homebrew)")).toBe(false);
+  expect(app.shows("id:finding")).toBe(false);
+  await app.clear("text:node");
+  await app.type("text:Search by name", "nothing-like-this");
+  expect(app.texts()).toContain("No tools match.");
+  await app.clear("text:nothing-like-this");
+
+  // The Installed view says the same about the tool.
+  await app.press("Installed 4");
+  await app.press("text:ripgrep");
+  expect(app.shows("id:finding")).toBe(true);
+  expect(app.texts()).toContain("PATH runs an older version");
+  await app.press("text:pnpm");
+  expect(app.shows("id:finding")).toBe(false);
+});
+
+test("the Diagnostics view says so when the scan found nothing wrong", async () => {
+  const once = report.tools.map((tool) => ({ ...tool, instances: tool.instances.slice(0, 1) }));
+  const app = await launch({ scan: () => JSON.stringify({ ...report, tools: once, findings: [] }) }).app;
+  await app.press("Diagnostics 0");
+  expect(app.texts()).toContain("No finding: no tool is installed more than once.");
+  expect(app.texts()).not.toContain("No tools match.");
+
+  // A report from a core that had no findings yet reads the same.
+  const { findings: _, ...older } = report;
+  const before = await launch({ scan: () => JSON.stringify(older) }).app;
+  await before.press("Diagnostics 0");
+  expect(before.texts()).toContain("No finding: no tool is installed more than once.");
+});
+
+test("the Diagnostics view shows Chinese to a user whose language is Chinese", async () => {
+  const app = await launch({ locale: "zh-Hans-CN" }).app;
+  await app.press("诊断 1");
+  expect(app.texts()).toContain("来自上一次扫描。选一行，查看各个安装实例和可以做的操作。");
+  expect(rows(app, "findings")).toEqual(["重复安装 Node.js 2 个安装实例，生效 26.15.0（vp）"]);
+  await app.press("text:Node.js");
+  expect(app.texts()).toContain("Node.js 装了 2 份。命令 node 运行的是 vp 的 26.15.0。");
+  expect(app.texts()).toContain("其余几份占着磁盘，它们的渠道还会继续更新它们。不用的可以卸载。");
+});
+
+test("a build that trusts no key works with its own catalog, and says so", async () => {
+  const { app: opening, looks } = launch();
+  const app = await opening;
+  await app.waitUntil(() => app.shows("Updates 3"));
+  // The app asks at its start, and the core asks nobody.
+  expect(looks).toEqual(["start"]);
+  await app.press("Settings");
+  await app.waitUntil(() => app.shows("id:catalog"));
+  expect(app.texts()).toContain("Version 1, built into this app.");
+  expect(app.texts()).toContain("This build works with the catalog built into it: the project publishes no other yet.");
+  expect(app.shows("id:catalog-auto")).toBe(false);
+  expect(app.shows("id:catalog-check")).toBe(false);
+});
+
+test("a start takes a newer catalog, and the app scans again with it", async () => {
+  // Catalog 2 adds a tool, and has one file in the format of a later app.
+  const newer: Newer = { version: 2, tools: [...catalog, homebrew("hyperfine", "hyperfine", "A command-line benchmarking tool.")], unread: ["ripgrep.toml"] };
+  const { app: opening, looks, scans } = launch({ delivery: { newer } });
+  const app = await opening;
+  await app.waitUntil(() => app.shows("Not installed 3"));
+  expect(looks).toEqual(["start"]);
+  expect(scans()).toBe(2);
+  await app.press("Not installed 3");
+  expect(rows(app, "available")).toContain("hyperfine Homebrew A command-line benchmarking tool.");
+
+  await app.press("Settings");
+  await app.waitUntil(() => app.shows("id:catalog-check"));
+  const texts = app.texts();
+  expect(texts).toContain(`Version 2, signed ${when(NOW - DAY)}.`);
+  expect(texts).toContain("Files of this catalog that need a newer Toolup: ripgrep.toml. For these tools the app works with the data it was built with.");
+  expect(texts).toContain(`Last check ${when(NOW)}: no newer catalog.`);
+  expect(texts).toContain(
+    "Toolup takes a catalog only with the project's signature, and only one newer than it has. It asks https://catalog.test/toolup, through the proxy above.",
+  );
+  expect(app.accessibility("id:catalog-auto")!.checked).toBe("true");
+});
+
+test("the user sets whether the app looks for a catalog by itself, and asks by hand", async () => {
+  // The user turned the looks off before: the start asks nobody, and catalog 2 waits at the address.
+  const { app: opening, looks, autoSet, kept, address, scans } = launch({ delivery: { newer: { version: 2 }, auto: false } });
+  const app = await opening;
+  await app.waitUntil(() => app.shows("Updates 3"));
+  await app.press("Settings");
+  await app.waitUntil(() => app.shows("id:catalog-check"));
+  expect(app.texts()).toContain("Version 1, built into this app.");
+  expect(app.texts()).toContain("Not checked yet.");
+  expect(app.accessibility("id:catalog-auto")!.checked).toBe("false");
+
+  await app.press("id:catalog-auto");
+  await app.waitUntil(() => app.accessibility("id:catalog-auto")!.checked === "true");
+  expect(autoSet).toEqual([true]);
+  // The proxy and the mirrors stay as they are, and nothing is scanned again.
+  expect(kept).toEqual([]);
+  expect(scans()).toBe(1);
+
+  // A look that fails says why, and the catalog stays.
+  const failure = "https://catalog.test/toolup/catalog.nshpkg: the signature does not verify";
+  address.error = failure;
+  await app.press("id:catalog-check");
+  await app.waitUntil(() => app.shows(`The check at ${when(NOW)} gave no catalog: ${failure}`));
+  expect(looks).toEqual(["start", "manual"]);
+  expect(app.texts()).toContain("Version 1, built into this app.");
+  expect(app.shows(`Last check ${when(NOW)}: no newer catalog.`)).toBe(false);
+  expect(scans()).toBe(1);
+
+  // The next look brings catalog 2, and the app scans again with it.
+  address.error = null;
+  await app.press("id:catalog-check");
+  await app.waitUntil(() => app.shows(`Version 2, signed ${when(NOW - DAY)}.`));
+  expect(app.shows(`Last check ${when(NOW)}: no newer catalog.`)).toBe(true);
+  expect(app.shows(`The check at ${when(NOW)} gave no catalog: ${failure}`)).toBe(false);
+  await app.waitUntil(() => scans() === 2);
+});
+
+test("the catalog's part of the settings in Chinese", async () => {
+  const app = await launch({ locale: "zh-Hans-CN", delivery: { newer: { version: 2, unread: ["ripgrep.toml"] } } }).app;
+  await app.waitUntil(() => app.shows("可更新 3"));
+  await app.press("设置");
+  await app.waitUntil(() => app.shows("id:catalog-check"));
+  const texts = app.texts();
+  expect(texts).toContain(`版本 2，签发于 ${when(NOW - DAY)}。`);
+  expect(texts).toContain("这份目录里要新版 Toolup 才能读取的文件：ripgrep.toml。这些工具沿用应用内置的数据。");
+  expect(texts).toContain("启动时和每天检查一次新目录");
+  expect(texts).toContain("立即检查");
+  expect(texts).toContain(`上次检查 ${when(NOW)}：没有更新的目录。`);
+  expect(texts).toContain("Toolup 只接受带项目签名、并且比当前更新的目录。检查的地址是 https://catalog.test/toolup，经过上面的代理。");
+});
+
+test("a method the catalog took back is not offered, and says why", async () => {
+  const why = text("Homebrew removed the formula.", "Homebrew 已经移除这个 formula。");
+  const takenBack = catalog.map((tool) =>
+    tool.id === "fd" || tool.id === "ripgrep" ? { ...tool, recipes: tool.recipes.map((recipe) => ({ ...recipe, withdrawn: why })) } : tool,
+  );
+  const app = await launch({ catalog: takenBack }).app;
+  await app.waitUntil(() => app.shows("Updates 3"));
+
+  // ripgrep is installed the catalog's way: the method updates it no more, and it can still go.
+  await app.press("text:ripgrep");
+  await app.waitUntil(() => app.shows("id:uninstall-0"));
+  expect(app.shows("id:update-0")).toBe(false);
+  expect(app.texts()).toContain("The catalog took this install method back. Toolup installs and updates nothing with it.");
+  expect(app.texts()).toContain("Homebrew removed the formula.");
+  expect(app.shows("Toolup's install method here: Homebrew")).toBe(false);
+
+  await app.press("Not installed 2");
+  expect(rows(app, "available")).toContain("fd Withdrawn A fast alternative to find.");
+  await app.press("text:fd");
+  await app.waitUntil(() => app.shows("Homebrew removed the formula."));
+  expect(app.shows("id:install")).toBe(false);
 });

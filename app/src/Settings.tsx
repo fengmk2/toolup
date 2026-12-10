@@ -1,0 +1,240 @@
+// The Settings view: the proxy, the mirrors of the package registries, the catalog the app
+// works with, and where the bin directory of official binaries stands with PATH. A change is
+// kept at once, in the file the view names at its end.
+import { platform, Scroll, signal, Text, View } from "nsh";
+import { Button, Checkbox, Input } from "nsh/base";
+import { t } from "nsh/i18n";
+import { configure, lookForCatalog, preferences, setPath } from "./core";
+import type { CatalogStatus, Mirror, Mirrors, Preferences } from "./core";
+import { buttonClass, short, when } from "./text";
+
+const terminal = platform.idiom === "terminal";
+
+/** What went wrong, without the name of the error's kind. */
+export const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** `onChanged`: the update check asks other registries or goes another way from now on, or the app works with another catalog. */
+export function Settings(props: { home: string; onChanged: () => void }) {
+  const prefs = signal<Preferences | null>(null);
+  const proxy = signal("");
+  const failure = signal<string | null>(null);
+  const pathFailure = signal<string | null>(null);
+  const looking = signal(false);
+  const catalogFailure = signal<string | null>(null);
+
+  const took = (next: Preferences) => {
+    prefs.set(next);
+    proxy.set(next.settings.proxy);
+  };
+  void preferences().then(took, (error) => failure.set(reason(error)));
+
+  async function keep(typed: string, mirrors: Mirrors) {
+    failure.set(null);
+    try {
+      took(await configure(typed, mirrors));
+      props.onChanged();
+    } catch (error) {
+      failure.set(reason(error));
+    }
+  }
+  // The proxy as it is kept goes with a change of the mirrors: what the user is still typing is not kept yet.
+  const setMirrors = (change: Partial<Mirrors>) => {
+    const now = prefs()?.settings;
+    if (now) void keep(now.proxy, { ...now.mirrors, ...change, asked: true });
+  };
+  // What the user is still typing into the proxy box stays there.
+  async function setAuto(auto: boolean) {
+    const now = prefs()?.settings;
+    if (!now) return;
+    catalogFailure.set(null);
+    try {
+      prefs.set(await configure(now.proxy, now.mirrors, { auto }));
+    } catch (error) {
+      catalogFailure.set(reason(error));
+    }
+  }
+  async function look() {
+    looking.set(true);
+    catalogFailure.set(null);
+    try {
+      const looked = await lookForCatalog("manual");
+      prefs.set(looked.preferences);
+      if (looked.updated) props.onChanged();
+    } catch (error) {
+      catalogFailure.set(reason(error));
+    } finally {
+      looking.set(false);
+    }
+  }
+  async function path(add: boolean) {
+    pathFailure.set(null);
+    try {
+      prefs.set(await setPath(add));
+    } catch (error) {
+      pathFailure.set(reason(error));
+    }
+  }
+
+  const heading = (text: string) => (
+    <Text class="text-foreground" style={{ fontWeight: "700" }}>{text}</Text>
+  );
+  const muted = (text: string) => <Text class="text-muted-foreground">{text}</Text>;
+  // A terminal draws the box of a checkbox itself. A window shows this mark.
+  const box = (checked: boolean) => <Text class="text-foreground">{checked ? "☑" : "☐"}</Text>;
+  const mirror = (entry: Mirror, mirrors: Mirrors) => (
+    <Checkbox
+      checked={mirrors[entry.source]}
+      disabled={!mirrors.on}
+      onChange={(event) => setMirrors({ [entry.source]: event.checked })}
+      testID={`mirror-${entry.source}`}
+      style={{ flexDirection: "row", gap: 8 }}
+      indicator={box(mirrors[entry.source])}
+    >
+      <Text class={mirrors.on ? "text-foreground" : "text-muted-foreground"}>
+        {t("settings.mirror", { source: t(`source.${entry.source}`), url: entry.url, by: entry.by })}
+      </Text>
+    </Checkbox>
+  );
+  const catalogVersion = (info: CatalogStatus["info"]) =>
+    info.published === null
+      ? t("settings.catalog_builtin", { version: info.version })
+      : t("settings.catalog_signed", { version: info.version, published: when(info.published) });
+  // The last look for a newer catalog. `null`: it failed, and `checked.error` says why.
+  const lastLook = (checked: CatalogStatus["checked"]) => {
+    if (looking()) return t("settings.catalog_checking");
+    if (checked.at === null) return t("settings.catalog_never");
+    return checked.error === null ? t("settings.catalog_checked", { at: when(checked.at) }) : null;
+  };
+  const pathStatus = (state: Preferences["path"]) => {
+    const dir = short(state.dir, props.home);
+    if (state.on_path) return t("settings.path_on", { dir });
+    if (state.added && state.file) return t("settings.path_added", { dir, file: short(state.file, props.home) });
+    return t("settings.path_off", { dir });
+  };
+
+  return (
+    <Scroll style={{ flex: 1 }} testID="settings">
+      {prefs() ? (
+        <View style={{ gap: terminal ? 16 : 20, padding: terminal ? 0 : 4 }}>
+          <View style={{ gap: terminal ? 0 : 6 }}>
+            {heading(t("settings.proxy"))}
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
+              <Input
+                value={proxy()}
+                onChange={(event) => proxy.set(event.value)}
+                placeholder={t("settings.proxy_placeholder")}
+                class="px-2 py-1 rounded-md border border-border text-foreground"
+                style={{ flex: 1, maxWidth: 480 }}
+                testID="proxy"
+              />
+              <Button
+                onPress={() => void keep(proxy(), prefs()!.settings.mirrors)}
+                disabled={proxy().trim() === prefs()!.settings.proxy}
+                class={buttonClass}
+                testID="proxy-save"
+              >
+                <Text class="text-foreground">{t("settings.save")}</Text>
+              </Button>
+            </View>
+            {failure() ? <Text class="text-destructive" style={{ userSelect: "text" }}>{failure()!}</Text> : null}
+            {muted(t("settings.proxy_why"))}
+            {muted(
+              prefs()!.settings.proxy !== ""
+                ? t("settings.proxy_set")
+                : prefs()!.inherited_proxy
+                  ? t("settings.proxy_inherited", { proxy: prefs()!.inherited_proxy! })
+                  : t("settings.proxy_none"),
+            )}
+          </View>
+
+          <View style={{ gap: terminal ? 0 : 6 }}>
+            {heading(t("settings.mirrors"))}
+            <Checkbox
+              checked={prefs()!.settings.mirrors.on}
+              onChange={(event) => setMirrors({ on: event.checked })}
+              testID="mirrors-on"
+              style={{ flexDirection: "row", gap: 8 }}
+              indicator={box(prefs()!.settings.mirrors.on)}
+            >
+              <Text class="text-foreground">{t("settings.mirrors_on")}</Text>
+            </Checkbox>
+            <View style={{ gap: 0, paddingLeft: 16 }}>{prefs()!.mirrors.map((entry) => mirror(entry, prefs()!.settings.mirrors))}</View>
+            {muted(t("settings.mirrors_why"))}
+            {muted(t("settings.mirrors_uv"))}
+          </View>
+
+          <View style={{ gap: terminal ? 0 : 6 }} testID="catalog">
+            {heading(t("settings.catalog"))}
+            <Text class="text-foreground">{catalogVersion(prefs()!.catalog.info)}</Text>
+            {prefs()!.catalog.info.unread.length > 0 ? (
+              <Text class="text-foreground">
+                {t("settings.catalog_unread", { files: prefs()!.catalog.info.unread.join(", ") })}
+              </Text>
+            ) : null}
+            {prefs()!.catalog.address === null ? (
+              muted(t("settings.catalog_none"))
+            ) : (
+              <View style={{ gap: terminal ? 0 : 6 }}>
+                <Checkbox
+                  checked={prefs()!.settings.catalog.auto}
+                  onChange={(event) => void setAuto(event.checked)}
+                  testID="catalog-auto"
+                  style={{ flexDirection: "row", gap: 8 }}
+                  indicator={box(prefs()!.settings.catalog.auto)}
+                >
+                  <Text class="text-foreground">{t("settings.catalog_auto")}</Text>
+                </Checkbox>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
+                  <Button onPress={() => void look()} disabled={looking()} class={buttonClass} testID="catalog-check">
+                    <Text class={looking() ? "text-muted-foreground" : "text-foreground"}>{t("settings.catalog_check")}</Text>
+                  </Button>
+                  {lastLook(prefs()!.catalog.checked) === null ? null : muted(lastLook(prefs()!.catalog.checked)!)}
+                </View>
+                {lastLook(prefs()!.catalog.checked) === null ? (
+                  <Text class="text-destructive" style={{ userSelect: "text" }}>
+                    {t("settings.catalog_failed", { at: when(prefs()!.catalog.checked.at!), error: prefs()!.catalog.checked.error! })}
+                  </Text>
+                ) : null}
+                {muted(t("settings.catalog_why", { address: prefs()!.catalog.address! }))}
+              </View>
+            )}
+            {catalogFailure() ? <Text class="text-destructive" style={{ userSelect: "text" }}>{catalogFailure()!}</Text> : null}
+          </View>
+
+          <View style={{ gap: terminal ? 0 : 6 }}>
+            {heading(t("settings.path"))}
+            <Text class="text-foreground">{pathStatus(prefs()!.path)}</Text>
+            {prefs()!.path.on_path && !prefs()!.path.ours ? null : prefs()!.path.file && prefs()!.path.line ? (
+              <View style={{ gap: terminal ? 0 : 6 }}>
+                {muted(t("settings.path_line", { file: short(prefs()!.path.file!, props.home) }))}
+                <Text class="text-foreground" style={{ userSelect: "text" }}>{prefs()!.path.line!}</Text>
+                <View style={{ flexDirection: "row", gap: 12 }}>
+                  {!prefs()!.path.added ? (
+                    <Button onPress={() => void path(true)} class={buttonClass} testID="path-add">
+                      <Text class="text-foreground">{t("settings.path_add")}</Text>
+                    </Button>
+                  ) : prefs()!.path.ours ? (
+                    <Button onPress={() => void path(false)} class={buttonClass} testID="path-remove">
+                      <Text class="text-foreground">{t("settings.path_remove")}</Text>
+                    </Button>
+                  ) : (
+                    muted(t("settings.path_yours"))
+                  )}
+                </View>
+              </View>
+            ) : (
+              muted(t("settings.path_unknown"))
+            )}
+            {pathFailure() ? <Text class="text-destructive" style={{ userSelect: "text" }}>{pathFailure()!}</Text> : null}
+          </View>
+
+          <Text class="text-muted-foreground" style={{ userSelect: "text" }}>
+            {t("settings.file", { file: short(prefs()!.file, props.home) })}
+          </Text>
+        </View>
+      ) : (
+        <Text class={failure() ? "text-destructive" : "text-muted-foreground"}>{failure() ?? ""}</Text>
+      )}
+    </Scroll>
+  );
+}

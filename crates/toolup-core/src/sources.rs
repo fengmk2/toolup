@@ -222,6 +222,20 @@ fn uv(layout: &Layout) -> Vec<Package> {
     packages
 }
 
+/// The index uv installs and upgrades the tool `name` from, when its receipt names one: uv writes
+/// an index it was given there, the newest first.
+pub fn uv_index(layout: &Layout, name: &str) -> Option<String> {
+    let receipt = layout.uv_tools.join(name).join("uv-receipt.toml");
+    let receipt: toml::Table = toml::from_str(&std::fs::read_to_string(receipt).ok()?).ok()?;
+    let indexes = receipt.get("tool")?.get("options")?.get("index")?;
+    let default = |index: &&toml::Value| index.get("default").and_then(|flag| flag.as_bool());
+    let first = indexes
+        .as_array()?
+        .iter()
+        .find(|index| default(index) == Some(true))?;
+    Some(first.get("url")?.as_str()?.to_string())
+}
+
 /// The version of the package `name` in a uv tool environment: the receipt does not record it,
 /// the package's `.dist-info` directory does.
 fn uv_version(environment: &Path, name: &str) -> Option<String> {

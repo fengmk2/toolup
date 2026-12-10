@@ -1,20 +1,24 @@
-// The app's one page: what the scan found, what can be updated or installed, and the tasks.
+// The app's one page: what the scan found, what can be updated or installed, what is wrong with
+// the installations, the tasks, and the settings.
 import { computed, platform, Scroll, signal, Text, View } from "nsh";
 import { Button, DataTable, Input, Tab, Tabs } from "nsh/base";
 import { t } from "nsh/i18n";
 import { Confirm } from "./Confirm";
 import type { Ask } from "./Confirm";
-import { check, fromOtherSource, leading, offer, scan, setRule, updatable } from "./core";
+import { check, fromOtherSource, leading, lookForCatalog, offer, scan, setRule, updatable } from "./core";
 import type { Choice, Instance, Offer, Scan, Source, Tool, ToolReport } from "./core";
 import { Detail } from "./Detail";
+import { MirrorQuestion } from "./MirrorQuestion";
+import { Settings } from "./Settings";
 import { TaskPanel } from "./TaskPanel";
 import { createTasks } from "./tasks";
-import { buttonClass, local, matches, note, short, sourceName, tableClasses } from "./text";
+import { buttonClass, findingText, local, matches, note, short, sourceName, tableClasses } from "./text";
 
-type ToolView = "all" | "updates" | "other_source" | "several";
-type ViewName = ToolView | "available" | "outside" | "tasks";
+type ToolView = "all" | "updates" | "other_source";
+type ViewName = ToolView | "diagnostics" | "available" | "outside" | "tasks" | "settings";
 
 const terminal = platform.idiom === "terminal";
+const HOUR = 60 * 60 * 1000;
 
 export function Installed() {
   const scanned = signal<Scan | null>(null);
@@ -60,6 +64,18 @@ export function Installed() {
     }
   }
   void refresh();
+  // A newer catalog changes what a scan looks for: the app scans again with it. A look that
+  // fails changes nothing here, and the settings page says why it failed.
+  const lookFor = (ask: "start" | "daily") =>
+    void lookForCatalog(ask).then(
+      (looked) => {
+        if (looked.updated) void refresh();
+      },
+      () => {},
+    );
+  lookFor("start");
+  // The core asks the address when its last look is a day old.
+  setInterval(() => lookFor("daily"), HOUR);
   // A task changes what is installed, however it ends.
   const tasks = createTasks(() => void refresh());
 
@@ -76,11 +92,17 @@ export function Installed() {
     all: tools(),
     updates: tools().filter((tool) => tool.instances.some(updatable)),
     other_source: tools().filter((tool) => tool.instances.some((instance) => fromOtherSource(tool, instance))),
-    several: tools().filter((tool) => tool.instances.length > 1),
   }));
+  // What the scan found wrong with the installations, each finding with its tool.
+  const found = computed(() =>
+    (report()?.findings ?? []).flatMap((finding) => {
+      const tool = tools().find((tool) => tool.id === finding.tool);
+      return tool ? [{ finding, tool }] : [];
+    }),
+  );
   const toolView = (): ToolView | null => {
     const name = view();
-    return name === "available" || name === "outside" || name === "tasks" ? null : name;
+    return name === "all" || name === "updates" || name === "other_source" ? name : null;
   };
   const shown = computed(() => {
     const name = toolView();
@@ -88,7 +110,10 @@ export function Installed() {
   });
   const shownAvailable = computed(() => available().filter((entry) => matches(entry.name, query())));
   const shownOthers = computed(() => others().filter((other) => matches(other.name, query())));
-  const detail = computed(() => shown().find((tool) => tool.id === selected()) ?? null);
+  const shownFound = computed(() => (view() === "diagnostics" ? found().filter((entry) => matches(entry.tool.name, query())) : []));
+  const detail = computed(() => [...shown(), ...shownFound().map((entry) => entry.tool)].find((tool) => tool.id === selected()) ?? null);
+  // The finding about the selected tool, in every view that shows the tool.
+  const detailFinding = computed(() => found().find((entry) => entry.tool.id === detail()?.id)?.finding ?? null);
   const detailEntry = computed(() => (view() === "available" ? shownAvailable().find((entry) => entry.id === selected()) : undefined));
 
   // The installation a row is about: in Updates the one to update, else the one PATH resolves to.
@@ -115,12 +140,17 @@ export function Installed() {
     }),
   );
   const method = (entry: Tool) => {
-    const source = entry.recipes.find((recipe) => recipe.platforms.includes(report()!.platform))?.method.source;
+    const recipe = entry.recipes.find((recipe) => recipe.platforms.includes(report()!.platform));
+    const source = recipe?.method.source;
     if (!source || source === "unsupported") return t("available.unsupported");
+    if (recipe.withdrawn) return t("available.withdrawn");
     return source === "needsnewerapp" ? t("available.newer_app") : t(`source.${source as Source}`);
   };
   const availableRows = computed(() =>
     shownAvailable().map((entry) => ({ tool: entry.name, method: method(entry), description: local(entry.description) })),
+  );
+  const foundRows = computed(() =>
+    shownFound().map(({ finding, tool }) => ({ finding: t(`diagnostics.${finding.kind}`), tool: tool.name, installations: findingText(finding, tool) })),
   );
   const otherRows = computed(() =>
     shownOthers().map((other) => ({ package: other.name, version: other.version ?? "", source: sourceName(other) })),
@@ -210,12 +240,13 @@ export function Installed() {
             {tab("all", t("view.all", { count: tools().length }))}
             {tab("updates", t("view.updates", { count: views().updates.length }))}
             {tab("other_source", t("view.other_source", { count: views().other_source.length }))}
-            {tab("several", t("view.several", { count: views().several.length }))}
+            {tab("diagnostics", t("view.diagnostics", { count: found().length }))}
             {tab("available", t("view.available", { count: available().length }))}
             {tab("outside", t("view.outside", { count: others().length }))}
             {tab("tasks", tasks.active().length > 0 ? t("view.tasks", { count: tasks.active().length }) : t("view.tasks_idle"))}
+            {tab("settings", t("view.settings"))}
           </Tabs>
-          {view() !== "tasks" && (
+          {view() !== "tasks" && view() !== "settings" && (
             <Input
               value={query()}
               onChange={(event) => query.set(event.value)}
@@ -243,11 +274,16 @@ export function Installed() {
             ))}
           </View>
         )}
+        {view() === "diagnostics" && scanned() ? (
+          <Text class="text-muted-foreground" style={{ numberOfLines: 1 }}>{t(found().length > 0 ? "diagnostics.hint" : "diagnostics.none")}</Text>
+        ) : null}
         {tasks.failure() ? <Text class="text-destructive">{t("tasks.failure", { error: tasks.failure()! })}</Text> : null}
         {ruleFailure() ? <Text class="text-destructive" style={{ userSelect: "text" }}>{t("rules.failure", { error: ruleFailure()! })}</Text> : null}
 
         {view() === "tasks" ? (
           <TaskPanel tasks={tasks} home={home()} report={report()} onAsk={(asked) => ask.set(asked)} />
+        ) : view() === "settings" ? (
+          <Settings home={home()} onChanged={() => void refresh()} />
         ) : (
           <View class="flex-1" style={{ flexDirection: terminal ? "column" : "row", gap: terminal ? 0 : 12 }}>
             {view() === "outside" ? (
@@ -263,6 +299,23 @@ export function Installed() {
                 accessibilityLabel={t("view.outside", { count: others().length })}
                 empty={empty()}
                 style={{ flex: 1 }}
+              />
+            ) : view() === "diagnostics" ? (
+              <DataTable
+                columns={[
+                  { key: "finding", title: t("column.finding"), width: 216 },
+                  { key: "tool", title: t("column.tool"), width: 132 },
+                  { key: "installations", title: t("detail.installations"), width: 240, grow: 1 },
+                ]}
+                data={foundRows()}
+                classes={tableClasses}
+                columnSelectable={false}
+                selection={detail() ? { row: shownFound().findIndex((entry) => entry.tool === detail()) } : null}
+                onSelectionChange={select(shownFound().map((entry) => entry.tool.id))}
+                testID="findings"
+                accessibilityLabel={t("view.diagnostics", { count: found().length })}
+                empty={found().length > 0 ? empty() : <Text class="text-muted-foreground" />}
+                style={{ flex: terminal ? 1 : 2 }}
               />
             ) : view() === "available" ? (
               <DataTable
@@ -313,6 +366,7 @@ export function Installed() {
                     <Detail
                       entry={detailEntry() ?? scanned()!.catalog.get(detail()!.id)}
                       tool={detail()}
+                      finding={detailFinding()}
                       scanned={scanned()!}
                       busy={tasks.active().some((task) => task.plan.tool === selected())}
                       recent={tasks.of(selected() ?? "")}
@@ -333,6 +387,7 @@ export function Installed() {
         )}
       </View>
       <Confirm ask={ask()} home={home()} onConfirm={confirmed} onCancel={() => ask.set(null)} />
+      <MirrorQuestion onAnswer={() => void refresh()} />
     </View>
   );
 }

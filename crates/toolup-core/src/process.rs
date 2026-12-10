@@ -13,8 +13,19 @@ pub struct Output {
 /// Runs `program` and waits for it at most `limit`. `None` when it cannot start or runs longer:
 /// a tool that waits for input must not hold up the scan.
 pub fn run(program: &Path, args: &[String], limit: Duration) -> Option<Output> {
+    run_with(program, args, &[], limit)
+}
+
+/// `run`, with `env` added to the environment of this program.
+pub fn run_with(
+    program: &Path,
+    args: &[String],
+    env: &[(String, String)],
+    limit: Duration,
+) -> Option<Output> {
     let mut child = Command::new(program)
         .args(args)
+        .envs(env.iter().map(|(name, value)| (name, value)))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

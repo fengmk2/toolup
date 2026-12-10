@@ -1,0 +1,7 @@
+# The version of this catalog. Raise it by one with every change that is published: an app takes
+# a catalog only when its version is higher than the one it has. CHANGELOG.md says what changed.
+version = 1
+
+# Where the apps ask for a newer catalog: the directory that has `catalog.nshpkg`. Empty: the
+# project has no such place yet, and an app works with the catalog built into it.
+url = ""

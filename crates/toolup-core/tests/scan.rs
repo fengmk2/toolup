@@ -9,6 +9,7 @@ use std::path::PathBuf;
 
 use common::{executable, formula, link, write};
 
+use toolup_core::diagnose::{Finding, Kind};
 use toolup_core::machine::Arch;
 use toolup_core::scan::{Instance, Standing};
 use toolup_core::{Catalog, Machine, Platform, Report, SourceKind, scan};
@@ -365,5 +366,92 @@ fn npm_owns_the_commands_it_linked_and_no_others() {
     assert_eq!(
         pnpm,
         [(Manager, Some("vp"), None), (Manager, Some("nvm"), None)]
+    );
+}
+
+#[test]
+fn the_report_says_which_tools_are_installed_more_than_once() {
+    // uv is there twice, and PATH resolves to the newer one. No other tool is there twice.
+    let fixture = fixture();
+    let expected = Finding {
+        kind: Kind::Duplicate,
+        tool: "uv".to_string(),
+        active: Some(0),
+        newer: Vec::new(),
+    };
+    assert_eq!(fixture.report.findings, [expected]);
+    let json = serde_json::to_value(&fixture.report).unwrap();
+    assert_eq!(json["findings"][0]["kind"], "duplicate");
+    // A report from before the findings reads as one without any.
+    let mut old = json.clone();
+    old.as_object_mut().unwrap().remove("findings");
+    let old: Report = serde_json::from_value(old).unwrap();
+    assert_eq!(old.findings, []);
+}
+
+#[test]
+fn the_report_says_when_path_resolves_to_an_older_version() {
+    let root = tempfile::tempdir().unwrap();
+    let (home, brew) = (root.path().join("home"), root.path().join("brew"));
+    // cargo built ripgrep 14.1.0 long ago, and its directory is before Homebrew's on PATH.
+    executable(&home.join(".cargo/bin/rg"), "ripgrep 14.1.0");
+    write(
+        &home.join(".cargo/.crates2.json"),
+        r#"{"installs": {"ripgrep 14.1.0 (registry+https://github.com/rust-lang/crates.io-index)": {"bins": ["rg"]}}}"#,
+    );
+    formula(&brew, "ripgrep", "15.1.0", &["rg"], true);
+    // fd is there twice too, with the newer one first.
+    executable(&home.join(".cargo/bin/fd"), "fd 10.5.2");
+    formula(&brew, "fd", "10.3.0", &["fd"], true);
+    // Homebrew has two versions of Node.js, and links neither: PATH resolves `node` to none.
+    formula(&brew, "node@20", "20.19.6", &[], true);
+    formula(&brew, "node@24", "24.13.0", &[], true);
+    for keg in ["node@20/20.19.6", "node@24/24.13.0"] {
+        executable(&brew.join("Cellar").join(keg).join("bin/node"), "not asked");
+    }
+    formula(&brew, "jq", "1.8.2", &["jq"], true);
+    let machine = Machine {
+        platform: Platform::Macos,
+        arch: Arch::Arm64,
+        home: home.clone(),
+        path: vec![home.join(".cargo/bin"), brew.join("bin")],
+        pathext: Vec::new(),
+        env: BTreeMap::from([("HOMEBREW_PREFIX".to_string(), brew.display().to_string())]),
+    };
+    let report = scan(Catalog::builtin(), &machine);
+
+    use SourceKind::{Cargo, Homebrew};
+    let versions = |id: &str| -> Vec<(SourceKind, Option<&str>, bool)> {
+        let all = instances(&report, id).iter();
+        all.map(|i| (i.source, i.version.as_deref(), i.active))
+            .collect()
+    };
+    assert_eq!(
+        versions("ripgrep"),
+        [
+            (Cargo, Some("14.1.0"), true),
+            (Homebrew, Some("15.1.0"), false)
+        ]
+    );
+    assert_eq!(
+        versions("node"),
+        [
+            (Homebrew, Some("20.19.6"), false),
+            (Homebrew, Some("24.13.0"), false)
+        ]
+    );
+    let found = |kind, tool: &str, active, newer: &[usize]| Finding {
+        kind,
+        tool: tool.to_string(),
+        active,
+        newer: newer.to_vec(),
+    };
+    assert_eq!(
+        report.findings,
+        [
+            found(Kind::Shadowed, "ripgrep", Some(0), &[1]),
+            found(Kind::Duplicate, "fd", Some(0), &[]),
+            found(Kind::Duplicate, "node", None, &[]),
+        ]
     );
 }

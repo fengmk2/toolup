@@ -1,9 +1,12 @@
-//! The core of Toolup: the catalog of tools, the scan of what a machine has installed, the
-//! update check, the tasks that install, update and uninstall, the install of official binaries,
-//! the history of those tasks, and the user's rules about updates. The interface is a separate
+//! The core of Toolup: the catalog of tools and the signed package a newer one arrives in, the
+//! scan of what a machine has installed and what is wrong with it, the update check, the tasks
+//! that install, update and uninstall, the install of official binaries, the history of those
+//! tasks, the user's rules about updates, and the user's settings. The interface is a separate
 //! program that calls this crate.
 
 pub mod catalog;
+pub mod delivery;
+pub mod diagnose;
 pub mod direct;
 pub mod history;
 pub mod latest;
@@ -11,6 +14,7 @@ pub mod machine;
 mod process;
 pub mod rules;
 pub mod scan;
+pub mod settings;
 pub mod shell;
 mod sources;
 mod store;
@@ -20,4 +24,5 @@ pub mod version;
 pub use catalog::{Catalog, Platform, SourceKind};
 pub use machine::Machine;
 pub use scan::{Report, scan};
+pub use settings::Settings;
 pub use tasks::Tasks;
