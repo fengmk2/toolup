@@ -22,6 +22,7 @@ import { Settings } from "./Settings";
 import { TaskPanel } from "./TaskPanel";
 import { createTasks } from "./tasks";
 import { buttonClass, findingText, idleButtonClass, inputClass, local, matches, note, primaryButtonClass, primaryTextClass, ROW, sourceName, tableClasses, tableStyle } from "./text";
+import { ToolIcon } from "./ToolIcon";
 import { figures, hold, Lane, target, versionText } from "./Version";
 
 type ToolView = "all" | "updates" | "other_source";
@@ -268,8 +269,8 @@ export function Installed() {
     </Tab>
   );
   const divider = () => <View class="bg-sidebar-border" style={{ height: 1, marginVertical: 8, marginHorizontal: 6 }} />;
-  // The cells of the tools' table. The name leads, the version is figures, and the rest is quiet:
-  // the one color is on the part of a version that an update changes.
+  // The cells of the tools' table. The name leads, with the tool's mark in a window, the version is
+  // figures, and the rest is quiet: the one color is on the part of a version that an update changes.
   const cell = (value: DataTableCell) => {
     const tool = shown()[value.row];
     if (!tool) return <Text class="text-foreground">{value.text}</Text>;
@@ -277,6 +278,7 @@ export function Installed() {
     if (value.key === "tool") {
       return (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          {terminal ? null : <ToolIcon id={tool.id} name={tool.name} size={16} />}
           <Text class="text-foreground" style={{ fontWeight: "600", numberOfLines: 1 }}>{tool.name}</Text>
           {copies(tool) ? <Text class="text-muted-foreground" style={{ numberOfLines: 1 }}>{copies(tool)}</Text> : null}
         </View>
@@ -291,6 +293,17 @@ export function Installed() {
       );
     }
     return <Text class="text-muted-foreground" style={{ numberOfLines: 1 }}>{value.text}</Text>;
+  };
+  // The cells of the table of the tools not installed, in a window: the name as in the tools' table.
+  const availableCell = (value: DataTableCell) => {
+    const entry = shownAvailable()[value.row];
+    if (!entry || value.key !== "tool") return <Text class="text-muted-foreground" style={{ numberOfLines: 1 }}>{value.text}</Text>;
+    return (
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <ToolIcon id={entry.id} name={entry.name} size={16} />
+        <Text class="text-foreground" style={{ fontWeight: "600", numberOfLines: 1 }}>{entry.name}</Text>
+      </View>
+    );
   };
   const empty = () => <Text class="text-muted-foreground">{scanned() ? t("installed.empty") : ""}</Text>;
   const select = (ids: string[]) => (event: { selection?: { row?: number | null } | null }) => {
@@ -491,13 +504,14 @@ export function Installed() {
               ) : view() === "available" ? (
                 <DataTable
                   columns={[
-                    { key: "tool", title: t("column.tool"), width: 132 },
+                    { key: "tool", title: t("column.tool"), width: terminal ? 132 : 164 },
                     { key: "method", title: t("column.method"), width: 144, cellClass: "text-muted-foreground" },
                     { key: "description", title: t("column.description"), width: 220, grow: 1, cellClass: "text-muted-foreground" },
                   ]}
                   data={availableRows()}
                   classes={tableClasses}
                   rowHeight={ROW}
+                  renderCell={terminal ? undefined : availableCell}
                   columnSelectable={false}
                   selection={detailEntry() ? { row: shownAvailable().indexOf(detailEntry()!) } : null}
                   onSelectionChange={select(shownAvailable().map((entry) => entry.id))}

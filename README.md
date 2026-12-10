@@ -81,9 +81,11 @@ In a window the views are a list down the left, the tools a table of name, versi
 tool an inspector on the right with each installation's path and buttons. An update shows beside the installed
 version (`15.1.0 → 16.0.0`), with the part that changes on the one accent color, the yellow of a tool's handle.
 That color marks what the user can act on: the update button, the count of updates, the changed part of a version.
-The theme (light and dark) is in `app/nsh.json`. The terminal app has the same views as a row of tabs, and the
-selected tool under the table. Screenshots of the window on one Mac in both appearances were the check of the
-look (2026-12-10). The terminal app's screen was read as text there.
+The theme (light and dark) is in `app/nsh.json`. A tool's own logo stands before its name, in the color of the
+text: 11 of the catalog's 14 tools have one in `app/src/icons/tools`, whose README names each source and its
+terms, and the others show the first letter of their name. The terminal app has the same views as a row of tabs,
+and the selected tool under the table. It shows no logos. Screenshots of the window on one Mac in both appearances
+were the check of the look (2026-12-10). The terminal app's screen was read as text there.
 
 What Toolup keeps is in `~/.local/share/toolup` (`%LOCALAPPDATA%\toolup` on Windows): `history/` has one JSON
 file per task, `update-rules.json` has the pins and the skips, `tools/` has the official binaries with a

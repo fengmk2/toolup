@@ -9,6 +9,7 @@ import { leading, offer, plan, updatable } from "./core";
 import type { Choice, Finding, Instance, Offer, Recipe, Refusal, Scan, Source, Tool, ToolReport } from "./core";
 import type { Task } from "./tasks";
 import { buttonClass, findingText, idleButtonClass, linkClass, local, mono, note, primaryButtonClass, primaryTextClass, short, sourceName, statusName, when } from "./text";
+import { ToolIcon } from "./ToolIcon";
 import { figures, Lane, target } from "./Version";
 
 const terminal = platform.idiom === "terminal";
@@ -144,13 +145,16 @@ export function Detail(props: {
   return (
     <View style={{ gap: terminal ? 8 : 14 }}>
       <View style={{ gap: terminal ? 0 : 4 }}>
-        <View style={{ flexDirection: "row", alignItems: "baseline", gap: 12 }}>
-          <Text class="text-foreground" style={{ flex: 1, fontSize: 20, fontWeight: "700", numberOfLines: 1 }}>{name()}</Text>
-          {props.entry && (
-            <Link href={props.entry.homepage}>
-              <Text class={linkClass}>{t("detail.homepage")}</Text>
-            </Link>
-          )}
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+          {terminal ? null : <ToolIcon id={id()} name={name()} size={24} />}
+          <View style={{ flex: 1, flexDirection: "row", alignItems: "baseline", gap: 12 }}>
+            <Text class="text-foreground" style={{ flex: 1, fontSize: 20, fontWeight: "700", numberOfLines: 1 }}>{name()}</Text>
+            {props.entry && (
+              <Link href={props.entry.homepage}>
+                <Text class={linkClass}>{t("detail.homepage")}</Text>
+              </Link>
+            )}
+          </View>
         </View>
         {props.entry && <Text class="text-muted-foreground">{local(props.entry.description)}</Text>}
       </View>
