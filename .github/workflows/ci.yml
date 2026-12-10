@@ -172,6 +172,13 @@ jobs:
         working-directory: app/ext/toolup-native
         run: cargo clippy --locked -- -D warnings
 
+      # PROBE (temporary): the mount batches around the press that changed nothing on Windows.
+      - name: Trace of the real scan's tests (temporary)
+        if: runner.os == 'Windows'
+        timeout-minutes: 75
+        continue-on-error: true
+        run: nsh test machine.test.tsx --trace -v < /dev/null
+
       # App.test.tsx puts stand-ins in place of the core. machine.test.tsx scans the runner
       # with the real core, and changes nothing.
       - name: Tests, headless
