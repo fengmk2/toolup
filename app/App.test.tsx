@@ -312,6 +312,14 @@ function past(number: number, tool: string, status: Status, ended: number): Past
 type Newer = { version: number; tools?: Tool[]; unread?: string[] };
 
 /** The app over stand-ins for the core, and what the app asked the core to do. */
+/** The id of the view named `name` (its accessible name): what the selector `view:<id>` takes. */
+function viewNamed(app: App, name: string): number {
+  for (let id = 1; id < 2000; id += 1) {
+    if (app.count(`view:${id}`) > 0 && app.accessibility(`view:${id}`)?.name === name) return id;
+  }
+  throw new Error(`no view is named ${name}`);
+}
+
 function launch(
   options: {
     /** A build that takes a newer catalog. `auto`: the setting at the start. Without it, the build has no address to ask. */
@@ -1148,6 +1156,19 @@ test("asks a user whose language is Chinese about mirrors, once", async () => {
   const answered = await launch({ locale: "zh-Hans-CN" }).app;
   await answered.waitUntil(() => answered.shows("可更新 3"));
   expect(answered.shows("id:mirror-question")).toBe(false);
+});
+
+test("a scan that ends keeps the tabs, so a press on its way to one lands", async () => {
+  // The second scan finds nothing wrong: the count on the tab changes.
+  let scans = 0;
+  const { app: opening } = launch({ scan: () => JSON.stringify((scans += 1) === 1 ? report : { ...report, findings: [] }) });
+  const app = await opening;
+  // The pointer picked the tab, and the scan ended before the press arrived.
+  const tab = viewNamed(app, "Diagnostics 1");
+  await app.press("id:rescan");
+  expect(app.texts()).toContain("Diagnostics 0");
+  await app.press(`view:${tab}`);
+  expect(app.texts()).toContain("No finding: no tool is installed more than once.");
 });
 
 test("the Diagnostics view lists a tool installed more than once, and says which installation runs", async () => {

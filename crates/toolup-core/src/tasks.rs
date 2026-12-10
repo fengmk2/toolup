@@ -1376,22 +1376,29 @@ mod tests {
 
     #[test]
     fn a_task_deletes_only_inside_the_users_directories() {
+        // Absolute paths as the system that runs the test writes them: Windows takes a path
+        // for absolute only with its drive.
+        let (home, elsewhere) = if cfg!(windows) {
+            (r"C:\Users\ada", r"C:\Program Files\uv\uv.exe")
+        } else {
+            ("/home/ada", "/usr/local/bin/uv")
+        };
         let machine = Machine {
             platform: catalog::Platform::Linux,
             arch: crate::machine::Arch::X64,
-            home: PathBuf::from("/home/ada"),
+            home: PathBuf::from(home),
             path: Vec::new(),
             pathext: Vec::new(),
             env: std::collections::BTreeMap::new(),
         };
-        let ok = |path: &str| removable(&machine, Path::new(path));
-        assert!(ok("/home/ada/.local/bin/uv"));
-        assert!(ok("/home/ada/.local/share/claude"));
-        assert!(!ok("/home/ada/.local"));
-        assert!(!ok("/home/ada"));
-        assert!(!ok("/home/ada/.local/../../etc/passwd"));
-        assert!(!ok("/usr/local/bin/uv"));
-        assert!(!ok(".local/bin/uv"));
+        let ok = |below: &str| removable(&machine, &machine.home.join(below));
+        assert!(ok(".local/bin/uv"));
+        assert!(ok(".local/share/claude"));
+        assert!(!ok(".local"));
+        assert!(!removable(&machine, &machine.home));
+        assert!(!ok(".local/../../etc/passwd"));
+        assert!(!removable(&machine, Path::new(elsewhere)));
+        assert!(!removable(&machine, Path::new(".local/bin/uv")));
         // Without a home directory `~` expands to nothing, and nothing may be deleted.
         let homeless = Machine {
             home: PathBuf::new(),
