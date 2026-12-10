@@ -3,7 +3,7 @@
 //! `catalog/README.md` documents the file format.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Component, Path};
 use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
@@ -780,6 +780,32 @@ fn check_recipe(tool: &Tool, recipe: &Recipe, problems: &mut Vec<String>) {
                     ));
                 }
             }
+            if direct.asset.contains(['/', '\\']) {
+                problems.push("`asset` is the name of a release file, not a path".to_string());
+            }
+            // A release file is an archive with the executables inside, or one executable.
+            match (
+                crate::direct::is_archive(&direct.asset),
+                direct.bins.is_empty(),
+            ) {
+                (true, true) => problems.push(
+                    "`bins` is missing: `asset` is an archive, and the recipe says where the \
+                     executables are inside it"
+                        .to_string(),
+                ),
+                (false, false) => problems.push(
+                    "`bins` is for an archive, and `asset` is the executable itself".to_string(),
+                ),
+                _ => {}
+            }
+            for path in direct.bins.values() {
+                let inside = |part: Component| matches!(part, Component::Normal(_));
+                if !Path::new(path).components().all(inside) {
+                    problems.push(format!(
+                        "`bins`: `{path}` must be a path inside the archive, with no `..`"
+                    ));
+                }
+            }
         }
         Method::Unsupported | Method::NeedsNewerApp { .. } => {}
         method => {
@@ -996,6 +1022,40 @@ reason = { en = "static", zh = "" }"#,
                 "recipe 2: `{channel}` in `tag` is not a placeholder that field takes",
                 "recipe 2: `bins` names `rg`, which is not one of the tool's executables",
             ]
+        );
+    }
+
+    #[test]
+    fn a_direct_recipe_says_where_the_executables_are_in_an_archive() {
+        let bins = r#"bins = { rg = "ripgrep-{version}-{arch}-unknown-linux-musl/rg" }"#;
+        let problems_with = |from: &str, to: &str| {
+            assert!(RIPGREP.contains(from), "{from}");
+            parse_one("ripgrep.toml", &RIPGREP.replace(from, to)).1
+        };
+        assert_eq!(
+            problems_with(bins, ""),
+            [
+                "recipe 2: `bins` is missing: `asset` is an archive, and the recipe says where \
+                 the executables are inside it"
+            ]
+        );
+        assert_eq!(
+            problems_with(bins, r#"bins = { rg = "../rg" }"#),
+            ["recipe 2: `bins`: `../rg` must be a path inside the archive, with no `..`"]
+        );
+        // jq publishes the executable itself.
+        let asset = r#"asset = "ripgrep-{version}-{arch}-unknown-linux-musl.tar.gz""#;
+        assert_eq!(
+            problems_with(asset, r#"asset = "rg-linux-{arch}""#),
+            ["recipe 2: `bins` is for an archive, and `asset` is the executable itself"]
+        );
+        let bare = RIPGREP
+            .replace(asset, r#"asset = "rg-linux-{arch}""#)
+            .replace(bins, "");
+        assert_eq!(parse_one("ripgrep.toml", &bare).1, [] as [&str; 0]);
+        assert_eq!(
+            problems_with(asset, r#"asset = "linux/rg.tar.gz""#),
+            ["recipe 2: `asset` is the name of a release file, not a path"]
         );
     }
 

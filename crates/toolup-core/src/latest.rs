@@ -4,12 +4,14 @@
 //! formulae it installed. A package from npm, cargo or uv is compared with the registry that
 //! package manager installs from: npm's registry, crates.io, PyPI. For a tool installed by its
 //! official script, the catalog says where the maker publishes the latest version (`[latest]`).
+//! For a binary Toolup installed itself, the recipe names the GitHub repository with the releases.
 
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::catalog::{Catalog, Latest, SourceKind};
+use crate::catalog::{Catalog, Latest, Method, Platform, SourceKind};
 use crate::machine::Machine;
 use crate::scan::{Instance, Report};
 use crate::sources::{self, Layout};
@@ -28,7 +30,38 @@ pub trait Web: Sync {
     fn landing(&self, url: &str) -> Result<String, String>;
     /// The text at `url`.
     fn text(&self, url: &str) -> Result<String, String>;
+    /// What `url` holds, as it arrives: a release file may be large.
+    fn open(&self, url: &str) -> Result<Box<dyn Read + Send>, String> {
+        Ok(Box::new(std::io::Cursor::new(self.text(url)?.into_bytes())))
+    }
 }
+
+/// The network of this build: HTTPS, or none when the build has no HTTPS client.
+pub fn web() -> Box<dyn Web + Send> {
+    #[cfg(feature = "http")]
+    return Box::new(Https::default());
+    #[cfg(not(feature = "http"))]
+    Box::new(Offline)
+}
+
+/// No network: every request fails.
+pub struct Offline;
+
+impl Web for Offline {
+    fn landing(&self, url: &str) -> Result<String, String> {
+        self.text(url)
+    }
+
+    fn text(&self, url: &str) -> Result<String, String> {
+        Err(format!(
+            "this build of Toolup has no network access, so it did not read {url}"
+        ))
+    }
+}
+
+/// How long a release file gets to arrive once the server answered.
+#[cfg(feature = "http")]
+const DOWNLOAD_LIMIT: Duration = Duration::from_secs(30 * 60);
 
 /// The network, over HTTPS.
 #[cfg(feature = "http")]
@@ -72,6 +105,19 @@ impl Web for Https {
             .limit(PAGE_LIMIT)
             .read_to_string()
             .map_err(|error| error.to_string())
+    }
+
+    fn open(&self, url: &str) -> Result<Box<dyn Read + Send>, String> {
+        // The agent's limit is for a page. A release file takes as long as the connection needs.
+        let request = self.agent.get(url).config();
+        let request = request
+            .timeout_global(None)
+            .timeout_connect(Some(Duration::from_secs(20)))
+            .timeout_recv_response(Some(Duration::from_secs(60)))
+            .timeout_recv_body(Some(DOWNLOAD_LIMIT))
+            .build();
+        let response = request.call().map_err(|error| error.to_string())?;
+        Ok(Box::new(response.into_body().into_reader()))
     }
 }
 
@@ -164,7 +210,7 @@ type Question = (SourceKind, String);
 
 fn question(tool: &str, instance: &Instance) -> Option<Question> {
     match instance.source {
-        SourceKind::Script => Some((SourceKind::Script, tool.to_string())),
+        SourceKind::Script | SourceKind::Direct => Some((instance.source, tool.to_string())),
         // A held installation does not follow the registry.
         SourceKind::Npm | SourceKind::Cargo | SourceKind::Uv if !instance.held => {
             Some((instance.source, instance.package.clone()?))
@@ -174,12 +220,30 @@ fn question(tool: &str, instance: &Instance) -> Option<Question> {
 }
 
 /// `None` when there is nowhere to ask.
-fn answer(question: &Question, catalog: &Catalog, web: &dyn Web) -> Option<Result<String, String>> {
+fn answer(
+    question: &Question,
+    catalog: &Catalog,
+    platform: Platform,
+    web: &dyn Web,
+) -> Option<Result<String, String>> {
     let (source, name) = question;
     match source {
         SourceKind::Script => {
             let latest = catalog.tool(name)?.latest.as_ref()?;
             Some(upstream(latest, web))
+        }
+        SourceKind::Direct => {
+            // The recipe that installed it says which releases it follows.
+            let tool = catalog.tool(name)?;
+            let recipe = tool.recipe(platform).map(|recipe| &recipe.method);
+            let latest = match recipe {
+                Some(Method::Direct(direct)) => Latest::Github {
+                    repo: direct.repo.clone(),
+                    tag: direct.tag.clone(),
+                },
+                _ => tool.latest.clone()?,
+            };
+            Some(upstream(&latest, web))
         }
         SourceKind::Npm => Some(npm_latest(name, web)),
         SourceKind::Cargo => Some(crate_latest(name, web)),
@@ -189,7 +253,8 @@ fn answer(question: &Question, catalog: &Catalog, web: &dyn Web) -> Option<Resul
 }
 
 /// Fills `latest` and `outdated` for the installations Toolup can update: the ones from
-/// Homebrew, npm, cargo and uv, and the ones an official script installed. What it could not
+/// Homebrew, npm, cargo and uv, the ones an official script installed, and the binaries Toolup
+/// installed itself. What it could not
 /// find out goes to `problems`. The user's rules about updates are applied again, so `outdated`
 /// with a rule means: newer, and held back.
 pub fn check(mut report: Report, catalog: &Catalog, machine: &Machine, web: &dyn Web) -> Report {
@@ -211,7 +276,7 @@ pub fn check(mut report: Report, catalog: &Catalog, machine: &Machine, web: &dyn
         let homebrew = has_homebrew.then(|| scope.spawn(|| homebrew_outdated(machine)));
         let asked: Vec<_> = questions
             .iter()
-            .map(|question| scope.spawn(move || answer(question, catalog, web)))
+            .map(|question| scope.spawn(move || answer(question, catalog, machine.platform, web)))
             .collect();
         let answers: BTreeMap<&Question, Result<String, String>> = questions
             .iter()

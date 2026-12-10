@@ -162,6 +162,7 @@ fn request(action: Action, tool: &str, instance: Option<usize>) -> Request {
         action,
         tool: tool.to_string(),
         instance,
+        path: None,
     }
 }
 
@@ -291,21 +292,21 @@ fn installing_needs_the_tools_the_recipe_requires() {
         })
     );
 
-    // On Linux the catalog installs ripgrep from its release files, which this version leaves out.
-    let linux = Machine {
-        platform: Platform::Linux,
+    // On Windows the catalog installs ripgrep through WinGet, which this version leaves out.
+    let windows = Machine {
+        platform: Platform::Windows,
         ..fixture.machine.clone()
     };
     let planned = plan(
         Catalog::builtin(),
-        &linux,
+        &windows,
         &report,
         &request(Action::Install, "ripgrep", None),
     );
     assert_eq!(
         planned,
         Err(Refusal::SourceNotReady {
-            source: SourceKind::Direct
+            source: SourceKind::Winget
         })
     );
 }
@@ -519,6 +520,7 @@ fn brew(action: Action, verb: &str, formula: &str) -> Plan {
         also_deletes: Vec::new(),
         replaces: None,
         target: None,
+        path: None,
     }
 }
 

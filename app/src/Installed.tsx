@@ -164,13 +164,15 @@ export function Installed() {
     }
   }
 
-  function confirmed() {
+  // `path`: the user's answer to the offer to put the bin directory on PATH, for the plans that made it.
+  function confirmed(path: boolean | null) {
     const asked = ask();
     const current = report();
     ask.set(null);
     if (!asked || !current) return;
     view.set("tasks");
-    void tasks.run(current, asked.offers);
+    const answered = (offer: Offer) => (offer.plan.path && path !== null ? { ...offer, request: { ...offer.request, path } } : offer);
+    void tasks.run(current, asked.offers.map(answered));
   }
 
   const tab = (name: ViewName, label: string) => (

@@ -99,13 +99,27 @@ export type Report = {
 export type Action = "install" | "update" | "uninstall" | "migrate";
 
 /** What the user asks for. `instance` is the installation's place in `ToolReport.instances`. */
-export type Request = { action: Action; tool: string; instance?: number | null };
+/** `path`: the answer to the plan's offer to put the bin directory on PATH. Left out: as the user answered last. */
+export type Request = { action: Action; tool: string; instance?: number | null; path?: boolean | null };
 
-/** `verify`: a check that the catalog's installation is there and runs. The task stops when it is not. */
+/** A command in the bin directory, and the executable of the release it links to. */
+export type Link = { at: string; file: string };
+
+/**
+ * `verify`: a check that the catalog's installation is there and runs. The task stops when it is not.
+ * `direct`: an official binary that Toolup downloads, verifies, unpacks and links itself. `{version}` in
+ * its names stands for the latest version, which the task finds when it runs.
+ * `path`: a line the task adds to the configuration of the user's shell.
+ */
 export type Step =
   | { kind: "run"; program: string; args: string[] }
   | { kind: "remove"; path: string }
-  | { kind: "verify"; last: boolean };
+  | { kind: "verify"; last: boolean }
+  | { kind: "direct"; repo: string; tag: string; asset: string; checksum: string | null; dir: string; links: Link[] }
+  | { kind: "path"; file: string; line: string };
+
+/** PATH does not have `dir`. `line` in `file` puts it there, and `add` says whether the plan adds it. */
+export type PathLine = { dir: string; file: string; line: string; add: boolean };
 
 export type Plan = {
   tool: string;
@@ -117,13 +131,16 @@ export type Plan = {
   also_deletes?: string[];
   /** The installation a migration replaces. Not `removed`: Toolup cannot uninstall it, and it stays. */
   replaces?: { source: Source; path: string | null; removed: boolean } | null;
+  /** The plan links a command into a directory that PATH does not have. */
+  path?: PathLine | null;
 };
 
 /** Why Toolup does not offer an action. */
 export type Refusal =
   | { reason: "unknown-tool" | "no-recipe" | "needs-newer-app" | "already-installed" | "no-instance" | "read-only" | "held" | "same-place" | "by-rule" }
   | { reason: "requires"; tools: string[] }
-  | { reason: "source-not-ready"; source: Source };
+  | { reason: "source-not-ready"; source: Source }
+  | { reason: "in-the-way"; path: string };
 
 /** A plan with its steps as text (a command line, or the path to delete), or the refusal. */
 export type Planned = { plan: Plan; lines: string[]; refusal?: undefined } | { refusal: Refusal; plan?: undefined };

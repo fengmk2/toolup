@@ -168,6 +168,42 @@ confirm:
   also_deletes:
     en: "this command also deletes %{path}"
     zh: "这条命令还会删除 %{path}"
+  direct_lead:
+    en: "Toolup does these steps itself, with the files of the tool's own releases:"
+    zh: "Toolup 自己完成下面的步骤，文件来自工具官方的发布："
+  latest:
+    en: "<latest version>"
+    zh: "<最新版本>"
+  download:
+    en: "download %{url}"
+    zh: "下载 %{url}"
+  check:
+    en: "compare its SHA-256 with %{from}"
+    zh: "把它的 SHA-256 和 %{from} 比对"
+  github_record:
+    en: GitHub's record of the release
+    zh: GitHub 对这次发布的记录
+  unpack:
+    en: "unpack into %{dir}"
+    zh: "解压到 %{dir}"
+  link:
+    en: "link %{path}"
+    zh: "链接 %{path}"
+  replaces:
+    en: "then delete the old version: %{path}"
+    zh: "然后删除旧版本：%{path}"
+  path:
+    en: "Add %{dir} to PATH"
+    zh: "把 %{dir} 加入 PATH"
+  path_why:
+    en: "PATH does not have %{dir}, so a shell does not find the command there. Toolup adds this line to %{file}, once:"
+    zh: "%{dir} 不在 PATH 上，shell 找不到放在那里的命令。Toolup 向 %{file} 追加下面这一行，只加一次："
+  path_after:
+    en: A new terminal has the directory on PATH.
+    zh: 新开的终端生效。
+  path_without:
+    en: Toolup leaves the file as it is, and does not ask again. Add the directory to PATH yourself.
+    zh: Toolup 不改这个文件，之后也不再默认勾选。请自己把这个目录加入 PATH。
   cancel:
     en: Cancel
     zh: 取消
@@ -362,6 +398,9 @@ detail:
   source_not_ready:
     en: "This version of Toolup does not install through %{source} yet."
     zh: "这个版本的 Toolup 还不能通过 %{source} 安装。"
+  in_the_way:
+    en: "%{path} is in the way: Toolup did not put it there. Move it away first."
+    zh: "%{path} 占着位置，它不是 Toolup 放的。请先把它移走。"
   homepage:
     en: Homepage
     zh: 主页

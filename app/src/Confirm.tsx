@@ -1,16 +1,41 @@
-// The question before a task starts: every command it runs and every path it deletes. A switch
-// to the recommended method also says which installation goes, and in which order.
-import { platform, Scroll, Text, View } from "nsh";
-import { Button, Dialog } from "nsh/base";
+// The question before a task starts: every command it runs, every file it downloads and every
+// path it deletes. A switch to the recommended method also says which installation goes, and in
+// which order. When a plan links a command into a directory that PATH does not have, the box
+// offers the line that puts it there, and the user says whether Toolup adds it.
+import { platform, Scroll, signal, Text, View } from "nsh";
+import { Button, Checkbox, Dialog } from "nsh/base";
 import { t } from "nsh/i18n";
-import type { Offer, Source } from "./core";
+import type { Offer, Source, Step } from "./core";
 import { buttonClass, short, shortLine, sourceName } from "./text";
 
 export type Ask = { title: string; offers: Offer[] };
 
 const terminal = platform.idiom === "terminal";
 
-export function Confirm(props: { ask: Ask | null; home: string; onConfirm: () => void; onCancel: () => void }) {
+/** `path`: the user's answer to the offer to put the bin directory on PATH. `null`: no plan made the offer. */
+export function Confirm(props: { ask: Ask | null; home: string; onConfirm: (path: boolean | null) => void; onCancel: () => void }) {
+  // The first plan that links a command into a directory PATH does not have. They all name the same line.
+  const pathLine = () => props.ask?.offers.find((offer) => offer.plan.path)?.plan.path ?? null;
+  // The user's answer while the box is open. Before one, the plan's own: yes, unless the user said no before.
+  const answered = signal<boolean | null>(null);
+  const addsPath = () => answered() ?? pathLine()?.add ?? false;
+  const close = (confirmed: boolean) => {
+    const path = pathLine() ? addsPath() : null;
+    answered.set(null);
+    if (confirmed) props.onConfirm(path);
+    else props.onCancel();
+  };
+  // What Toolup does with an official binary. The version is known when the task runs.
+  const directLines = (step: Extract<Step, { kind: "direct" }>) => {
+    const named = (text: string) => text.split("{version}").join(t("confirm.latest"));
+    const url = `https://github.com/${step.repo}/releases/download/${step.tag}/${step.asset}`;
+    return [
+      t("confirm.download", { url: named(url) }),
+      t("confirm.check", { from: step.checksum ? named(step.checksum) : t("confirm.github_record") }),
+      t("confirm.unpack", { dir: short(step.dir, props.home) }),
+      ...step.links.map((link) => t("confirm.link", { path: short(link.at, props.home) })),
+    ];
+  };
   const deletes = () =>
     props.ask?.offers.some((offer) => offer.plan.steps.some((step) => step.kind === "remove") || (offer.plan.also_deletes ?? []).length > 0) ??
     false;
@@ -18,12 +43,16 @@ export function Confirm(props: { ask: Ask | null; home: string; onConfirm: () =>
   const stepLines = (offer: Offer, from = 0, to = offer.plan.steps.length) =>
     offer.plan.steps.slice(from, to).flatMap((step, index) => {
       const text = shortLine(offer.lines[from + index], props.home);
-      if (step.kind === "verify") return [];
+      // The line for PATH has its own place in the box, with the user's answer.
+      if (step.kind === "verify" || step.kind === "path") return [];
+      if (step.kind === "direct") return directLines(step);
       return [step.kind === "run" ? `$ ${text}` : t("confirm.remove", { path: text })];
     });
-  // What an offer's commands delete on their own.
+  // What an offer's commands delete on their own. An update of an official binary deletes the old version.
   const alsoDeletes = (offer: Offer) =>
-    (offer.plan.also_deletes ?? []).map((path) => t("confirm.also_deletes", { path: shortLine(path, props.home) }));
+    (offer.plan.also_deletes ?? []).map((path) =>
+      t(offer.plan.source === "direct" ? "confirm.replaces" : "confirm.also_deletes", { path: shortLine(path, props.home) }),
+    );
   const migration = () => {
     const offers = props.ask?.offers ?? [];
     return offers.length === 1 && offers[0].plan.replaces ? offers[0] : null;
@@ -54,8 +83,13 @@ export function Confirm(props: { ask: Ask | null; home: string; onConfirm: () =>
   };
   const lead = () => {
     if (migration()) return t("confirm.migrate_order");
+    const offers = props.ask?.offers ?? [];
+    const downloads = (offer: Offer) => offer.plan.steps.some((step) => step.kind === "direct");
+    if (offers.length > 0 && offers.every(downloads)) return t("confirm.direct_lead");
     return deletes() ? t("confirm.runs_and_deletes") : t("confirm.runs");
   };
+  // A terminal draws the box of a checkbox itself. A window shows this mark.
+  const mark = () => (addsPath() ? "☑" : "☐");
 
   return (
     <Dialog
@@ -67,7 +101,7 @@ export function Confirm(props: { ask: Ask | null; home: string; onConfirm: () =>
       closeOnBackdropPress={false}
       backdropClass="bg-black/50"
       onOpenChange={(event) => {
-        if (!event.open) props.onCancel();
+        if (!event.open) close(false);
       }}
       class="bg-background border border-border rounded-md"
       // In a terminal 16 points are one row and two columns.
@@ -86,13 +120,33 @@ export function Confirm(props: { ask: Ask | null; home: string; onConfirm: () =>
             </View>
           ))}
           {migration() ? <Text class="text-muted-foreground">{t("confirm.migrate_data")}</Text> : null}
+          {pathLine() ? (
+            <View style={{ gap: 0 }}>
+              <Checkbox
+                checked={addsPath()}
+                onChange={(event) => answered.set(event.checked)}
+                testID="confirm-path"
+                style={{ flexDirection: "row", gap: 8 }}
+                indicator={<Text class="text-foreground">{mark()}</Text>}
+              >
+                <Text class="text-foreground" style={{ fontWeight: "700" }}>
+                  {t("confirm.path", { dir: short(pathLine()!.dir, props.home) })}
+                </Text>
+              </Checkbox>
+              <Text class="text-muted-foreground">
+                {t("confirm.path_why", { dir: short(pathLine()!.dir, props.home), file: short(pathLine()!.file, props.home) })}
+              </Text>
+              <Text class="text-foreground" style={{ userSelect: "text" }}>{pathLine()!.line}</Text>
+              <Text class="text-muted-foreground">{t(addsPath() ? "confirm.path_after" : "confirm.path_without")}</Text>
+            </View>
+          ) : null}
         </View>
       </Scroll>
       <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 12 }}>
-        <Button onPress={props.onCancel} class={buttonClass} testID="confirm-cancel">
+        <Button onPress={() => close(false)} class={buttonClass} testID="confirm-cancel">
           <Text class="text-foreground">{t("confirm.cancel")}</Text>
         </Button>
-        <Button onPress={props.onConfirm} class={`${buttonClass} bg-primary`} testID="confirm-run">
+        <Button onPress={() => close(true)} class={`${buttonClass} bg-primary`} testID="confirm-run">
           <Text class="text-primary-foreground" style={{ fontWeight: "700" }}>{t("confirm.run")}</Text>
         </Button>
       </View>

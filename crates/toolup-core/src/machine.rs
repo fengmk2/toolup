@@ -67,8 +67,8 @@ impl Machine {
             .filter(|value| !value.is_empty())
     }
 
-    /// Where Toolup keeps what it remembers on this machine: the history of its tasks and the
-    /// user's rules about updates.
+    /// Where Toolup keeps what it remembers on this machine: the history of its tasks, the user's
+    /// rules about updates, and the binaries it installed itself.
     pub fn data_dir(&self) -> PathBuf {
         if self.platform != Platform::Windows {
             return self.home.join(".local/share/toolup");
@@ -77,6 +77,15 @@ impl Machine {
         local
             .unwrap_or_else(|| self.home.join("AppData").join("Local"))
             .join("toolup")
+    }
+
+    /// Where the commands of the binaries Toolup installs itself go. On Windows it is a directory
+    /// of Toolup's own: nothing else keeps commands in one place there.
+    pub fn bin_dir(&self) -> PathBuf {
+        match self.platform {
+            Platform::Windows => self.data_dir().join("bin"),
+            _ => self.home.join(".local/bin"),
+        }
     }
 
     /// Replaces a leading `~` with the home directory and `%NAME%` with that variable.

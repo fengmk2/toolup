@@ -113,6 +113,12 @@ A `direct` recipe uses placeholders: `{version}` and `{arch}` in `tag`, `asset` 
 `{asset}` in `checksum`. `tag` must contain `{version}`. Without `checksum`, the reference is the digest GitHub reports
 for the release file.
 
+The latest version is the tag that the `releases/latest` page of `repo` leads to. `asset` is the name of one release
+file: a `.tar.gz` (or `.tgz`) with the executables inside, at the paths `[recipe.bins]` gives, or the executable
+itself, and then the recipe has no `[recipe.bins]`. A recipe with another kind of archive stays in the catalog, and
+the app says that it needs a newer version. `checksum` names a release file with lines of `<sha256>  <file name>`,
+or with the one sum alone. Toolup unpacks files and directories only: an archive with a link in it is not installed.
+
 ## Compatibility
 
 An app that meets a `source` or a recipe field it does not know keeps the tool, marks that recipe as needing a newer

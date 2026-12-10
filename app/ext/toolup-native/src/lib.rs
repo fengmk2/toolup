@@ -9,6 +9,7 @@ use serde_json::json;
 use toolup_core::history::History;
 use toolup_core::latest::{self, Https};
 use toolup_core::rules;
+use toolup_core::shell;
 use toolup_core::tasks::{self, Plan, Refusal, Request, Step};
 use toolup_core::{Catalog, Machine, Report, Tasks};
 
@@ -80,7 +81,13 @@ impl Toolup {
     pub fn start(report: String, request: String) -> String {
         match planned(&report, &request) {
             Ok(Ok(plan)) => {
-                json!({ "id": Tasks::global().start(plan, Machine::current()) }).to_string()
+                let machine = Machine::current();
+                // The answer to the offer to put the bin directory on PATH is where the next
+                // plan starts from. A task runs whether or not the answer could be kept.
+                if let Some(offer) = &plan.path {
+                    let _ = shell::remember(&machine, offer);
+                }
+                json!({ "id": Tasks::global().start(plan, machine) }).to_string()
             }
             Ok(Err(refusal)) => json!({ "refusal": refusal }).to_string(),
             Err(error) => json!({ "error": error }).to_string(),

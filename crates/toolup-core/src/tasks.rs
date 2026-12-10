@@ -6,6 +6,11 @@
 //! take two commands at once. Tasks of different sources run side by side. A task that ended
 //! goes to the history ([`crate::history`]), and [`again`] asks for a failed one once more.
 //!
+//! An official binary has no command to run: Toolup downloads, verifies and places it itself
+//! ([`crate::direct`]), as one step of a plan. When PATH does not have the directory its command
+//! goes to, the plan offers the line that puts it there ([`crate::shell`]), and the request says
+//! whether the user took the offer.
+//!
 //! A migration replaces an installation from another source by the catalog's own. It installs
 //! first, checks that the new installation is there and runs, and only then uninstalls the old
 //! one through the source it came from. When the install fails, the old installation stays.
@@ -21,9 +26,12 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::{self, Catalog, Method, Recipe, SourceKind, Tool};
+use crate::direct::{self, Download, Stop, Unfit};
 use crate::history::{self, History, Record};
+use crate::latest::Web;
 use crate::machine::Machine;
 use crate::scan::{self, Instance, Place, Report, Standing, ToolReport};
+use crate::shell::{self, PathLine};
 use crate::{latest, process, sources, version};
 
 /// How long a command gets to end after it was asked to, before it is killed.
@@ -50,6 +58,10 @@ pub struct Request {
     /// Which installation of the tool, by its place in the report. Not for an install.
     #[serde(default)]
     pub instance: Option<usize>,
+    /// The user's answer to the plan's offer to put the bin directory on PATH. `None`: as the
+    /// user answered the last time, and yes before the first answer.
+    #[serde(default)]
+    pub path: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,10 +75,17 @@ pub enum Step {
     /// task stops when it is not: in a migration this stands between the install and the
     /// uninstall. The last check of a plan also says what PATH resolves the tool's command to.
     Verify { last: bool },
+    /// An official binary: Toolup downloads the release file, compares its SHA-256, unpacks it
+    /// and links its executables, in place of the version it installed before.
+    Direct(Download),
+    /// A line to add to the configuration of the user's shell, which puts the bin directory of
+    /// the official binaries on PATH.
+    Path { file: PathBuf, line: String },
 }
 
 impl Step {
-    /// The step as one line: the command as a shell would take it, or the path to delete.
+    /// The step as one line: the command as a shell would take it, the path to delete, or the
+    /// address of the release file to download.
     pub fn line(&self) -> String {
         match self {
             Step::Run { program, args } => {
@@ -75,6 +94,8 @@ impl Step {
             }
             Step::Remove { path } => path.display().to_string(),
             Step::Verify { .. } => "check the new installation".to_string(),
+            Step::Direct(download) => download.url(),
+            Step::Path { file, line } => format!("{line} >> {}", file.display()),
         }
     }
 }
@@ -107,6 +128,10 @@ pub struct Plan {
     /// The installation the plan updates, uninstalls or replaces. `None` for an install.
     #[serde(default)]
     pub target: Option<Place>,
+    /// PATH does not have the directory the plan links a command into. This is the line that
+    /// puts it there, and whether the plan adds it.
+    #[serde(default)]
+    pub path: Option<PathLine>,
 }
 
 impl Plan {
@@ -157,6 +182,8 @@ pub enum Refusal {
     SamePlace,
     /// The user pinned the installation, or skipped the version the update would install.
     ByRule,
+    /// Something Toolup did not put there is where the tool's command would go.
+    InTheWay { path: PathBuf },
 }
 
 /// The steps of `request`, or why there are none. `report` is the scan the request refers to.
@@ -191,6 +218,7 @@ pub fn plan(
         also_deletes: Vec::new(),
         replaces: None,
         target: None,
+        path: None,
     };
     match request.action {
         Action::Install => (plan.source, plan.steps) = planner.install()?,
@@ -231,6 +259,18 @@ pub fn plan(
             }
         }
     }
+    // A command the plan links is of use once PATH has its directory.
+    let download = |step: &Step| matches!(step, Step::Direct(_));
+    if let Some(at) = plan.steps.iter().position(download)
+        && let Some(mut offer) = shell::offer(machine)
+    {
+        offer.add = request.path.unwrap_or(offer.add);
+        if offer.add {
+            let (file, line) = (offer.file.clone(), offer.line.clone());
+            plan.steps.insert(at + 1, Step::Path { file, line });
+        }
+        plan.path = Some(offer);
+    }
     Ok(plan)
 }
 
@@ -251,6 +291,7 @@ pub fn again(plan: &Plan, report: &Report) -> Option<Request> {
         action: plan.action,
         tool: plan.tool.clone(),
         instance,
+        path: None,
     })
 }
 
@@ -280,6 +321,16 @@ impl Planner<'_> {
             true => self.run("cargo", &["install", "--locked", name]),
             false => self.run("cargo", &["install", name]),
         }
+    }
+
+    /// The download of an official binary, as a step.
+    fn direct(&self, recipe: &catalog::Direct) -> Result<Step, Refusal> {
+        let download = direct::download(self.tool, recipe, self.machine);
+        download.map(Step::Direct).map_err(|unfit| match unfit {
+            Unfit::NoAsset => Refusal::NoRecipe,
+            Unfit::Format => Refusal::NeedsNewerApp,
+            Unfit::InTheWay(path) => Refusal::InTheWay { path },
+        })
     }
 
     /// The catalog's install method, as steps.
@@ -323,6 +374,7 @@ impl Planner<'_> {
                 SourceKind::Uv,
                 vec![self.run("uv", &["tool", "install", &package.package])],
             ),
+            Method::Direct(recipe) => (SourceKind::Direct, vec![self.direct(recipe)?]),
             Method::Unsupported => return Err(Refusal::NoRecipe),
             Method::NeedsNewerApp { .. } => return Err(Refusal::NeedsNewerApp),
             method => match method.kind() {
@@ -391,6 +443,25 @@ impl Planner<'_> {
                 }
             }
             source if !source.is_managed() => return Err(Refusal::ReadOnly),
+            SourceKind::Direct if update => {
+                // The recipe says which releases the installation follows. A catalog that no
+                // longer installs the tool this way leaves nothing to follow.
+                let Some(Method::Direct(recipe)) = self.recipe.map(|recipe| &recipe.method) else {
+                    return Err(Refusal::NoRecipe);
+                };
+                also_deletes.extend(direct::replaced(self.machine, &self.tool.id));
+                vec![self.direct(recipe)?]
+            }
+            SourceKind::Direct => {
+                let paths = direct::removes(self.machine, &self.tool.id, instance);
+                if paths.is_empty() {
+                    return Err(Refusal::NoInstance);
+                }
+                paths
+                    .into_iter()
+                    .map(|path| Step::Remove { path })
+                    .collect()
+            }
             source => return Err(Refusal::SourceNotReady { source }),
         };
         Ok((instance.source, steps, also_deletes))
@@ -501,6 +572,7 @@ pub fn run(
     plan: &Plan,
     catalog: &Catalog,
     machine: &Machine,
+    web: &dyn Web,
     cancel: &AtomicBool,
     line: &mut dyn FnMut(String),
 ) -> Outcome {
@@ -552,6 +624,45 @@ pub fn run(
                     return failed(message);
                 }
             }
+            Step::Direct(download) => match direct::install(download, web, cancel, line) {
+                Ok(()) => {
+                    // The last check of a migration says the same, with what PATH resolves.
+                    let dir = machine.bin_dir();
+                    let adds = |step: &Step| matches!(step, Step::Path { .. });
+                    if plan.action != Action::Migrate
+                        && !plan.steps.iter().any(adds)
+                        && !shell::on_path(machine, &dir)
+                        && !shell::configured(machine)
+                    {
+                        line(format!(
+                            "{} is not on PATH: a shell finds the command once PATH has it.",
+                            dir.display()
+                        ));
+                    }
+                }
+                Err(Stop::Cancelled) => {
+                    return Outcome {
+                        status: Status::Cancelled,
+                        message: None,
+                    };
+                }
+                Err(Stop::Failed(message)) => return failed(message),
+            },
+            Step::Path { file, line: text } => match shell::add(file, text) {
+                Ok(true) => line(format!(
+                    "added to {}: {text}. A new terminal has the directory on PATH.",
+                    file.display()
+                )),
+                Ok(false) => line(format!("{} has the line already", file.display())),
+                Err(error) => {
+                    return failed(format!(
+                        "{} is installed. {} was not changed ({error}): add this line to it \
+                         yourself: {text}",
+                        plan.name,
+                        file.display()
+                    ));
+                }
+            },
         }
     }
     Outcome {
@@ -862,7 +973,7 @@ pub enum Event {
     /// A task was added. `lines` are its steps as text.
     Task {
         id: u32,
-        plan: Plan,
+        plan: Box<Plan>,
         lines: Vec<String>,
     },
     Status {
@@ -942,7 +1053,7 @@ impl Tasks {
             let lines = plan.steps.iter().map(Step::line).collect();
             state.events.push(Event::Task {
                 id,
-                plan: plan.clone(),
+                plan: Box::new(plan.clone()),
                 lines,
             });
             state.events.push(Event::Status {
@@ -961,9 +1072,9 @@ impl Tasks {
             if !tasks.wait_for_turn(id) {
                 return;
             }
-            let outcome = run(&plan, Catalog::builtin(), &machine, &cancel, &mut |text| {
-                tasks.push(Event::Line { id, text })
-            });
+            let web = latest::web();
+            let said = &mut |text| tasks.push(Event::Line { id, text });
+            let outcome = run(&plan, Catalog::builtin(), &machine, &*web, &cancel, said);
             tasks.set(id, outcome.status, outcome.message);
         });
         id

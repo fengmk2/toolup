@@ -125,6 +125,7 @@ mod tests {
                 also_deletes: Vec::new(),
                 replaces: None,
                 target: None,
+                path: None,
             },
             steps: Vec::new(),
             status: Status::Succeeded,

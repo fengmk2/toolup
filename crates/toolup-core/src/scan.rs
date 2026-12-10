@@ -12,7 +12,7 @@ use crate::catalog::{Catalog, Category, Method, Platform, SourceKind, Tool};
 use crate::machine::Machine;
 use crate::rules::{self, Rule};
 use crate::sources::{self, Layout, Package};
-use crate::{process, version};
+use crate::{direct, process, version};
 
 /// How many version checks run at once.
 const PROBES: usize = 8;
@@ -174,6 +174,20 @@ fn find(
                     .find_map(|bin| Some((bin, machine.executable_in(&dir, bin)?)));
                 candidates.extend(found.map(|(bin, path)| (bin, path, false)));
             }
+        }
+        // So may Toolup: the bin directory of the binaries it installs may not be on PATH.
+        if let Some(receipt) = direct::receipt(&direct::dir(machine, &tool.id)) {
+            let linked = |bin: &String| {
+                let is_bin = |link: &&PathBuf| {
+                    let found = link
+                        .parent()
+                        .and_then(|dir| machine.executable_in(dir, bin));
+                    found.as_ref() == Some(*link)
+                };
+                receipt.links.iter().find(is_bin)
+            };
+            let found = tool.bins.iter().find_map(|bin| Some((bin, linked(bin)?)));
+            candidates.extend(found.map(|(bin, path)| (bin, path.clone(), false)));
         }
         let mut seen: Vec<PathBuf> = Vec::new();
         for (bin, path, on_path) in candidates {
@@ -388,7 +402,14 @@ fn attribute(
     }
 
     if real_path.starts_with(&layout.toolup_data) {
-        return Origin::of(SourceKind::Direct);
+        // The receipt has the version as the release names it.
+        let receipt = direct::receipt(&layout.toolup_data.join("tools").join(&tool.id));
+        let current =
+            |receipt: &direct::Receipt| real_path.starts_with(sources::real(&receipt.dir));
+        return Origin {
+            version: receipt.filter(current).map(|receipt| receipt.version),
+            ..Origin::of(SourceKind::Direct)
+        };
     }
     if let Some(package) = npm {
         return package.origin();

@@ -169,6 +169,9 @@ function refusedText(refusal: Refusal | null | undefined, scanned: Scan): string
   if (refusal?.reason === "source-not-ready") {
     return t("detail.source_not_ready", { source: t(`source.${refusal.source}`) });
   }
+  if (refusal?.reason === "in-the-way") {
+    return t("detail.in_the_way", { path: short(refusal.path, scanned.report.home) });
+  }
   return "";
 }
 

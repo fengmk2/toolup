@@ -91,6 +91,7 @@ fn main() {
                 action: Action::Update,
                 tool: tool.id.clone(),
                 instance: Some(index),
+                path: None,
             };
             let steps = match tasks::plan(catalog, &machine, &report, &request) {
                 Ok(plan) => plan

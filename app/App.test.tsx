@@ -5,7 +5,7 @@
 // Stand-ins work in headless runs only: `machine.test.tsx` is the file to run on a platform
 // (`--target`).
 import { expect, open, test } from "nsh/test";
-import type { Past, Plan, Report, Request, Rule, Status, Step, TaskEvent, Tool } from "./src/core";
+import type { Past, PathLine, Plan, Report, Request, Rule, Status, Step, TaskEvent, Tool } from "./src/core";
 
 const text = (en: string, zh: string) => ({ en, zh });
 
@@ -211,11 +211,13 @@ function plan(reportJson: string, requestJson: string): string {
   const run = (program: string, ...args: string[]): Step => ({ kind: "run", program, args });
   const line = (step: Step) => {
     if (step.kind === "verify") return "check the new installation";
+    if (step.kind === "direct") return `https://github.com/${step.repo}/releases/download/${step.tag}/${step.asset}`;
+    if (step.kind === "path") return `${step.line} >> ${step.file}`;
     return step.kind === "run" ? [step.program, ...step.args].join(" ") : step.path;
   };
-  const planned = (source: string, steps: Step[], also_deletes: string[] = [], replaces: object | null = null) => {
+  const planned = (source: string, steps: Step[], also_deletes: string[] = [], replaces: object | null = null, path: PathLine | null = null) => {
     const name = catalog.find((tool) => tool.id === request.tool)?.name ?? request.tool;
-    const plan = { tool: request.tool, name, action: request.action, source, steps, also_deletes, replaces };
+    const plan = { tool: request.tool, name, action: request.action, source, steps, also_deletes, replaces, path };
     return JSON.stringify({ plan, lines: steps.map(line) });
   };
   const refused = (refusal: object) => JSON.stringify({ refusal });
@@ -226,6 +228,16 @@ function plan(reportJson: string, requestJson: string): string {
     if (request.tool === "bacon") return refused({ reason: "requires", tools: ["rustup"] });
     if (request.tool === "node") return refused({ reason: "no-recipe" });
     if (request.tool === "uv") return planned("script", [uvScript]);
+    if (request.tool === "bat") return refused({ reason: "in-the-way", path: "/Users/dev/.local/bin/bat" });
+    if (request.tool === "jq") {
+      // An official binary, on a machine whose PATH does not have the bin directory. Like the
+      // core: the line is added unless the request says no.
+      const offer = { dir: "/Users/dev/.local/bin", file: "/Users/dev/.zshrc", line: 'export PATH="$HOME/.local/bin:$PATH"', add: request.path ?? true };
+      const links = [{ at: "/Users/dev/.local/bin/jq", file: "jq" }];
+      const download: Step = { kind: "direct", repo: "jqlang/jq", tag: "jq-{version}", asset: "jq-macos-arm64", checksum: "sha256sum.txt", dir: "/Users/dev/.local/share/toolup/tools/jq", links };
+      const steps: Step[] = offer.add ? [download, { kind: "path", file: offer.file, line: offer.line }] : [download];
+      return planned("direct", steps, [], null, offer);
+    }
     return refused({ reason: "already-installed" });
   }
   const found = from.tools.find((tool) => tool.id === request.tool)?.instances[request.instance ?? -1];
@@ -277,7 +289,7 @@ function past(number: number, tool: string, status: Status, ended: number): Past
 }
 
 /** The app over stand-ins for the core, and what the app asked the core to do. */
-function launch(options: { locale?: string; scan?: Stub; check?: Stub; slow?: boolean; lines?: number; history?: Past[] } = {}) {
+function launch(options: { locale?: string; scan?: Stub; check?: Stub; slow?: boolean; lines?: number; history?: Past[]; catalog?: Tool[] } = {}) {
   const log: TaskEvent[] = [];
   const started: Request[] = [];
   const cancelled: number[] = [];
@@ -298,7 +310,7 @@ function launch(options: { locale?: string; scan?: Stub; check?: Stub; slow?: bo
     })),
   });
   const core = {
-    "Toolup.catalog": JSON.stringify(catalog),
+    "Toolup.catalog": JSON.stringify(options.catalog ?? catalog),
     "Toolup.scan":
       options.scan ??
       (() => {
@@ -829,4 +841,54 @@ test("a skipped version and a pinned installation are not among the updates", as
   await chinese.waitUntil(() => chinese.shows("id:unpin-0"));
   expect(chinese.texts()).toContain("15.1.0  ·  Homebrew  ·  生效  ·  已固定，新版本 16.0.0");
   expect(chinese.texts()).toContain("取消固定");
+});
+
+test("an official binary says what Toolup downloads and where it goes, and asks before it changes PATH", async () => {
+  const direct = (id: string): Tool => ({
+    ...homebrew(id, id, `The tool ${id}.`),
+    recipes: [{ ...homebrew(id, id, "").recipes[0], method: { source: "direct" } }],
+  });
+  const { app: opening, started } = launch({ catalog: [...catalog, direct("jq"), direct("bat")] });
+  const app = await opening;
+  await app.press("Not installed 4");
+  expect(rows(app, "available")).toContain("jq Official binary The tool jq.");
+
+  // Something else has the place of the command: no install, and the reason.
+  await app.press("text:bat");
+  await app.waitUntil(() => app.shows("~/.local/bin/bat is in the way: Toolup did not put it there. Move it away first."));
+  expect(app.shows("id:install")).toBe(false);
+
+  await app.press("text:jq");
+  await app.waitUntil(() => app.shows("id:install"));
+  await app.press("id:install");
+  const texts = app.texts();
+  expect(texts).toContain("Install jq?");
+  expect(texts).toContain("Toolup does these steps itself, with the files of the tool's own releases:");
+  expect(texts).toContain("download https://github.com/jqlang/jq/releases/download/jq-<latest version>/jq-macos-arm64");
+  expect(texts).toContain("compare its SHA-256 with sha256sum.txt");
+  expect(texts).toContain("unpack into ~/.local/share/toolup/tools/jq");
+  expect(texts).toContain("link ~/.local/bin/jq");
+  // The line for PATH is the user's to take or leave. It is taken until the user says no.
+  expect(texts).toContain("Add ~/.local/bin to PATH");
+  expect(texts).toContain("PATH does not have ~/.local/bin, so a shell does not find the command there. Toolup adds this line to ~/.zshrc, once:");
+  expect(texts).toContain('export PATH="$HOME/.local/bin:$PATH"');
+  expect(String(app.accessibility("id:confirm-path")!.checked)).toBe("true");
+  expect(texts).toContain("A new terminal has the directory on PATH.");
+
+  await app.press("id:confirm-path");
+  expect(String(app.accessibility("id:confirm-path")!.checked)).toBe("false");
+  expect(app.texts()).toContain("Toolup leaves the file as it is, and does not ask again. Add the directory to PATH yourself.");
+  await app.press("Run");
+  await app.waitUntil(() => app.shows("Install jq: Succeeded"));
+  expect(started).toEqual([{ action: "install", tool: "jq", path: false }]);
+
+  // The next box starts from the plan again, and a yes goes to the core as a yes.
+  await app.press("Not installed 4");
+  await app.press("text:jq");
+  await app.waitUntil(() => app.shows("id:install"));
+  await app.press("id:install");
+  expect(String(app.accessibility("id:confirm-path")!.checked)).toBe("true");
+  await app.press("Run");
+  await app.waitUntil(() => started.length === 2);
+  expect(started[1]).toEqual({ action: "install", tool: "jq", path: true });
 });
