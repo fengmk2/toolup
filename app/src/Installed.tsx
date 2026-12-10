@@ -205,9 +205,11 @@ export function Installed() {
     void tasks.run(current, asked.offers.map(answered));
   }
 
-  const tab = (name: ViewName, label: string) => (
+  // `label` is read inside the tab: a scan that changes a count changes the tab's text and keeps
+  // its view, so a press on its way to the tab when the scan ends still lands.
+  const tab = (name: ViewName, label: () => string) => (
     <Tab selected={view() === name} onPress={() => view.set(name)} class="px-3 py-1">
-      <Text class="text-foreground" style={{ fontWeight: view() === name ? "700" : "400" }}>{label}</Text>
+      <Text class="text-foreground" style={{ fontWeight: view() === name ? "700" : "400" }}>{label()}</Text>
     </Tab>
   );
   const empty = () => <Text class="text-muted-foreground">{scanned() ? t("installed.empty") : ""}</Text>;
@@ -237,14 +239,14 @@ export function Installed() {
 
         <View style={{ flexDirection: "row", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
           <Tabs orientation="horizontal" accessibilityLabel={t("installed.views")} class="flex-row" style={{ gap: 4, flexWrap: "wrap" }}>
-            {tab("all", t("view.all", { count: tools().length }))}
-            {tab("updates", t("view.updates", { count: views().updates.length }))}
-            {tab("other_source", t("view.other_source", { count: views().other_source.length }))}
-            {tab("diagnostics", t("view.diagnostics", { count: found().length }))}
-            {tab("available", t("view.available", { count: available().length }))}
-            {tab("outside", t("view.outside", { count: others().length }))}
-            {tab("tasks", tasks.active().length > 0 ? t("view.tasks", { count: tasks.active().length }) : t("view.tasks_idle"))}
-            {tab("settings", t("view.settings"))}
+            {tab("all", () => t("view.all", { count: tools().length }))}
+            {tab("updates", () => t("view.updates", { count: views().updates.length }))}
+            {tab("other_source", () => t("view.other_source", { count: views().other_source.length }))}
+            {tab("diagnostics", () => t("view.diagnostics", { count: found().length }))}
+            {tab("available", () => t("view.available", { count: available().length }))}
+            {tab("outside", () => t("view.outside", { count: others().length }))}
+            {tab("tasks", () => (tasks.active().length > 0 ? t("view.tasks", { count: tasks.active().length }) : t("view.tasks_idle")))}
+            {tab("settings", () => t("view.settings"))}
           </Tabs>
           {view() !== "tasks" && view() !== "settings" && (
             <Input
