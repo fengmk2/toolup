@@ -95,9 +95,10 @@ jobs:
 
       # The catalog's checks are among these. The tests that build a machine out of shell
       # scripts (`brew`, `npm`, `sh`, the tools) run on macOS and Linux. On Windows the unit
-      # tests and the tests of the catalog's delivery run.
+      # tests and the tests of the catalog's delivery run. A failure in one file of tests does
+      # not keep the others from running.
       - name: Tests
-        run: cargo test -p toolup-core --locked
+        run: cargo test -p toolup-core --locked --no-fail-fast
 
       # The scan as the app runs it, on a machine no test built. It reads and changes nothing.
       - name: Scan the runner
