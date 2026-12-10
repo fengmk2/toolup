@@ -7,5 +7,68 @@
     "toolup-native": {
       "path": "ext/toolup-native"
     }
+  },
+  "theme": {
+    "cssVars": {
+      "theme": {
+        "radius": "5px"
+      },
+      "light": {
+        "background": "#F4F5F6",
+        "foreground": "#1B1F24",
+        "card": "#FFFFFF",
+        "card-foreground": "#1B1F24",
+        "popover": "#FFFFFF",
+        "popover-foreground": "#1B1F24",
+        "primary": "#FFC629",
+        "primary-foreground": "#3A2A00",
+        "secondary": "#E6E9EC",
+        "secondary-foreground": "#1B1F24",
+        "muted": "#E6E9EC",
+        "muted-foreground": "#5E6873",
+        "accent": "#DCE1E6",
+        "accent-foreground": "#1B1F24",
+        "destructive": "#B5362A",
+        "border": "#D3D8DD",
+        "input": "#C3C9CF",
+        "ring": "#9A7400",
+        "sidebar": "#E6E9EC",
+        "sidebar-foreground": "#1B1F24",
+        "sidebar-primary": "#FFC629",
+        "sidebar-primary-foreground": "#3A2A00",
+        "sidebar-accent": "#D0D6DC",
+        "sidebar-accent-foreground": "#1B1F24",
+        "sidebar-border": "#D3D8DD",
+        "sidebar-ring": "#9A7400"
+      },
+      "dark": {
+        "background": "#1E2329",
+        "foreground": "#E7EAED",
+        "card": "#252B32",
+        "card-foreground": "#E7EAED",
+        "popover": "#252B32",
+        "popover-foreground": "#E7EAED",
+        "primary": "#FFC629",
+        "primary-foreground": "#2B1F00",
+        "secondary": "#2C343D",
+        "secondary-foreground": "#E7EAED",
+        "muted": "#2C343D",
+        "muted-foreground": "#97A1AC",
+        "accent": "#2F3842",
+        "accent-foreground": "#E7EAED",
+        "destructive": "#F0786A",
+        "border": "#323A43",
+        "input": "#3D4651",
+        "ring": "#FFC629",
+        "sidebar": "#171B20",
+        "sidebar-foreground": "#E7EAED",
+        "sidebar-primary": "#FFC629",
+        "sidebar-primary-foreground": "#2B1F00",
+        "sidebar-accent": "#2A323B",
+        "sidebar-accent-foreground": "#E7EAED",
+        "sidebar-border": "#2A3139",
+        "sidebar-ring": "#FFC629"
+      }
+    }
   }
 }

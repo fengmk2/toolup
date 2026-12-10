@@ -7,7 +7,8 @@ import { platform, Scroll, signal, Text, View } from "nsh";
 import { Button, Checkbox, Dialog } from "nsh/base";
 import { t } from "nsh/i18n";
 import type { Offer, Source, Step } from "./core";
-import { buttonClass, short, shortLine, sourceName } from "./text";
+import { mark } from "./Check";
+import { buttonClass, mono, primaryButtonClass, primaryTextClass, short, shortLine, sourceName } from "./text";
 
 export type Ask = { title: string; offers: Offer[] };
 
@@ -91,9 +92,6 @@ export function Confirm(props: { ask: Ask | null; home: string; onConfirm: (path
     if (offers.length > 0 && offers.every(downloads)) return t("confirm.direct_lead");
     return deletes() ? t("confirm.runs_and_deletes") : t("confirm.runs");
   };
-  // A terminal draws the box of a checkbox itself. A window shows this mark.
-  const mark = () => (addsPath() ? "☑" : "☐");
-
   return (
     <Dialog
       open={props.ask !== null}
@@ -106,21 +104,24 @@ export function Confirm(props: { ask: Ask | null; home: string; onConfirm: (path
       onOpenChange={(event) => {
         if (!event.open) close(false);
       }}
-      class="bg-background border border-border rounded-md"
+      class="bg-card border border-border rounded-md"
       // In a terminal 16 points are one row and two columns.
-      style={{ margin: "auto", width: terminal ? "90%" : 560, maxHeight: "80%", padding: 16, gap: terminal ? 0 : 12 }}
+      style={{ margin: "auto", width: terminal ? "90%" : 600, maxHeight: "80%", padding: terminal ? 16 : 20, gap: terminal ? 0 : 12 }}
     >
-      <Text class="text-foreground" style={{ fontSize: 16, fontWeight: "700" }}>{props.ask?.title ?? ""}</Text>
+      <Text class="text-foreground" style={{ fontSize: 17, fontWeight: "700" }}>{props.ask?.title ?? ""}</Text>
       <Text class="text-muted-foreground">{lead()}</Text>
       {proxy() ? <Text class="text-muted-foreground">{t("confirm.proxy", { proxy: proxy()! })}</Text> : null}
       <Scroll style={{ flexShrink: 1 }}>
         <View style={{ gap: terminal ? 0 : 8 }}>
           {sections().map((section) => (
-            <View style={{ gap: 0 }}>
-              <Text class="text-foreground" style={{ fontWeight: "700" }}>{section.heading}</Text>
-              {section.lines.map((line) => (
-                <Text class="text-foreground" style={{ userSelect: "text" }}>{line}</Text>
-              ))}
+            <View style={{ gap: terminal ? 0 : 4 }}>
+              <Text class="text-foreground" style={{ fontWeight: "600" }}>{section.heading}</Text>
+              {/* What runs, word for word: the lines a user may check against the tool's own documentation. */}
+              <View class={terminal ? "" : "bg-background border border-border rounded-md"} style={{ padding: terminal ? 0 : 10, gap: terminal ? 0 : 2 }}>
+                {section.lines.map((line) => (
+                  <Text class="text-foreground" style={{ ...mono, fontSize: 12, userSelect: "text" }}>{line}</Text>
+                ))}
+              </View>
             </View>
           ))}
           {migration() ? <Text class="text-muted-foreground">{t("confirm.migrate_data")}</Text> : null}
@@ -131,16 +132,16 @@ export function Confirm(props: { ask: Ask | null; home: string; onConfirm: (path
                 onChange={(event) => answered.set(event.checked)}
                 testID="confirm-path"
                 style={{ flexDirection: "row", gap: 8 }}
-                indicator={<Text class="text-foreground">{mark()}</Text>}
+                indicator={mark(addsPath())}
               >
-                <Text class="text-foreground" style={{ fontWeight: "700" }}>
+                <Text class="text-foreground" style={{ fontWeight: "600" }}>
                   {t("confirm.path", { dir: short(pathLine()!.dir, props.home) })}
                 </Text>
               </Checkbox>
               <Text class="text-muted-foreground">
                 {t("confirm.path_why", { dir: short(pathLine()!.dir, props.home), file: short(pathLine()!.file, props.home) })}
               </Text>
-              <Text class="text-foreground" style={{ userSelect: "text" }}>{pathLine()!.line}</Text>
+              <Text class="text-foreground" style={{ ...mono, fontSize: 12, userSelect: "text" }}>{pathLine()!.line}</Text>
               <Text class="text-muted-foreground">{t(addsPath() ? "confirm.path_after" : "confirm.path_without")}</Text>
             </View>
           ) : null}
@@ -150,8 +151,8 @@ export function Confirm(props: { ask: Ask | null; home: string; onConfirm: (path
         <Button onPress={() => close(false)} class={buttonClass} testID="confirm-cancel">
           <Text class="text-foreground">{t("confirm.cancel")}</Text>
         </Button>
-        <Button onPress={() => close(true)} class={`${buttonClass} bg-primary`} testID="confirm-run">
-          <Text class="text-primary-foreground" style={{ fontWeight: "700" }}>{t("confirm.run")}</Text>
+        <Button onPress={() => close(true)} class={primaryButtonClass} testID="confirm-run">
+          <Text class={primaryTextClass} style={{ fontWeight: "700" }}>{t("confirm.run")}</Text>
         </Button>
       </View>
     </Dialog>

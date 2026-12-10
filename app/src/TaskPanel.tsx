@@ -10,7 +10,7 @@ import { again } from "./core";
 import type { Report } from "./core";
 import { isOver } from "./tasks";
 import type { Tasks } from "./tasks";
-import { buttonClass, short, shortLine, sourceName, statusName, tableClasses, when } from "./text";
+import { buttonClass, mono, ROW, short, shortLine, sourceName, statusName, tableClasses, tableStyle, when } from "./text";
 
 const terminal = platform.idiom === "terminal";
 /** The interface draws the end of a long output: a package manager may print thousands of lines. */
@@ -56,17 +56,19 @@ export function TaskPanel(props: { tasks: Tasks; home: string; report: Report | 
   });
 
   return (
-    <View class="flex-1" style={{ flexDirection: terminal ? "column" : "row", gap: terminal ? 0 : 12 }}>
+    // The tasks over the selected one's output: a line of a command's output is long.
+    <View class="flex-1" style={{ gap: terminal ? 0 : 12 }}>
       <DataTable
         columns={[
-          { key: "tool", title: t("column.tool"), width: 132, grow: 1 },
+          { key: "tool", title: t("column.tool"), width: 132, grow: 1, cellClass: "font-semibold" },
           { key: "action", title: t("column.action"), width: 96 },
-          { key: "source", title: t("column.source"), width: 128 },
+          { key: "source", title: t("column.source"), width: 128, cellClass: "text-muted-foreground" },
           { key: "status", title: t("column.status"), width: 104 },
-          { key: "ended", title: t("column.ended"), width: 144 },
+          { key: "ended", title: t("column.ended"), width: 144, cellClass: "text-muted-foreground" },
         ]}
         data={rows()}
         classes={tableClasses}
+        rowHeight={ROW}
         columnSelectable={false}
         selection={task() ? { row: list().indexOf(task()!) } : null}
         onSelectionChange={(event) => {
@@ -76,13 +78,13 @@ export function TaskPanel(props: { tasks: Tasks; home: string; report: Report | 
         testID="tasks"
         accessibilityLabel={t("tasks.title")}
         empty={<Text class="text-muted-foreground">{t("tasks.empty")}</Text>}
-        style={{ flex: 1 }}
+        style={tableStyle}
       />
-      <View class="rounded-md border border-border" style={{ flex: terminal ? (some() ? 2 : undefined) : 2, padding: 12, gap: terminal ? 0 : 8 }}>
+      <View class={terminal ? "rounded-md border border-border" : "rounded-md border border-border bg-card"} style={{ flex: some() ? 2 : undefined, padding: terminal ? 12 : 14, gap: terminal ? 0 : 8 }}>
         {some() ? (
           <>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
-              <Text class="text-foreground" style={{ flex: 1, fontWeight: "700", numberOfLines: 1 }}>
+              <Text class="text-foreground" style={{ flex: 1, fontSize: 15, fontWeight: "600", numberOfLines: 1 }}>
                 {t("tasks.heading", { action: t(`action.${task()!.plan.action}`), tool: task()!.plan.name, status: statusName(task()!.status) })}
               </Text>
               {!isOver(task()!.status) && task()!.id !== null && (
@@ -109,11 +111,14 @@ export function TaskPanel(props: { tasks: Tasks; home: string; report: Report | 
                 {t("tasks.file", { path: short(task()!.file!, props.home) })}
               </Text>
             ) : null}
-            <Scroll ref={(node) => (log = node)} style={{ flex: 1 }}>
-              <Text class="text-foreground" testID="task-output" style={{ userSelect: "text" }}>
-                {output() || (task()!.status === "queued" ? t("tasks.waiting") : "")}
-              </Text>
-            </Scroll>
+            {/* The output in its own frame: a long one starts above the frame's edge. */}
+            <View class={terminal ? "" : "bg-background border border-border rounded-md"} style={{ flex: 1, padding: terminal ? 0 : 10 }}>
+              <Scroll ref={(node) => (log = node)} style={{ flex: 1 }}>
+                <Text class="text-foreground" testID="task-output" style={{ ...mono, fontSize: 12, userSelect: "text" }}>
+                  {output() || (task()!.status === "queued" ? t("tasks.waiting") : "")}
+                </Text>
+              </Scroll>
+            </View>
           </>
         ) : (
           <Text class="text-muted-foreground">{t("tasks.none")}</Text>

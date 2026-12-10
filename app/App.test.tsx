@@ -509,15 +509,21 @@ function rows(app: App, table: string): string[] {
   return app.accessibility(`id:${table}`)!.children!.map((row) => row.name ?? "").slice(0, -1);
 }
 
+/** The line under `version` in the inspector: whose installation it is, and how it stands. */
+function standing(texts: string[], version: string): string {
+  // The inspector comes after the table, which may say the version too.
+  return texts[texts.lastIndexOf(version) + 1];
+}
+
 test("lists one row per tool, with the installation PATH resolves to", async () => {
   const app = await launch().app;
   await app.waitUntil(() => app.shows("Updates 3"));
   expect(app.texts()).toContain("4 tools, 5 installations, scanned in 0.7 s");
   const table = rows(app, "tools");
-  expect(table).toContain("Node.js 26.15.0  vp Read-only, +1 more ~/.local/share/vite-plus/bin/node");
-  expect(table).toContain("pnpm 10.27.0 12.28.0 Official script  ~/Library/pnpm/pnpm");
-  expect(table).toContain("ripgrep 15.1.0 16.0.0 Homebrew  /opt/homebrew/bin/rg");
-  expect(table).toContain("uv 0.9.8 0.13.13 Homebrew Other source /opt/homebrew/bin/uv");
+  expect(table).toContain("Node.js 2 copies 26.15.0 vp, read-only");
+  expect(table).toContain("pnpm 10.27.0 → 12.28.0 Official script");
+  expect(table).toContain("ripgrep 15.1.0 → 16.0.0 Homebrew");
+  expect(table).toContain("uv 0.9.8 → 0.13.13 Homebrew, other source");
 });
 
 test("narrows the table by view and by name", async () => {
@@ -550,15 +556,17 @@ test("shows every installation of the selected tool and the catalog's install me
   await app.press("text:Node.js");
   let texts = app.texts();
   expect(texts).toContain("A JavaScript runtime.");
-  expect(texts).toContain("26.15.0  ·  vp  ·  on PATH  ·  Read-only");
-  // No "Other source" mark: the catalog has no install method for Node.js to differ from.
-  expect(texts).toContain("24.13.0  ·  Homebrew  ·  not on PATH");
+  expect(standing(texts, "26.15.0")).toBe("vp, on PATH, read-only");
+  expect(texts).toContain("~/.local/share/vite-plus/bin/node");
+  // No "other source" mark: the catalog has no install method for Node.js to differ from.
+  expect(standing(texts, "24.13.0")).toBe("Homebrew, not on PATH, up to date");
   expect(texts).toContain("node@24");
   expect(texts).toContain("Toolup has no install method for this tool on this platform yet.");
 
-  await app.press("text:0.9.8");
+  await app.press("text:0.9.8 → 0.13.13");
   texts = app.texts();
-  expect(texts).toContain("0.9.8  ·  Homebrew  ·  on PATH  ·  Other source");
+  expect(standing(texts, "0.9.8 → 0.13.13")).toBe("Homebrew, on PATH, other source");
+  expect(texts).toContain("/opt/homebrew/bin/uv");
   expect(texts).toContain("Toolup's install method here: Official script");
   expect(texts).toContain("The official documentation lists this script first.");
 });
@@ -567,11 +575,12 @@ test("shows Chinese to a user whose language is Chinese", async () => {
   const app = await launch({ locale: "zh-Hans-CN" }).app;
   await app.waitUntil(() => app.shows("可更新 3"));
   const texts = app.texts();
-  expect(texts).toContain("已安装 4");
+  expect(app.shows("已安装 4")).toBe(true);
   expect(texts).toContain("4 个工具，5 个安装实例，扫描用时 0.7 秒");
-  expect(texts).toContain("非推荐渠道 1");
-  expect(texts).toContain("最新版本");
-  await app.press("text:0.9.8");
+  expect(app.shows("非推荐渠道 1")).toBe(true);
+  expect(texts).toContain("渠道");
+  expect(rows(app, "tools")).toContain("Node.js 2 份 26.15.0 vp，只读");
+  await app.press("text:0.9.8 → 0.13.13");
   expect(app.texts()).toContain("Toolup 在本平台的装法：官方脚本");
   expect(app.texts()).toContain("官方文档把这个脚本列在第一位。");
   await app.waitUntil(() => app.shows("更新到 0.13.13"));
@@ -595,9 +604,9 @@ test("the Updates view lists what each source has newer, and says what it could 
   const app = await launch().app;
   await app.press("Updates 3");
   expect(rows(app, "tools")).toEqual([
-    "pnpm 10.27.0 12.28.0 Official script  ~/Library/pnpm/pnpm",
-    "ripgrep 15.1.0 16.0.0 Homebrew  /opt/homebrew/bin/rg",
-    "uv 0.9.8 0.13.13 Homebrew Other source /opt/homebrew/bin/uv",
+    "pnpm 10.27.0 → 12.28.0 Official script",
+    "ripgrep 15.1.0 → 16.0.0 Homebrew",
+    "uv 0.9.8 → 0.13.13 Homebrew, other source",
   ]);
 
   const failing = await launch({
@@ -625,7 +634,7 @@ test("offers the actions the core plans, per installation", async () => {
   // uv is installed from another source. It updates and uninstalls through that source, and a
   // switch to the catalog's own method is one press away. A switch takes the old installation
   // away, so there is no plain install beside it.
-  await app.press("text:0.9.8");
+  await app.press("text:0.9.8 → 0.13.13");
   await app.waitUntil(() => app.shows("Switch to the recommended method"));
   expect(app.shows("Update to 0.13.13")).toBe(true);
   expect(app.shows("id:uninstall-0")).toBe(true);
@@ -770,7 +779,7 @@ test("an installation its source holds in place says so, and is not among the up
   };
   const app = await launch({ scan: () => JSON.stringify({ ...report, tools: [bacon, ...report.tools] }) }).app;
   await app.waitUntil(() => app.shows("Updates 3"));
-  expect(rows(app, "tools")[0]).toBe("bacon 3.20.1 Held cargo  ~/.cargo/bin/bacon");
+  expect(rows(app, "tools")[0]).toBe("bacon 3.20.1 held cargo");
   await app.press("Updates 3");
   expect(rows(app, "tools").map((row) => row.split(" ")[0])).toEqual(["pnpm", "ripgrep", "uv"]);
 });
@@ -778,7 +787,7 @@ test("an installation its source holds in place says so, and is not among the up
 test("a switch to the recommended method says what it installs, what it uninstalls and what stays", async () => {
   const { app: opening, started } = launch();
   const app = await opening;
-  await app.press("text:0.9.8");
+  await app.press("text:0.9.8 → 0.13.13");
   await app.waitUntil(() => app.shows("id:migrate-0"));
   await app.press("id:migrate-0");
   await app.waitUntil(() => app.shows("id:confirm-run"));
@@ -809,7 +818,7 @@ test("a switch names the installation Toolup cannot remove", async () => {
       : { ...tool, instances: [{ ...tool.instances[0], source: "unknown" as const, package: null, path: "/Users/dev/tools/uv", standing: "read-only" as const }] },
   );
   const app = await launch({ scan: () => JSON.stringify({ ...report, tools: unknown }), locale: "zh-CN" }).app;
-  await app.press("text:0.9.8");
+  await app.press("text:0.9.8 → 0.13.13");
   await app.waitUntil(() => app.shows("id:migrate-0"));
   expect(app.shows("id:uninstall-0")).toBe(false);
   await app.press("id:migrate-0");
@@ -879,16 +888,19 @@ test("lists the tasks of earlier runs, keeps an unanswered failure at the top, a
 test("the detail of a tool lists its latest tasks, and one opens in the Tasks view", async () => {
   const more = [past(0, "uv", "succeeded", NOW - 5 * DAY), past(9, "uv", "cancelled", NOW - 4 * DAY), ...earlier];
   const app = await launch({ history: more }).app;
-  await app.press("text:0.9.8");
+  await app.press("text:0.9.8 → 0.13.13");
   await app.waitUntil(() => app.shows("id:recent-0"));
   const texts = app.texts();
   const from = texts.indexOf("Latest tasks");
   // The newest three of uv's four.
-  expect(texts.slice(from, from + 4)).toEqual([
+  expect(texts.slice(from, from + 7)).toEqual([
     "Latest tasks",
-    `${when(NOW - DAY)}  ·  Update  ·  Succeeded`,
-    `${when(NOW - 3 * DAY)}  ·  Update  ·  Failed`,
-    `${when(NOW - 4 * DAY)}  ·  Update  ·  Cancelled`,
+    when(NOW - DAY),
+    "Update: Succeeded",
+    when(NOW - 3 * DAY),
+    "Update: Failed",
+    when(NOW - 4 * DAY),
+    "Update: Cancelled",
   ]);
   expect(app.shows("id:recent-3")).toBe(false);
 
@@ -898,7 +910,7 @@ test("the detail of a tool lists its latest tasks, and one opens in the Tasks vi
 
   // A tool without tasks has no such list.
   const fresh = await launch().app;
-  await fresh.press("text:0.9.8");
+  await fresh.press("text:0.9.8 → 0.13.13");
   await fresh.waitUntil(() => fresh.shows("id:uninstall-0"));
   expect(fresh.shows("Latest tasks")).toBe(false);
 });
@@ -915,8 +927,8 @@ test("a skipped version and a pinned installation are not among the updates", as
   // Skip the version Homebrew offers.
   await app.press("id:skip-0");
   await app.waitUntil(() => app.shows("Updates 2"));
-  expect(rows(app, "tools")).toContain("ripgrep 15.1.0 16.0.0 skipped Homebrew  /opt/homebrew/bin/rg");
-  expect(app.texts()).toContain("15.1.0  ·  Homebrew  ·  on PATH  ·  skipping 16.0.0");
+  expect(rows(app, "tools")).toContain("ripgrep 15.1.0 16.0.0 skipped Homebrew");
+  expect(standing(app.texts(), "15.1.0")).toBe("Homebrew, on PATH, skipping 16.0.0");
   expect(app.shows("id:update-0")).toBe(false);
   expect(app.shows("id:uninstall-0")).toBe(true);
   // One rule at a time: the pin comes back when the skip is gone.
@@ -934,8 +946,8 @@ test("a skipped version and a pinned installation are not among the updates", as
   // Pin it at the version it has.
   await app.press("id:pin-0");
   await app.waitUntil(() => app.shows("Updates 2"));
-  expect(rows(app, "tools")).toContain("ripgrep 15.1.0 Pinned Homebrew  /opt/homebrew/bin/rg");
-  expect(app.texts()).toContain("15.1.0  ·  Homebrew  ·  on PATH  ·  pinned, 16.0.0 is out");
+  expect(rows(app, "tools")).toContain("ripgrep 15.1.0 pinned Homebrew");
+  expect(standing(app.texts(), "15.1.0")).toBe("Homebrew, on PATH, pinned, 16.0.0 is out");
   expect(app.shows("id:unpin-0")).toBe(true);
   expect(ruled).toEqual([
     { tool: "ripgrep", instance: 0, rule: "skip" },
@@ -964,7 +976,7 @@ test("a skipped version and a pinned installation are not among the updates", as
   expect(chinese.texts()).toContain("忽略 16.0.0");
   await chinese.press("id:pin-0");
   await chinese.waitUntil(() => chinese.shows("id:unpin-0"));
-  expect(chinese.texts()).toContain("15.1.0  ·  Homebrew  ·  生效  ·  已固定，新版本 16.0.0");
+  expect(standing(chinese.texts(), "15.1.0")).toBe("Homebrew，生效，已固定，新版本 16.0.0");
   expect(chinese.texts()).toContain("取消固定");
 });
 
@@ -1166,7 +1178,7 @@ test("a scan that ends keeps the tabs, so a press on its way to one lands", asyn
   // The pointer picked the tab, and the scan ended before the press arrived.
   const tab = viewNamed(app, "Diagnostics 1");
   await app.press("id:rescan");
-  expect(app.texts()).toContain("Diagnostics 0");
+  expect(app.shows("Diagnostics 0")).toBe(true);
   await app.press(`view:${tab}`);
   expect(app.texts()).toContain("No finding: no tool is installed more than once.");
 });
@@ -1182,8 +1194,8 @@ test("the Diagnostics view lists a tool installed more than once, and says which
   const texts = app.texts();
   expect(texts).toContain("Node.js is installed 2 times. The command node runs 26.15.0 from vp.");
   expect(texts).toContain("The other installations take disk space, and their sources still update them. Uninstall the ones you do not use.");
-  expect(texts).toContain("26.15.0  ·  vp  ·  on PATH  ·  Read-only");
-  expect(texts).toContain("24.13.0  ·  Homebrew  ·  not on PATH");
+  expect(standing(texts, "26.15.0")).toBe("vp, on PATH, read-only");
+  expect(standing(texts, "24.13.0")).toBe("Homebrew, not on PATH, up to date");
   // Neither is newer than the one the command runs.
   expect(texts.some((text) => text.includes("newer than the one on PATH"))).toBe(false);
 
@@ -1216,8 +1228,8 @@ test("the Diagnostics view puts a command that runs an older version first", asy
   const texts = app.texts();
   expect(texts).toContain("The command rg runs 14.1.0 from cargo, the first on PATH. Homebrew has 15.1.0.");
   expect(texts).toContain("To run the newer one, update or uninstall the cargo installation, or put the newer one's directory earlier on PATH.");
-  expect(texts).toContain("14.1.0  ·  cargo  ·  on PATH  ·  Other source");
-  expect(texts).toContain("15.1.0  ·  Homebrew  ·  shadowed  ·  newer than the one on PATH");
+  expect(standing(texts, "14.1.0 → 16.0.0")).toBe("cargo, on PATH, other source");
+  expect(standing(texts, "15.1.0 → 16.0.0")).toBe("Homebrew, shadowed, newer than the one on PATH");
 
   // The search narrows the findings by the tool's name.
   await app.type("text:Search by name", "node");

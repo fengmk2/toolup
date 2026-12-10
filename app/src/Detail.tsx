@@ -1,14 +1,19 @@
-// The panel beside the table: where the selected tool is installed, what the scan found wrong
-// with its installations, what Toolup can do with each, how Toolup installs the tool here, and
-// the tool's latest tasks.
-import { resource, Text, View } from "nsh";
+// The inspector of the selected tool: each of its installations with its version, where it is
+// and what Toolup can do with it, what the scan found wrong with them, how Toolup installs the
+// tool here, and the tool's latest tasks. Beside the table in a window, under it in a terminal.
+import { platform, resource, Text, View } from "nsh";
 import { Button, Link } from "nsh/base";
 import { t } from "nsh/i18n";
 import type { Ask } from "./Confirm";
-import { offer, plan, updatable } from "./core";
+import { leading, offer, plan, updatable } from "./core";
 import type { Choice, Finding, Instance, Offer, Recipe, Refusal, Scan, Source, Tool, ToolReport } from "./core";
 import type { Task } from "./tasks";
-import { buttonClass, findingText, local, note, short, sourceName, statusName, when } from "./text";
+import { buttonClass, findingText, idleButtonClass, linkClass, local, mono, note, primaryButtonClass, primaryTextClass, short, sourceName, statusName, when } from "./text";
+import { figures, Lane, target } from "./Version";
+
+const terminal = platform.idiom === "terminal";
+// A part of the inspector under the one before it: a hairline apart in a window.
+const part = terminal ? {} : { borderTopWidth: 1, paddingTop: 14 };
 
 /** How many of the tool's tasks the panel lists. The Tasks view has all of them. */
 const RECENT = 3;
@@ -95,88 +100,135 @@ export function Detail(props: {
       <Text class="text-foreground">{label}</Text>
     </Button>
   );
-  const recentText = (task: Task) =>
-    [task.ended === null ? "" : when(task.ended), t(`action.${task.plan.action}`), statusName(task.status)].filter(Boolean).join("  ·  ");
   // A switch installs the catalog's way and takes the old installation away. Where one is offered,
   // a plain install beside the old installation is not.
   const switches = () => current()?.instances.some((offered) => offered.migrate) ?? false;
-  const act = (key: "install" | "update" | "uninstall" | "migrate", label: string, offered: Offer | null | undefined, testID: string) =>
+  // `primary`: what the inspector is for, on the accent. One per installation at most.
+  const act = (
+    key: "install" | "update" | "uninstall" | "migrate",
+    label: string,
+    offered: Offer | null | undefined,
+    testID: string,
+    primary = false,
+  ) =>
     offered && (
       <Button
         onPress={() => props.onAsk({ title: t(`confirm.${key}`, { tool: name() }), offers: [offered] })}
         disabled={props.busy}
-        class={buttonClass}
+        class={primary ? (props.busy ? idleButtonClass : primaryButtonClass) : buttonClass}
         testID={testID}
       >
-        <Text class={props.busy ? "text-muted-foreground" : "text-foreground"}>{label}</Text>
+        <Text
+          class={props.busy ? "text-muted-foreground" : primary ? primaryTextClass : "text-foreground"}
+          style={{ fontWeight: primary ? "700" : "400" }}
+        >
+          {label}
+        </Text>
       </Button>
     );
+  // Whose installation it is and how it stands, after the version: `Homebrew, on PATH, pinned`.
+  const standing = (instance: Instance, index: number) =>
+    [
+      sourceName(instance),
+      where(instance),
+      newer(index),
+      props.tool ? note(props.tool, instance) : "",
+      instance.held ? t("latest.held") : ruled(instance),
+      instance.latest && !instance.outdated && !instance.held && !instance.rule ? t("latest.current") : "",
+    ]
+      .filter(Boolean)
+      .join(t("note.separator"));
+  const quiet = (instance: Instance, index: number) =>
+    Boolean((rules(instance) && (instance.rule || instance.version)) || current()?.instances[index]?.uninstall || current()?.instances[index]?.migrate);
 
   return (
-    <View style={{ gap: 8 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
-        <Text class="text-foreground" style={{ fontSize: 16, fontWeight: "700" }}>{name()}</Text>
-        {props.entry && (
-          <Link href={props.entry.homepage}>
-            <Text class="text-primary underline">{t("detail.homepage")}</Text>
-          </Link>
-        )}
+    <View style={{ gap: terminal ? 8 : 14 }}>
+      <View style={{ gap: terminal ? 0 : 4 }}>
+        <View style={{ flexDirection: "row", alignItems: "baseline", gap: 12 }}>
+          <Text class="text-foreground" style={{ flex: 1, fontSize: 20, fontWeight: "700", numberOfLines: 1 }}>{name()}</Text>
+          {props.entry && (
+            <Link href={props.entry.homepage}>
+              <Text class={linkClass}>{t("detail.homepage")}</Text>
+            </Link>
+          )}
+        </View>
+        {props.entry && <Text class="text-muted-foreground">{local(props.entry.description)}</Text>}
       </View>
-      {props.entry && <Text class="text-muted-foreground">{local(props.entry.description)}</Text>}
       {props.busy && <Text class="text-foreground">{t("detail.busy")}</Text>}
 
       {props.tool && props.finding ? (
-        <View style={{ gap: 0 }} testID="finding">
-          <Text class="text-foreground" style={{ fontWeight: "700" }}>{t(`diagnostics.${props.finding.kind}`)}</Text>
+        <View class={terminal ? "" : "bg-background border border-border rounded-md"} style={{ gap: terminal ? 0 : 4, padding: terminal ? 0 : 10 }} testID="finding">
+          <Text class="text-foreground" style={{ fontWeight: "600" }}>{t(`diagnostics.${props.finding.kind}`)}</Text>
           <Text class="text-foreground">{findingText(props.finding, props.tool, true)}</Text>
           <Text class="text-muted-foreground">{fix()}</Text>
         </View>
       ) : null}
-      {props.tool && <Text class="text-foreground" style={{ fontWeight: "700" }}>{t("detail.installations")}</Text>}
       {props.tool?.instances.map((instance, index) => (
-        <View style={{ gap: 0 }}>
-          <Text class="text-foreground" style={{ numberOfLines: 1 }}>
-            {[instance.version ?? "?", sourceName(instance), where(instance), newer(index), note(props.tool!, instance), ruled(instance)]
-              .filter(Boolean)
-              .join("  ·  ")}
-          </Text>
-          <Text class="text-muted-foreground" style={{ numberOfLines: 1, textOverflow: "ellipsis-middle", userSelect: "text" }}>
+        <View class="border-border" style={{ ...part, gap: terminal ? 0 : 6 }}>
+          <Lane
+            from={instance.version ?? "?"}
+            to={target(instance)}
+            marked={instance.standing !== "read-only"}
+            size={props.tool && instance === leading(props.tool) ? 22 : 16}
+            weight="600"
+          />
+          <Text class="text-foreground">{standing(instance, index)}</Text>
+          <Text
+            class="text-muted-foreground"
+            style={{ ...mono, fontSize: 12, numberOfLines: 1, textOverflow: "ellipsis-middle", userSelect: "text" }}
+          >
             {instance.path ? short(instance.path, props.scanned.report.home) : (instance.package ?? "")}
           </Text>
-          {(current()?.instances[index]?.update || current()?.instances[index]?.uninstall || current()?.instances[index]?.migrate) && (
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingTop: 2 }}>
-              {act("update", t("detail.update", { version: instance.latest ?? "" }), current()?.instances[index]?.update, `update-${index}`)}
+          {current()?.instances[index]?.update && (
+            <View style={{ flexDirection: "row", paddingTop: terminal ? 0 : 4 }}>
+              {act("update", t("detail.update", { version: instance.latest ?? "" }), current()?.instances[index]?.update, `update-${index}`, true)}
+            </View>
+          )}
+          {quiet(instance, index) && (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingTop: terminal ? 0 : 2 }}>
+              {rules(instance) && instance.rule?.kind === "pin" && choose("clear", t("detail.unpin"), index, `unpin-${index}`)}
+              {rules(instance) &&
+                instance.rule?.kind === "skip" &&
+                choose("clear", t("detail.unskip", { version: instance.rule.version }), index, `unskip-${index}`)}
+              {rules(instance) &&
+                !instance.rule &&
+                updatable(instance) &&
+                choose("skip", t("detail.skip", { version: instance.latest ?? "" }), index, `skip-${index}`)}
+              {rules(instance) && !instance.rule && instance.version
+                ? choose("pin", t("detail.pin", { version: instance.version }), index, `pin-${index}`)
+                : null}
               {act("uninstall", t("detail.uninstall"), current()?.instances[index]?.uninstall, `uninstall-${index}`)}
               {act("migrate", t("detail.migrate"), current()?.instances[index]?.migrate, `migrate-${index}`)}
             </View>
           )}
-          {rules(instance) && (instance.rule || instance.version) ? (
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingTop: 2 }}>
-              {instance.rule?.kind === "pin" && choose("clear", t("detail.unpin"), index, `unpin-${index}`)}
-              {instance.rule?.kind === "skip" && choose("clear", t("detail.unskip", { version: instance.rule.version }), index, `unskip-${index}`)}
-              {!instance.rule && updatable(instance) && choose("skip", t("detail.skip", { version: instance.latest ?? "" }), index, `skip-${index}`)}
-              {!instance.rule && instance.version && choose("pin", t("detail.pin", { version: instance.version }), index, `pin-${index}`)}
-            </View>
-          ) : null}
         </View>
       ))}
 
-      <RecipeNote recipe={recipe()} />
-      {current()?.install && !switches() && (
-        <View style={{ flexDirection: "row" }}>
-          {act("install", props.tool ? t("detail.install_recommended") : t("detail.install"), current()?.install, "install")}
+      <View class="border-border" style={{ ...part, gap: terminal ? 8 : 10 }}>
+        <RecipeNote recipe={recipe()} />
+        {current()?.install && !switches() && (
+          <View style={{ flexDirection: "row" }}>
+            {act("install", props.tool ? t("detail.install_recommended") : t("detail.install"), current()?.install, "install", !props.tool)}
+          </View>
+        )}
+        {refused() ? <Text class="text-foreground">{refused()}</Text> : null}
+      </View>
+
+      {props.recent.length > 0 && (
+        <View class="border-border" style={{ ...part, gap: terminal ? 0 : 4 }}>
+          <Text class="text-muted-foreground">{t("detail.recent")}</Text>
+          {props.recent.slice(0, RECENT).map((task, index) => (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+              {task.ended === null ? null : (
+                <Text class="text-muted-foreground" style={figures}>{when(task.ended)}</Text>
+              )}
+              <Button onPress={() => props.onOpenTask(task.key)} testID={`recent-${index}`}>
+                <Text class={linkClass}>{t("detail.recent_task", { action: t(`action.${task.plan.action}`), status: statusName(task.status) })}</Text>
+              </Button>
+            </View>
+          ))}
         </View>
       )}
-      {refused() ? <Text class="text-foreground">{refused()}</Text> : null}
-
-      {props.recent.length > 0 && <Text class="text-foreground" style={{ fontWeight: "700" }}>{t("detail.recent")}</Text>}
-      {props.recent.slice(0, RECENT).map((task, index) => (
-        <View style={{ flexDirection: "row" }}>
-          <Button onPress={() => props.onOpenTask(task.key)} testID={`recent-${index}`}>
-            <Text class="text-primary underline">{recentText(task)}</Text>
-          </Button>
-        </View>
-      ))}
     </View>
   );
 }
@@ -197,31 +249,35 @@ function refusedText(refusal: Refusal | null | undefined, scanned: Scan): string
 }
 
 function RecipeNote(props: { recipe: Recipe | undefined }) {
-  const source = props.recipe?.method.source;
-  if (!props.recipe || source === "unsupported") {
-    return (
-      <View style={{ gap: 0 }}>
-        <Text class="text-foreground">{t("detail.no_recipe")}</Text>
-        {props.recipe && <Text class="text-muted-foreground">{local(props.recipe.reason)}</Text>}
-        {props.recipe && <Docs href={props.recipe.docs} />}
-      </View>
-    );
-  }
-  if (props.recipe.withdrawn) {
-    return (
-      <View style={{ gap: 0 }}>
-        <Text class="text-destructive">{t("detail.withdrawn")}</Text>
-        <Text class="text-foreground">{local(props.recipe.withdrawn)}</Text>
-        <Docs href={props.recipe.docs} />
-      </View>
-    );
-  }
-  if (source === "needsnewerapp") return <Text class="text-foreground">{t("detail.newer_app")}</Text>;
+  const source = () => props.recipe?.method.source;
+  const reason = () => (props.recipe ? local(props.recipe.reason) : "");
+  const docs = () => props.recipe?.docs ?? "";
+  // Which note shows follows the recipe: a newer catalog may change it under the selected tool.
   return (
     <View style={{ gap: 0 }}>
-      <Text class="text-foreground">{t("detail.recipe", { source: t(`source.${source as Source}`) })}</Text>
-      <Text class="text-muted-foreground">{local(props.recipe.reason)}</Text>
-      <Docs href={props.recipe.docs} />
+      {!props.recipe ? (
+        <Text class="text-foreground">{t("detail.no_recipe")}</Text>
+      ) : source() === "unsupported" ? (
+        <>
+          <Text class="text-foreground">{t("detail.no_recipe")}</Text>
+          <Text class="text-muted-foreground">{reason()}</Text>
+          <Docs href={docs()} />
+        </>
+      ) : props.recipe.withdrawn ? (
+        <>
+          <Text class="text-destructive">{t("detail.withdrawn")}</Text>
+          <Text class="text-foreground">{props.recipe?.withdrawn ? local(props.recipe.withdrawn) : ""}</Text>
+          <Docs href={docs()} />
+        </>
+      ) : source() === "needsnewerapp" ? (
+        <Text class="text-foreground">{t("detail.newer_app")}</Text>
+      ) : (
+        <>
+          <Text class="text-foreground">{t("detail.recipe", { source: t(`source.${source() as Source}`) })}</Text>
+          <Text class="text-muted-foreground">{reason()}</Text>
+          <Docs href={docs()} />
+        </>
+      )}
     </View>
   );
 }
@@ -229,7 +285,7 @@ function RecipeNote(props: { recipe: Recipe | undefined }) {
 function Docs(props: { href: string }) {
   return (
     <Link href={props.href}>
-      <Text class="text-primary underline">{t("detail.docs")}</Text>
+      <Text class={linkClass}>{t("detail.docs")}</Text>
     </Link>
   );
 }

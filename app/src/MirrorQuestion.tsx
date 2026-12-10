@@ -5,7 +5,7 @@ import { Button, Dialog } from "nsh/base";
 import { t } from "nsh/i18n";
 import { configure, preferences } from "./core";
 import type { Preferences } from "./core";
-import { buttonClass } from "./text";
+import { buttonClass, primaryButtonClass, primaryTextClass } from "./text";
 
 const terminal = platform.idiom === "terminal";
 
@@ -46,10 +46,10 @@ export function MirrorQuestion(props: { onAnswer: () => void }) {
         // Closing the box without an answer leaves the question for the next start.
         if (!event.open) asking.set(null);
       }}
-      class="bg-background border border-border rounded-md"
-      style={{ margin: "auto", width: terminal ? "90%" : 560, maxHeight: "80%", padding: 16, gap: terminal ? 0 : 12 }}
+      class="bg-card border border-border rounded-md"
+      style={{ margin: "auto", width: terminal ? "90%" : 600, maxHeight: "80%", padding: terminal ? 16 : 20, gap: terminal ? 0 : 12 }}
     >
-      <Text class="text-foreground" style={{ fontSize: 16, fontWeight: "700" }}>{t("mirrors.question")}</Text>
+      <Text class="text-foreground" style={{ fontSize: 17, fontWeight: "700" }}>{t("mirrors.question")}</Text>
       <Text class="text-muted-foreground">{t("mirrors.why")}</Text>
       <View style={{ gap: 0 }}>
         {(asking()?.mirrors ?? []).map((entry) => (
@@ -63,8 +63,8 @@ export function MirrorQuestion(props: { onAnswer: () => void }) {
         <Button onPress={() => void answer(false)} class={buttonClass} testID="mirrors-no">
           <Text class="text-foreground">{t("mirrors.no")}</Text>
         </Button>
-        <Button onPress={() => void answer(true)} class={`${buttonClass} bg-primary`} testID="mirrors-yes">
-          <Text class="text-primary-foreground" style={{ fontWeight: "700" }}>{t("mirrors.yes")}</Text>
+        <Button onPress={() => void answer(true)} class={primaryButtonClass} testID="mirrors-yes">
+          <Text class={primaryTextClass} style={{ fontWeight: "700" }}>{t("mirrors.yes")}</Text>
         </Button>
       </View>
     </Dialog>

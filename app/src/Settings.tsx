@@ -6,9 +6,12 @@ import { Button, Checkbox, Input } from "nsh/base";
 import { t } from "nsh/i18n";
 import { configure, lookForCatalog, preferences, setPath } from "./core";
 import type { CatalogStatus, Mirror, Mirrors, Preferences } from "./core";
-import { buttonClass, short, when } from "./text";
+import { mark } from "./Check";
+import { buttonClass, inputClass, mono, short, when } from "./text";
 
 const terminal = platform.idiom === "terminal";
+// A part of the settings under the one before it: a hairline apart in a window.
+const part = terminal ? {} : { borderTopWidth: 1, paddingTop: 16 };
 
 /** What went wrong, without the name of the error's kind. */
 export const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -76,11 +79,9 @@ export function Settings(props: { home: string; onChanged: () => void }) {
   }
 
   const heading = (text: string) => (
-    <Text class="text-foreground" style={{ fontWeight: "700" }}>{text}</Text>
+    <Text class="text-foreground" style={{ fontSize: 15, fontWeight: "600" }}>{text}</Text>
   );
   const muted = (text: string) => <Text class="text-muted-foreground">{text}</Text>;
-  // A terminal draws the box of a checkbox itself. A window shows this mark.
-  const box = (checked: boolean) => <Text class="text-foreground">{checked ? "☑" : "☐"}</Text>;
   const mirror = (entry: Mirror, mirrors: Mirrors) => (
     <Checkbox
       checked={mirrors[entry.source]}
@@ -88,7 +89,7 @@ export function Settings(props: { home: string; onChanged: () => void }) {
       onChange={(event) => setMirrors({ [entry.source]: event.checked })}
       testID={`mirror-${entry.source}`}
       style={{ flexDirection: "row", gap: 8 }}
-      indicator={box(mirrors[entry.source])}
+      indicator={mark(mirrors[entry.source], mirrors.on)}
     >
       <Text class={mirrors.on ? "text-foreground" : "text-muted-foreground"}>
         {t("settings.mirror", { source: t(`source.${entry.source}`), url: entry.url, by: entry.by })}
@@ -115,7 +116,8 @@ export function Settings(props: { home: string; onChanged: () => void }) {
   return (
     <Scroll style={{ flex: 1 }} testID="settings">
       {prefs() ? (
-        <View style={{ gap: terminal ? 16 : 20, padding: terminal ? 0 : 4 }}>
+        // A column a line of the explanations fits in.
+        <View style={{ gap: 16, maxWidth: terminal ? undefined : 720 }}>
           <View style={{ gap: terminal ? 0 : 6 }}>
             {heading(t("settings.proxy"))}
             <View style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
@@ -123,8 +125,8 @@ export function Settings(props: { home: string; onChanged: () => void }) {
                 value={proxy()}
                 onChange={(event) => proxy.set(event.value)}
                 placeholder={t("settings.proxy_placeholder")}
-                class="px-2 py-1 rounded-md border border-border text-foreground"
-                style={{ flex: 1, maxWidth: 480 }}
+                class={inputClass}
+                style={{ ...mono, flex: 1, maxWidth: 480 }}
                 testID="proxy"
               />
               <Button
@@ -147,14 +149,14 @@ export function Settings(props: { home: string; onChanged: () => void }) {
             )}
           </View>
 
-          <View style={{ gap: terminal ? 0 : 6 }}>
+          <View class="border-border" style={{ ...part, gap: terminal ? 0 : 6 }}>
             {heading(t("settings.mirrors"))}
             <Checkbox
               checked={prefs()!.settings.mirrors.on}
               onChange={(event) => setMirrors({ on: event.checked })}
               testID="mirrors-on"
               style={{ flexDirection: "row", gap: 8 }}
-              indicator={box(prefs()!.settings.mirrors.on)}
+              indicator={mark(prefs()!.settings.mirrors.on)}
             >
               <Text class="text-foreground">{t("settings.mirrors_on")}</Text>
             </Checkbox>
@@ -163,7 +165,7 @@ export function Settings(props: { home: string; onChanged: () => void }) {
             {muted(t("settings.mirrors_uv"))}
           </View>
 
-          <View style={{ gap: terminal ? 0 : 6 }} testID="catalog">
+          <View class="border-border" style={{ ...part, gap: terminal ? 0 : 6 }} testID="catalog">
             {heading(t("settings.catalog"))}
             <Text class="text-foreground">{catalogVersion(prefs()!.catalog.info)}</Text>
             {prefs()!.catalog.info.unread.length > 0 ? (
@@ -180,7 +182,7 @@ export function Settings(props: { home: string; onChanged: () => void }) {
                   onChange={(event) => void setAuto(event.checked)}
                   testID="catalog-auto"
                   style={{ flexDirection: "row", gap: 8 }}
-                  indicator={box(prefs()!.settings.catalog.auto)}
+                  indicator={mark(prefs()!.settings.catalog.auto)}
                 >
                   <Text class="text-foreground">{t("settings.catalog_auto")}</Text>
                 </Checkbox>
@@ -201,13 +203,13 @@ export function Settings(props: { home: string; onChanged: () => void }) {
             {catalogFailure() ? <Text class="text-destructive" style={{ userSelect: "text" }}>{catalogFailure()!}</Text> : null}
           </View>
 
-          <View style={{ gap: terminal ? 0 : 6 }}>
+          <View class="border-border" style={{ ...part, gap: terminal ? 0 : 6 }}>
             {heading(t("settings.path"))}
             <Text class="text-foreground">{pathStatus(prefs()!.path)}</Text>
             {prefs()!.path.on_path && !prefs()!.path.ours ? null : prefs()!.path.file && prefs()!.path.line ? (
               <View style={{ gap: terminal ? 0 : 6 }}>
                 {muted(t("settings.path_line", { file: short(prefs()!.path.file!, props.home) }))}
-                <Text class="text-foreground" style={{ userSelect: "text" }}>{prefs()!.path.line!}</Text>
+                <Text class="text-foreground" style={{ ...mono, fontSize: 12, userSelect: "text" }}>{prefs()!.path.line!}</Text>
                 <View style={{ flexDirection: "row", gap: 12 }}>
                   {!prefs()!.path.added ? (
                     <Button onPress={() => void path(true)} class={buttonClass} testID="path-add">
@@ -228,7 +230,7 @@ export function Settings(props: { home: string; onChanged: () => void }) {
             {pathFailure() ? <Text class="text-destructive" style={{ userSelect: "text" }}>{pathFailure()!}</Text> : null}
           </View>
 
-          <Text class="text-muted-foreground" style={{ userSelect: "text" }}>
+          <Text class="text-muted-foreground border-border" style={{ ...part, userSelect: "text" }}>
             {t("settings.file", { file: short(prefs()!.file, props.home) })}
           </Text>
         </View>

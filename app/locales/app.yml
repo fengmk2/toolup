@@ -62,15 +62,40 @@ view:
   settings:
     en: Settings
     zh: 设置
+nav:
+  all:
+    en: Installed
+    zh: 已安装
+  updates:
+    en: Updates
+    zh: 可更新
+  other_source:
+    en: Other source
+    zh: 非推荐渠道
+  diagnostics:
+    en: Diagnostics
+    zh: 诊断
+  available:
+    en: Not installed
+    zh: 未安装
+  outside:
+    en: Outside catalog
+    zh: 目录外
+  tasks:
+    en: Tasks
+    zh: 任务
+  settings:
+    en: Settings
+    zh: 设置
 latest:
   current:
-    en: Up to date
+    en: up to date
     zh: 已是最新
   held:
-    en: Held
+    en: held
     zh: 来源锁定
   pinned:
-    en: Pinned
+    en: pinned
     zh: 已固定
   skipped:
     en: "%{version} skipped"
@@ -256,10 +281,7 @@ column:
     zh: 工具
   version:
     en: Version
-    zh: 当前版本
-  latest:
-    en: Latest
-    zh: 最新版本
+    zh: 版本
   method:
     en: Install method
     zh: 安装方式
@@ -278,12 +300,6 @@ column:
   source:
     en: Source
     zh: 渠道
-  note:
-    en: Note
-    zh: 标记
-  path:
-    en: Path
-    zh: 路径
   package:
     en: Package
     zh: 包名
@@ -326,14 +342,14 @@ source:
     zh: 未知
 note:
   other_source:
-    en: Other source
+    en: other source
     zh: 非推荐渠道
   read_only:
-    en: Read-only
+    en: read-only
     zh: 只读
-  more:
-    en: "+%{count} more"
-    zh: "另有 %{count} 个"
+  copies:
+    en: "%{count} copies"
+    zh: "%{count} 份"
   separator:
     en: ", "
     zh: "，"
@@ -419,6 +435,9 @@ detail:
   in_the_way:
     en: "%{path} is in the way: Toolup did not put it there. Move it away first."
     zh: "%{path} 占着位置，它不是 Toolup 放的。请先把它移走。"
+  recent_task:
+    en: "%{action}: %{status}"
+    zh: "%{action}：%{status}"
   homepage:
     en: Homepage
     zh: 主页

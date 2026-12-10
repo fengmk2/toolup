@@ -9,8 +9,9 @@ test("scans this machine and shows where a tool is installed", async () => {
 
   // cargo built this test, and rustup installed cargo.
   await app.press("text:rustup");
+  // The inspector: the tool's page, and where its installation stands.
   const texts = app.texts();
-  expect(texts).toContain("Installations");
+  expect(texts).toContain("Homepage");
   expect(texts.some((text) => text.includes("on PATH"))).toBe(true);
 });
 
@@ -33,10 +34,10 @@ test("shows the settings of this machine, and changes none", async () => {
 test("shows what the scan found wrong with the installations of this machine", async () => {
   const app = await open("./App.tsx", { locale: "en-US", width: 1100, height: 760 });
   await app.waitUntil(() => !app.texts().includes("Scanning this machine…"), { timeout: 30000 });
-  const tab = app.texts().find((text) => /^Diagnostics \d+$/.test(text))!;
-  await app.press(tab);
+  await app.press("id:view-diagnostics");
   // Either the findings with their hint, or the line that says there is none.
-  const hint = tab === "Diagnostics 0" ? "No finding: no tool is installed more than once." : "From the last scan. Select a row for the installations and what Toolup can do with each.";
-  await app.waitUntil(() => app.shows(hint));
+  const none = "No finding: no tool is installed more than once.";
+  const some = "From the last scan. Select a row for the installations and what Toolup can do with each.";
+  await app.waitUntil(() => app.shows(none) || app.shows(some));
   expect(app.shows("id:findings")).toBe(true);
 });

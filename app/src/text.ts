@@ -1,4 +1,5 @@
-// Texts the pages share.
+// Texts and looks the pages share.
+import { platform } from "nsh";
 import { t } from "nsh/i18n";
 import { fromOtherSource } from "./core";
 import type { Finding, Instance, Source, Status, Text2, ToolReport } from "./core";
@@ -57,11 +58,35 @@ export function matches(name: string, query: string): boolean {
   return name.toLowerCase().includes(query.trim().toLowerCase());
 }
 
-// A table's texts take the theme's colors: its own default is dark text, on any background.
+const terminal = platform.idiom === "terminal";
+
+// A table's texts take the theme's colors: its own default is dark text, on any background. In a
+// window a row's texts stand clear of the edge of its selection.
 export const tableClasses = {
-  headerCell: "text-muted-foreground",
-  cell: "text-foreground",
+  root: "bg-background",
+  header: "border-b border-border",
+  headerCell: terminal ? "text-muted-foreground" : "text-muted-foreground px-3",
+  cell: terminal ? "text-foreground" : "text-foreground px-3",
+  rowHover: "bg-accent/50",
   rowSelected: "bg-accent",
 };
+/** A table that fills its place. In a window it reaches past it by a cell's padding, so that its first text is in line with the title over it. */
+export const tableStyle = { flex: 1, marginHorizontal: terminal ? 0 : -12 };
 
-export const buttonClass = "px-3 py-1 rounded-md border border-border";
+/** The height of a table's rows in a window, in points. */
+export const ROW = 30;
+
+/** Literal text a user may paste into a shell: paths and commands. */
+export const mono = { fontFamily: "ui-monospace, SF Mono, Menlo, Cascadia Mono, Consolas, DejaVu Sans Mono, monospace" };
+
+export const buttonClass = "px-3 py-1 rounded-md border border-input";
+// A terminal draws the text of a button in the color of the button's own background. There the
+// one button of a view that does what the view is for has no background, and bold text.
+/** The one button of a view that does what the view is for: on the accent in a window. */
+export const primaryButtonClass = terminal ? buttonClass : "px-3 py-1 rounded-md bg-primary";
+/** The text on that button. */
+export const primaryTextClass = terminal ? "text-foreground" : "text-primary-foreground";
+/** That button while it takes no press. */
+export const idleButtonClass = terminal ? buttonClass : "px-3 py-1 rounded-md bg-muted";
+export const linkClass = "text-foreground underline";
+export const inputClass = "px-2 py-1 rounded-md border border-input bg-card text-foreground";
