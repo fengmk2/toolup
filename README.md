@@ -87,8 +87,9 @@ the highest version and the revocations the app has seen.
 The tests install official binaries from release files they make themselves, with a network that answers from a
 table. The core has also installed from GitHub once, through a small driver program in a Debian 12 container on
 arm64 (2026-12-10): ripgrep 16.0.0, jq 1.8.2 and fd 10.5.2, with the PATH line in `.bashrc`, then one update and
-the three uninstalls. The app itself has not started such a task on Linux, and nothing has run on x64. The recipes
-of bat and the GitHub CLI match what GitHub publishes (tags, file names, sums), and neither was installed.
+the three uninstalls. The app itself has not started such a task on Linux, and no install from GitHub has run on
+x64. The recipes of bat and the GitHub CLI match what GitHub publishes (tags, file names, sums), and neither was
+installed.
 
 The tests of the settings run `brew`, `npm`, `cargo` and `uv` as shell scripts, and the proxy is a listener on the
 test's machine. Two mirror arguments met the real tools, with nothing installed (2026-12-10): cargo resolved a
@@ -97,7 +98,8 @@ lock file, and `npm view --registry=` answered from npmmirror. How uv records an
 with a wheel made by hand. No task has installed through a mirror or a proxy on a real machine.
 
 The Diagnostics view has run on one Mac, in a window and in a terminal, and listed three tools installed more
-than once. A command that runs an older version has shown up only on the machines the tests build.
+than once. CI's Windows runner has Git three times, and the view opens on that one finding there, headless and
+in the terminal app. A command that runs an older version has shown up only on the machines the tests build.
 
 The tests of the catalog's delivery sign packages with keys they make, and the address is a table in memory. One
 test fetches from a listener on its own machine with the app's HTTPS client. One rehearsal ran the app with its
@@ -106,10 +108,20 @@ took catalog 2 at its first start and listed the tool only catalog 2 had, read t
 start, and went on with it when the address stopped answering. The data directory was a temporary one, and the
 build went back to trusting no key. No catalog has been published: the project has no root key and no address.
 
+CI has run the checks on GitHub's runners since 2026-12-10 (see [CI](#ci)). The core's 104 tests pass on Linux
+(x64 and arm64) as on macOS. On Windows (Server 2025, x64) cargo runs 49 of them, the unit tests and the tests
+of the catalog's delivery: the others build a machine out of shell scripts. The app's 39 headless tests pass on
+the three systems. On Linux and Windows the terminal app also scans the runner and shows a tool's installations,
+the settings and the Diagnostics view. The scan of the Windows runner finds Git, the GitHub CLI, jq, Node.js and
+rustup and names no source for any of them, where the Linux scan credits rustup to its official script. The
+first scan on a Windows runner takes 13 to 15 s and later ones 1 to 2.4 s, and the `scan` example, a first scan,
+did not read the GitHub CLI's version. Nobody has looked into why. No window has opened on Linux or Windows, no
+task has run on Windows, and nobody has looked at the terminal app's screen on either system: tests pressed its
+tabs and read its text.
+
 Not built yet: tasks through WinGet and Scoop, archives other than `.tar.gz` for official binaries, the PATH
-setting on Windows, the other settings of the design (the sources to scan, language and theme), the run of every
-recipe on three platforms before a catalog is signed, and everything on Windows and Linux beyond the code
-compiling.
+setting on Windows, the other settings of the design (the sources to scan, language and theme), and the run of
+every recipe on three platforms before a catalog is signed.
 
 - [product-design.md](product-design.md): user needs, product design and the v1 scope (in Chinese)
 - [catalog](catalog): the tools and their install methods, one TOML file per tool, and how a catalog is published
