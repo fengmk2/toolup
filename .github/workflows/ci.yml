@@ -210,3 +210,9 @@ jobs:
             app/target
             app/ext/toolup-native/target
           key: ${{ job.status == 'success' && steps.cache.outputs.cache-primary-key || format('{0}-partial-{1}', steps.cache.outputs.cache-primary-key, github.run_id) }}
+
+      # PROBE (temporary): the probes are not for merging. This keeps the check red while they
+      # are in, also when this run's presses all work.
+      - name: The probes are still in (temporary)
+        if: ${{ always() && runner.os == 'Windows' }}
+        run: exit 1
