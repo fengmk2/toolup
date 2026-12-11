@@ -32,7 +32,7 @@
 
 - 版本号在三处，都是 `0.0.0`：`app/nsh.json`（还有 `"build": 1`）、`crates/toolup-core/Cargo.toml`、`app/ext/toolup-native/Cargo.toml`。crates.io 上的 `toolup` 是 0.0.1 占位包。
 - 应用 id 原来是 `com.example.toolup`，已改成 `com.fengmk2.toolup`。没有应用图标。`CHANGELOG.md` 随 0.0.1 加上。应用界面里不显示自己的版本号。终端宿主不处理命令行参数，`toolup --version` 不存在。
-- 打包：终端版的打包原型在三个平台跑过，Linux 上验证了 zig 对着 glibc 2.17 链接和 musl 静态构建，14 个发行版的镜像都能启动（`prototypes/README.md` 第 2 节）。窗口版由 `package.yml` 在 CI 里打包，三个平台都打出了包。macOS 的窗口打开正常；Linux 的窗口第一次只有 390 宽，Windows 的作业启动了安装包而不是应用，两处修复后还没在 CI 上跑过。
+- 打包：终端版的打包原型在三个平台跑过，Linux 上验证了 zig 对着 glibc 2.17 链接和 musl 静态构建，14 个发行版的镜像都能启动（`prototypes/README.md` 第 2 节）。窗口版由 `package.yml` 在 CI 里打包，三个平台的窗口都打开了（PR 3）。Linux 的窗口是 1200×800，`nsh.json` 设大小之前只有 390 宽；Windows 先用 NSH 编译的 Inno Setup 安装包装到 `%LOCALAPPDATA%\Programs\Toolup`，再启动装好的应用。
 - 功能：macOS 上窗口版和终端版都能扫描、检查更新、执行任务。Linux 和 Windows 上，CI 用真实的核心扫描过运行器，应用没有在这两个平台上执行过安装、更新、卸载任务。
 - Windows 上目录的 14 个工具里：bat、fd、gh、jq、ripgrep 走 WinGet，核心没有实现 WinGet，任务规划会拒绝（`Refusal::SourceNotReady`）；git、node、rustup 没有不需要管理员权限的装法；剩下 6 个走脚本、cargo、npm 或 uv。
 - 自更新没有实现，`app/nsh.json` 里没有 `updater`。
@@ -45,7 +45,6 @@
 | 阻碍 | 平台 | 要做的事 |
 |---|---|---|
 | 自更新没做 | 全部 | 生成更新清单的密钥，见"自更新" |
-| 窗口版的窗口没验证 | Linux、Windows | `package.yml` 的修复在 CI 上跑通，看截图 |
 | WinGet 没实现，5 个工具装不了 | Windows | 在核心里实现 WinGet 的安装、更新、卸载 |
 | 应用没在 Linux、Windows 上执行过任务 | Linux、Windows | 在运行器上用临时的用户目录，真实执行每种渠道的安装、更新、卸载 |
 
