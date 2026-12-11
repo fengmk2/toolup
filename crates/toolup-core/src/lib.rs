@@ -21,6 +21,7 @@ pub mod stamp;
 mod store;
 pub mod tasks;
 pub mod version;
+pub mod winget;
 
 pub use catalog::{Catalog, Platform, SourceKind};
 pub use machine::Machine;

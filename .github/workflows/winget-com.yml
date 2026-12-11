@@ -8,6 +8,8 @@ on:
     paths:
       - "prototypes/winget-com/**"
       - "!prototypes/winget-com/**/*.md"
+      - "crates/toolup-core/src/winget/bindings.rs"
+      - "crates/toolup-core/src/winget/*.winmd"
       - ".github/workflows/winget-com.yml"
   workflow_dispatch:
 
@@ -32,7 +34,15 @@ jobs:
         working-directory: prototypes/winget-com
         run: |
           sh gen.sh
-          git diff --stat --exit-code -- src/bindings.rs
+          git diff --stat --exit-code -- ../../crates/toolup-core/src/winget/bindings.rs
+
+      # The core ships this file and writes it beside its program (crates/toolup-core/src/winget.rs).
+      - name: The core's metadata file is the one the bindings come from
+        working-directory: prototypes/winget-com
+        run: |
+          sh fetch-winmd.sh "$RUNNER_TEMP/winmd"
+          cmp "$RUNNER_TEMP/winmd/Microsoft.Management.Deployment.winmd" \
+            ../../crates/toolup-core/src/winget/Microsoft.Management.Deployment.winmd
 
   list:
     name: List packages (${{ matrix.os }})

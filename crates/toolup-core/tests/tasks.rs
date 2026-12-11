@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use common::{formula, script, write};
+use common::{executable, formula, link, script, write};
 use toolup_core::catalog::{FILES, Text};
 use toolup_core::history::History;
 use toolup_core::latest::{self, Web};
@@ -314,34 +314,81 @@ fn installing_needs_the_tools_the_recipe_requires() {
         })
     );
 
-    // On Windows the catalog installs ripgrep and Git through WinGet, which this version leaves out.
-    let on = |platform| Machine {
-        platform,
+    // Git on Linux comes from the distribution, through a package manager that needs root.
+    let linux = Machine {
+        platform: Platform::Linux,
         ..fixture.machine.clone()
     };
-    for tool in ["ripgrep", "git"] {
-        let planned = plan(
-            Catalog::builtin(),
-            &on(Platform::Windows),
-            &report,
-            &request(Action::Install, tool, None),
-        );
-        assert_eq!(
-            planned,
-            Err(Refusal::SourceNotReady {
-                source: SourceKind::Winget
-            }),
-            "{tool}"
-        );
-    }
-    // Git on Linux comes from the distribution, through a package manager that needs root.
     let planned = plan(
         Catalog::builtin(),
-        &on(Platform::Linux),
+        &linux,
         &report,
         &request(Action::Install, "git", None),
     );
     assert_eq!(planned, Err(Refusal::NoRecipe));
+}
+
+#[test]
+fn winget_installs_updates_and_uninstalls_its_packages() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().canonicalize().unwrap();
+    let local = base.join("AppData/Local");
+    let machine = Machine {
+        platform: Platform::Windows,
+        arch: Arch::X64,
+        home: base.join("home"),
+        path: Vec::new(),
+        pathext: vec![".exe".to_string()],
+        env: BTreeMap::from([("LOCALAPPDATA".to_string(), local.display().to_string())]),
+    };
+    let planned = |report: &Report, action, tool, instance| {
+        let request = request(action, tool, instance);
+        let plan = plan(Catalog::builtin(), &machine, report, &request)?;
+        Ok((plan.source, lines(&plan)))
+    };
+    let winget = |words: &str| {
+        Ok((
+            SourceKind::Winget,
+            vec![format!("winget {words} --silent --disable-interactivity")],
+        ))
+    };
+
+    // An install asks for the installer that installs for the current user.
+    let report = scan(Catalog::builtin(), &machine);
+    for (tool, id) in [
+        ("jq", "jqlang.jq"),
+        ("git", "Git.Git"),
+        ("gh", "GitHub.cli"),
+    ] {
+        assert_eq!(
+            planned(&report, Action::Install, tool, None),
+            winget(&format!(
+                "install --id {id} --exact --source winget --scope user"
+            )),
+            "{tool}"
+        );
+    }
+
+    // jq, once WinGet installed it. An update or an uninstall finds it in whatever scope it is.
+    let package = local
+        .join("Microsoft/WinGet/Packages/jqlang.jq_Microsoft.Winget.Source_8wekyb3d8bbwe/jq.exe");
+    executable(&package, "jq-1.8.2");
+    link(&package, &local.join("Microsoft/WinGet/Links/jq.exe"));
+    let report = scan(Catalog::builtin(), &machine);
+    let jq = instance(&report, "jq", SourceKind::Winget);
+    assert!(jq.is_some(), "{:?}", found(&report, "jq").instances);
+    assert_eq!(
+        planned(&report, Action::Install, "jq", None),
+        Err(Refusal::AlreadyInstalled)
+    );
+    assert_eq!(
+        planned(&report, Action::Update, "jq", jq),
+        winget("upgrade --id jqlang.jq --exact --source winget")
+    );
+    assert_eq!(
+        planned(&report, Action::Uninstall, "jq", jq),
+        winget("uninstall --id jqlang.jq --exact --source winget")
+    );
 }
 
 #[test]
@@ -801,20 +848,27 @@ fn a_failed_command_stops_the_task_and_keeps_its_output() {
             .contains(&r#"Error: No available formula with the name "broken"."#.to_string())
     );
 
-    let missing = Plan {
-        steps: vec![Step::Run {
-            program: "winget".to_string(),
-            args: vec![],
-            env: Vec::new(),
-        }],
-        ..brew(Action::Install, "install", "x")
-    };
-    let id = tasks.start(missing, fixture.machine.clone());
-    let told = follow(&tasks).remove(&id).unwrap();
-    assert_eq!(
-        told.message.as_deref(),
-        Some("`winget` was not found on PATH")
-    );
+    // A command that is not there. For `winget`, App Installer may not be registered yet.
+    for (program, said) in [
+        ("scoop", "`scoop` was not found on PATH"),
+        (
+            "winget",
+            "run in PowerShell: Add-AppxPackage -RegisterByFamilyName",
+        ),
+    ] {
+        let missing = Plan {
+            steps: vec![Step::Run {
+                program: program.to_string(),
+                args: vec![],
+                env: Vec::new(),
+            }],
+            ..brew(Action::Install, "install", "x")
+        };
+        let id = tasks.start(missing, fixture.machine.clone());
+        let told = follow(&tasks).remove(&id).unwrap();
+        let message = told.message.unwrap_or_default();
+        assert!(message.contains(said), "{message}");
+    }
 }
 
 #[test]

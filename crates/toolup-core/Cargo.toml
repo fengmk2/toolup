@@ -31,5 +31,13 @@ name = "publish_catalog"
 [target."cfg(unix)".dependencies]
 libc = "0.2.191"
 
+# WinGet's COM interface: src/winget/bindings.rs refers to these.
+[target."cfg(windows)".dependencies]
+windows-collections = "0.101.0"
+windows-core = "0.101.0"
+windows-future = "0.101.0"
+windows-reference = "0.101.0"
+windows-time = "0.101.0"
+
 [dev-dependencies]
 tempfile = "3.27.0"

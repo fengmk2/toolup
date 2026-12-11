@@ -19,6 +19,8 @@ pub struct Package {
     /// The source keeps it where it is: a crate built from a Git repository or a folder, a uv
     /// tool installed with a version constraint. The registry's latest version is not its next.
     pub held: bool,
+    /// Where the package's installer put it, when the source says (WinGet does).
+    pub location: Option<PathBuf>,
 }
 
 /// Where the sources keep their files on this machine.
@@ -113,6 +115,7 @@ fn homebrew(layout: &Layout) -> Vec<Package> {
                 bins: file_names(&keg.join("bin")),
                 requested,
                 held: false,
+                location: None,
             });
         }
     }
@@ -166,6 +169,7 @@ fn cargo(layout: &Layout) -> Vec<Package> {
                     .collect(),
                 requested: true,
                 held: origin != Some(CRATES_IO),
+                location: None,
             })
         })
         .collect()
@@ -217,6 +221,7 @@ fn uv(layout: &Layout) -> Vec<Package> {
                 .collect(),
             requested: true,
             held,
+            location: None,
         });
     }
     packages
@@ -286,6 +291,7 @@ pub fn npm(machine: &Machine) -> Vec<Package> {
             bins: Vec::new(),
             requested: true,
             held: false,
+            location: None,
         })
         .collect()
 }

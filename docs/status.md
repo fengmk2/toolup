@@ -164,12 +164,20 @@ size of the system's own apps, with no gray tile, and the Dock of `nsh run` matc
 
 ## Not built yet
 
-Tasks through WinGet and Scoop, archives other than `.tar.gz` for official binaries, the PATH setting on Windows,
+Tasks through Scoop, archives other than `.tar.gz` for official binaries, the PATH setting on Windows,
 the other settings of the design (the sources to scan, language and theme), and the run of every recipe on three
 platforms before a catalog is published.
 
-When WinGet tasks come, Git needs a run on a Windows account without administrator rights. Its WinGet manifest
+Git needs a run on a Windows account without administrator rights. Its WinGet manifest
 (`Git.Git`) offers an install for the current user, and the Git for Windows installer asks for no elevation
 (`PrivilegesRequired=none`) and falls back to `%LOCALAPPDATA%\Programs\Git` when it cannot write to Program Files.
 WinGet's documentation warns that an installer in the user scope may still ask for elevation, and a silent install
 may keep the Program Files default. GitHub's Windows runners run as an administrator, so CI cannot check this.
+
+WinGet tasks run through the `winget` command: `install --scope user`, `upgrade` and `uninstall`, each with
+`--id <id> --exact --source winget --silent --disable-interactivity`. Toolup accepts no agreement for the user.
+CI's Windows job installs, updates and uninstalls jq that way (`crates/toolup-core/tests/winget.rs`). The scan knows
+a portable package by WinGet's `Packages` and `Links` directories, and reads the rest through WinGet's COM interface:
+the installed packages from the catalog, their versions, where their installers put them, and their updates. The core
+carries `Microsoft.Management.Deployment.winmd` and writes it beside the program before the first read, where COM
+looks for it. A real Windows 11 machine with UAC has not run the app's WinGet tasks yet.

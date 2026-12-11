@@ -13,7 +13,7 @@ use crate::diagnose::{self, Finding};
 use crate::machine::Machine;
 use crate::rules::{self, Rule};
 use crate::sources::{self, Layout, Package};
-use crate::{direct, process, version};
+use crate::{direct, process, version, winget};
 
 /// How many version checks run at once.
 const PROBES: usize = 8;
@@ -132,12 +132,19 @@ pub fn scan(catalog: &Catalog, machine: &Machine) -> Report {
     let started = Instant::now();
     let layout = Layout::of(machine);
     std::thread::scope(|scope| {
-        // Asking npm starts Node.js, which takes longer than reading the other sources' records.
-        // Only the last steps need its answer, so it runs beside them.
+        // Asking npm starts Node.js, which takes longer than reading the other sources' records,
+        // and WinGet may open its source's index first. Only the last steps need their answers,
+        // so they run beside them. The update check says what WinGet could not answer.
         let npm = scope.spawn(|| sources::npm(machine));
+        let winget = scope.spawn(|| {
+            let installed = winget::installed(machine).unwrap_or_default();
+            winget::packages(catalog, &installed)
+        });
         let packages = sources::records(&layout);
         let (tools, packages) = find(catalog, machine, &layout, packages, || {
-            npm.join().unwrap_or_default()
+            let mut late = npm.join().unwrap_or_default();
+            late.extend(winget.join().unwrap_or_default());
+            late
         });
         let mut report = finish(catalog, machine, tools, packages, started);
         // The update check says so when the rules do not read.
@@ -173,6 +180,17 @@ fn find(
         if let Some(Method::Script(script)) = recipe {
             for dir in &script.bin_dirs {
                 let dir = machine.expand(dir);
+                let found = tool
+                    .bins
+                    .iter()
+                    .find_map(|bin| Some((bin, machine.executable_in(&dir, bin)?)));
+                candidates.extend(found.map(|(bin, path)| (bin, path, false)));
+            }
+        }
+        // WinGet adds the directory it links portable packages into to the PATH of programs
+        // started after the install.
+        if let Some(Method::Winget(_)) = recipe {
+            for dir in winget::links(machine) {
                 let found = tool
                     .bins
                     .iter()
@@ -239,13 +257,42 @@ fn find(
     let mut tools = Vec::new();
     for (tool, mut instances) in found_tools {
         let recipe = tool.recipe(machine.platform).map(|recipe| &recipe.method);
+        let ours = packages.iter().filter(|package| is_tool(tool, package));
+        // WinGet says where the installers of its packages put them (Git for Windows in
+        // `Program Files\Git`): an executable there of unknown origin is the package's.
+        let placed = |package: &&Package| package.location.as_deref().map(sources::real);
+        for (package, location) in ours
+            .clone()
+            .filter_map(|package| Some((package, placed(&package)?)))
+        {
+            let inside = |instance: &&mut Instance| {
+                instance.source == SourceKind::Unknown
+                    && instance
+                        .real_path
+                        .as_ref()
+                        .is_some_and(|real| real.starts_with(&location))
+            };
+            for instance in instances.iter_mut().filter(inside) {
+                instance.source = package.source;
+                instance.package = Some(package.name.clone());
+                instance.version = instance.version.take().or_else(|| package.version.clone());
+                instance.standing = standing(recipe, package.source, Some(&package.name));
+            }
+        }
         // Packages of this tool that a package manager has and PATH does not show.
-        for package in packages.iter().filter(|package| is_tool(tool, package)) {
+        for package in ours {
             let listed = |instance: &Instance| {
                 instance.source == package.source
                     && instance.package.as_deref() == Some(&package.name)
             };
             if !instances.iter().any(listed) {
+                // The installer's directory may have the command, off the PATH this program
+                // started with.
+                let path = placed(&package).and_then(|location| {
+                    let dirs = winget::command_dirs(&location);
+                    dirs.iter()
+                        .find_map(|dir| machine.executable_in(dir, &tool.bins[0]))
+                });
                 instances.push(Instance {
                     standing: standing(recipe, package.source, Some(&package.name)),
                     source: package.source,
@@ -254,9 +301,9 @@ fn find(
                     version: package.version.clone(),
                     bin: tool.bins[0].clone(),
                     active: false,
-                    path: None,
+                    real_path: path.as_deref().map(sources::real),
+                    path,
                     on_path: false,
-                    real_path: None,
                     latest: None,
                     outdated: false,
                     held: package.held,
@@ -462,9 +509,26 @@ fn attribute(
             ..Origin::of(SourceKind::Uv)
         };
     }
+    // WinGet keeps a portable package in a directory named by its id, and links its commands
+    // into a Links directory.
+    if let Some(id) = winget::portable(machine, real_path) {
+        return Origin {
+            package: Some(id),
+            ..Origin::of(SourceKind::Winget)
+        };
+    }
     let Some(dir) = dir else {
         return Origin::of(SourceKind::Unknown);
     };
+    if winget::links(machine)
+        .iter()
+        .any(|links| sources::real(links) == dir)
+    {
+        return Origin {
+            package: winget::portable_of(machine, tool),
+            ..Origin::of(SourceKind::Winget)
+        };
+    }
     let bin = path.file_stem().unwrap_or_default().to_string_lossy();
     if dir == layout.cargo_home.join("bin")
         && let Some(package) = packages.iter().find(|package| {

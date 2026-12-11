@@ -539,6 +539,52 @@ fn homebrew_itself_is_what_its_installer_put_in_the_prefix() {
 }
 
 #[test]
+fn a_portable_package_from_winget_is_known_by_where_winget_keeps_it() {
+    // WinGet keeps jq in `Packages\jqlang.jq_<source>` and links `jq.exe` into `Links`, which a
+    // program started before the install does not have on PATH. WinGet may also copy the command
+    // into `Links` instead of linking it.
+    for layout in ["linked", "linked, on PATH", "copied"] {
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path().canonicalize().unwrap();
+        let local = base.join("AppData/Local");
+        let winget = local.join("Microsoft/WinGet");
+        let package =
+            winget.join("Packages/jqlang.jq_Microsoft.Winget.Source_8wekyb3d8bbwe/jq.exe");
+        executable(&package, "jq-1.8.2");
+        let command = winget.join("Links/jq.exe");
+        match layout {
+            "copied" => executable(&command, "jq-1.8.2"),
+            _ => link(&package, &command),
+        }
+        let on_path = layout == "linked, on PATH";
+        let machine = Machine {
+            platform: Platform::Windows,
+            arch: Arch::X64,
+            home: base.join("home"),
+            path: if on_path {
+                vec![winget.join("Links")]
+            } else {
+                Vec::new()
+            },
+            pathext: vec![".exe".to_string()],
+            env: BTreeMap::from([("LOCALAPPDATA".to_string(), local.display().to_string())]),
+        };
+        let report = scan(Catalog::builtin(), &machine);
+        assert_eq!(
+            summary(&report, "jq"),
+            [(
+                SourceKind::Winget,
+                Some("jqlang.jq"),
+                Some("1.8.2"),
+                Standing::Recommended,
+                on_path
+            )],
+            "{layout}"
+        );
+    }
+}
+
+#[test]
 fn the_report_says_which_tools_are_installed_more_than_once() {
     // uv is there twice, and PATH resolves to the newer one. No other tool is there twice.
     let fixture = fixture();

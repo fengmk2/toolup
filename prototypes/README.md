@@ -206,7 +206,7 @@ GitHub Actions 在两台运行器上各用 Windows PowerShell 5.1 和 PowerShell
 
 做法：
 
-- **绑定是生成的。** [gen.sh](winget-com/gen.sh) 用 `windows-bindgen` 0.103 从 WinGet 的元数据文件 `Microsoft.Management.Deployment.winmd` 生成 [bindings.rs](winget-com/src/bindings.rs)，约 7800 行。元数据文件来自微软的 NuGet 包 `Microsoft.WindowsPackageManager.ComInterop` 1.29.380（MIT 许可），脚本校验包的 SHA-256。工作流每次重新生成一遍，和提交的版本比对。crates.io 上没有现成的 WinGet 绑定。
+- **绑定是生成的。** [gen.sh](winget-com/gen.sh) 用 `windows-bindgen` 0.103 从 WinGet 的元数据文件 `Microsoft.Management.Deployment.winmd` 生成 [bindings.rs](../crates/toolup-core/src/winget/bindings.rs)，约 7800 行。这份绑定后来搬进了核心，原型和核心共用它。元数据文件来自微软的 NuGet 包 `Microsoft.WindowsPackageManager.ComInterop` 1.29.380（MIT 许可），脚本校验包的 SHA-256。工作流每次重新生成一遍，和提交的版本比对。crates.io 上没有现成的 WinGet 绑定。
 - **依赖小。** 调用接口只需要 `windows-core`、`windows-collections`、`windows-future`、`windows-reference`、`windows-time`（都是 0.101），没有用体积大的 `windows` crate。`windows-sys` 只服务于下面"普通权限"那一项试验。Release 构建在运行器上用 26 到 48 秒。
 - **调用顺序。** `CoCreateInstance` 创建 `PackageManager`，取本地目录或组合目录，`Connect`，再用不带条件的 `FindPackages` 列出全部包。
 

@@ -17,6 +17,7 @@
     dead_code,
     clippy::all
 )]
+#[path = "../../../crates/toolup-core/src/winget/bindings.rs"]
 mod bindings;
 
 #[cfg(windows)]

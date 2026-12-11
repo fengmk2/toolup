@@ -47,5 +47,5 @@ package = "GitHub.cli"
 docs = "https://github.com/cli/cli#installation"
 
 [recipe.reason]
-en = "The WinGet package downloads the project's own release, and WinGet ships with Windows. Its default installer is a machine-wide MSI, which asks for elevation."
-zh = "WinGet 里的包下载的是项目自己的发布文件，WinGet 随 Windows 提供。默认的安装器是机器范围的 MSI，会请求提权。"
+en = "The WinGet package downloads the project's own release, and WinGet ships with Windows. Toolup asks WinGet for an install for the current user, which picks the portable zip and needs no administrator rights. WinGet's default, the MSI, installs for the whole machine and asks for elevation."
+zh = "WinGet 里的包下载的是项目自己的发布文件，WinGet 随 Windows 提供。Toolup 要求 WinGet 只为当前用户安装，WinGet 因此选用免安装的 zip，不需要管理员权限。WinGet 默认的 MSI 安装到整台机器，会请求提权。"

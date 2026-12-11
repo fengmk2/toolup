@@ -37,7 +37,7 @@ use crate::machine::Machine;
 use crate::scan::{self, Instance, Place, Report, Standing, ToolReport};
 use crate::settings::{MIRRORS, Mirrors, Settings};
 use crate::shell::{self, PathLine};
-use crate::{latest, process, sources, version};
+use crate::{latest, process, sources, version, winget};
 
 /// How long a command gets to end after it was asked to, before it is killed.
 const GRACE: Duration = Duration::from_secs(5);
@@ -381,6 +381,19 @@ impl Planner<'_> {
         self.run("uv", &args)
     }
 
+    /// A `winget` command on one package of the `winget` source, which asks nothing on the way.
+    /// An install asks for the installer that installs for the current user, which needs no
+    /// administrator rights. An update or an uninstall finds the package in whatever scope it is.
+    /// Toolup accepts no agreement for the user: the `winget` source has none.
+    fn winget(&self, verb: &str, id: &str) -> Step {
+        let mut args = vec![verb, "--id", id, "--exact", "--source", "winget"];
+        if verb == "install" {
+            args.extend(["--scope", "user"]);
+        }
+        args.extend(["--silent", "--disable-interactivity"]);
+        self.run("winget", &args)
+    }
+
     /// The download of an official binary, as a step.
     fn direct(&self, recipe: &catalog::Direct) -> Result<Step, Refusal> {
         let download = direct::download(self.tool, recipe, self.machine);
@@ -432,6 +445,10 @@ impl Planner<'_> {
             Method::Homebrew(package) => (
                 SourceKind::Homebrew,
                 vec![self.brew("install", &package.package)],
+            ),
+            Method::Winget(package) => (
+                SourceKind::Winget,
+                vec![self.winget("install", &package.package)],
             ),
             Method::Npm(package) => {
                 let registry = self.mirrors.npm_args();
@@ -523,6 +540,10 @@ impl Planner<'_> {
                     }));
                     steps
                 }
+            }
+            SourceKind::Winget => {
+                let verb = if update { "upgrade" } else { "uninstall" };
+                vec![self.winget(verb, package()?)]
             }
             source if !source.is_managed() => return Err(Refusal::ReadOnly),
             SourceKind::Direct if update => {
@@ -692,8 +713,29 @@ pub fn run(
                         };
                     }
                     Ok(Ended::Failed(status)) => {
-                        // A mirror may be behind its registry, or lack a file.
                         let command = step.line();
+                        // `winget` ends with an HRESULT, some of which a task expects.
+                        let code = status.code().filter(|_| is_winget(program));
+                        match code.map(|code| (code, winget::ended(code))) {
+                            Some((_, Some(Ok(said)))) => {
+                                line(said.to_string());
+                                continue;
+                            }
+                            Some((code, Some(Err(why)))) => {
+                                return failed(format!(
+                                    "`{command}` ended with 0x{:08X}: {why}",
+                                    code as u32
+                                ));
+                            }
+                            Some((code, None)) => {
+                                return failed(format!(
+                                    "`{command}` ended with 0x{:08X}",
+                                    code as u32
+                                ));
+                            }
+                            None => {}
+                        }
+                        // A mirror may be behind its registry, or lack a file.
                         let mirror = MIRRORS.iter().find(|mirror| command.contains(mirror.url));
                         let hint = mirror.map(|mirror| {
                             format!(
@@ -888,11 +930,21 @@ fn execute(
     let on_path = || machine.find_all(program).into_iter().next();
     // Homebrew may be installed and not on the PATH this program started with.
     let beside_the_cellar = || (program == "brew").then(|| latest::brew(machine)).flatten();
+    // The PATH search skips the alias App Installer makes for `winget`.
+    let alias = || {
+        (program == "winget")
+            .then(|| winget::command(machine))
+            .flatten()
+    };
     let resolved = match named_by_path {
         true => PathBuf::from(program),
         false => on_path()
             .or_else(beside_the_cellar)
-            .ok_or_else(|| format!("`{program}` was not found on PATH"))?,
+            .or_else(alias)
+            .ok_or_else(|| match program {
+                "winget" => winget::missing(),
+                _ => format!("`{program}` was not found on PATH"),
+            })?,
     };
     let mut command = process::command(&resolved);
     command
@@ -966,7 +1018,8 @@ fn forward(mut pipe: impl Read, sender: &Sender<String>) {
     let send = |pending: &mut Vec<u8>| {
         let text = plain(&String::from_utf8_lossy(pending));
         pending.clear();
-        text.trim_end().is_empty() || sender.send(text.trim_end().to_string()).is_ok()
+        let text = text.trim_end();
+        text.is_empty() || is_progress(text) || sender.send(text.to_string()).is_ok()
     };
     loop {
         let read = match pipe.read(&mut buffer) {
@@ -985,6 +1038,19 @@ fn forward(mut pipe: impl Read, sender: &Sender<String>) {
         }
     }
     send(&mut pending);
+}
+
+/// A frame of a spinner or a progress bar, which `winget` 1.28 and older draw also when their
+/// output goes to a pipe: a line of `-\|/`, or one with the blocks of a bar.
+fn is_progress(text: &str) -> bool {
+    let text = text.trim();
+    text.chars().all(|c| "-\\|/".contains(c)) || text.contains(['█', '▒'])
+}
+
+/// Whether a step's program is WinGet's command.
+fn is_winget(program: &str) -> bool {
+    let stem = Path::new(program).file_stem();
+    stem.is_some_and(|stem| stem.eq_ignore_ascii_case("winget"))
 }
 
 /// `text` without the escape sequences terminals take for colors and cursor moves.
@@ -1412,6 +1478,23 @@ mod tests {
             ..machine.clone()
         };
         assert!(!removable(&homeless, Path::new("/.local/bin/uv")));
+    }
+
+    #[test]
+    fn a_spinner_and_a_progress_bar_are_no_lines_of_output() {
+        for frame in ["-", "\\", "|", "/", "  ██████████▒▒▒▒▒  1.00 MB / 2.00 MB"]
+        {
+            assert!(is_progress(frame), "{frame}");
+        }
+        for line in [
+            "Found jq [jqlang.jq] Version 1.8.2",
+            "Successfully installed",
+        ] {
+            assert!(!is_progress(line), "{line}");
+        }
+        let alias = "C:/Users/ada/AppData/Local/Microsoft/WindowsApps/winget.exe";
+        assert!(is_winget("winget") && is_winget(alias));
+        assert!(!is_winget("brew"));
     }
 
     #[cfg(windows)]

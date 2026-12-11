@@ -111,8 +111,23 @@ jobs:
         run: cargo test -p toolup-core --locked --no-fail-fast
 
       # The scan as the app runs it, on a machine no test built. It reads and changes nothing.
+      # On Windows it also reads WinGet's packages through WinGet's COM interface.
       - name: Scan the runner
         run: cargo run -p toolup-core --locked --example scan
+
+      # App Installer brings `winget` and its COM interface, and Windows registers it for each
+      # user, at times late. This is Microsoft's command for it (Windows PowerShell has it).
+      - name: Register WinGet for the runner's user (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: Add-AppxPackage -RegisterByFamilyName -MainPackage Microsoft.DesktopAppInstaller_8wekyb3d8bbwe
+
+      # jq installs, updates and uninstalls through WinGet, the way the app's tasks run it
+      # (tests/winget.rs). The runner runs as an administrator, so this does not show that a user
+      # without administrator rights can install.
+      - name: WinGet tasks (Windows)
+        if: runner.os == 'Windows'
+        run: cargo test -p toolup-core --locked --test winget -- --ignored --nocapture
 
   app:
     name: App (${{ matrix.os }})

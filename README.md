@@ -40,28 +40,29 @@ The catalog has 16 tools. Each row names the install method Toolup uses on each 
 | Tool        | macOS          | Linux          | Windows        |
 | ----------- | -------------- | -------------- | -------------- |
 | bacon       | cargo          | cargo          | cargo          |
-| bat         | Homebrew       | release binary | WinGet ¹       |
+| bat         | Homebrew       | release binary | WinGet         |
 | Claude Code | install script | install script | install script |
-| fd          | Homebrew       | release binary | WinGet ¹       |
+| fd          | Homebrew       | release binary | WinGet         |
 | Gemini CLI  | npm            | npm            | npm            |
-| GitHub CLI  | Homebrew       | release binary | WinGet ¹       |
-| Git         | Homebrew       | not managed ²  | WinGet ¹       |
-| Homebrew    | update only ³  | update only ³  | not managed ²  |
-| jq          | Homebrew       | release binary | WinGet ¹       |
-| Node.js     | not managed ²  | not managed ²  | not managed ²  |
+| GitHub CLI  | Homebrew       | release binary | WinGet         |
+| Git         | Homebrew       | not managed ¹  | WinGet         |
+| Homebrew    | update only ²  | update only ²  | not managed ¹  |
+| jq          | Homebrew       | release binary | WinGet         |
+| Node.js     | not managed ¹  | not managed ¹  | not managed ¹  |
 | pnpm        | install script | install script | install script |
 | pre-commit  | uv             | uv             | uv             |
-| ripgrep     | Homebrew       | release binary | WinGet ¹       |
-| rustup      | install script | install script | not managed ²  |
+| ripgrep     | Homebrew       | release binary | WinGet         |
+| rustup      | install script | install script | not managed ¹  |
 | uv          | install script | install script | install script |
 | Vite+       | install script | install script | install script |
 
-¹ Toolup does not run WinGet tasks yet.
-² The scan finds the tool, and the app points to the official instructions.
-³ You install Homebrew with the command on brew.sh, which asks for an administrator password. Toolup checks for
+¹ The scan finds the tool, and the app points to the official instructions.
+² You install Homebrew with the command on brew.sh, which asks for an administrator password. Toolup checks for
   Homebrew's releases and updates it with `brew update`.
 
 A Homebrew recipe needs Homebrew: on a Mac without it, the app asks you to install Homebrew from brew.sh first.
+On Windows, Toolup asks WinGet for the installer that installs for the current user, so an install needs no
+administrator rights. Toolup reads what WinGet installed, and its updates, through WinGet's COM interface.
 
 To add a tool or change a recipe, see [catalog/README.md](catalog/README.md).
 

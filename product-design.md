@@ -411,7 +411,7 @@ Homebrew、Scoop、npm、cargo、uv 报告的顶层包即使不在目录里也�
 | 直装让我们和 aqua、mise 的核心能力重叠 | v1 只装最新稳定版，不做按项目切换和 shim。直装是配方的一种渠道，何时使用由 7.1 的规则决定 |
 | 各渠道的命令输出格式变化 | 优先解析结构化输出；每个渠道配一组基于真实输出样本的测试 |
 | `winget list` 没有 JSON 输出，表格输出受系统语言和列宽影响 | 走 WinGet 的 COM 接口 `Microsoft.Management.Deployment`，不解析命令行输出，不依赖 PowerShell 模块。Rust 原型在 Windows 11 arm64（winget 1.29）和 Windows Server 2025 x64（winget 1.11）上列出了已安装的包：约 1 秒读完本地目录，对照 `winget` 源第一次约 5 秒，之后不到 1 秒（2026-12-09，见 `prototypes/README.md`） |
-| 调用 WinGet 的 COM 接口，要求 `Microsoft.Management.Deployment.winmd` 在可执行文件旁边。缺了它，对象能创建，取接口时报 `0x80073D54` | Windows 发布包带上这个文件（64 KB，MIT 许可，来自微软的 NuGet 包）。NSH 打包时能不能放进去还没有验证 |
+| 调用 WinGet 的 COM 接口，要求 `Microsoft.Management.Deployment.winmd` 在可执行文件旁边。缺了它，对象能创建，取接口时报 `0x80073D54` | 核心把这个文件（64 KB，MIT 许可，来自微软的 NuGet 包）编进程序，第一次读取 WinGet 之前写到可执行文件旁边。NSH 的 Windows 安装包装在 `%LOCALAPPDATA%\Programs` 下，用户可写。写不进去时，报错说明原因 |
 | App Installer 没有为当前用户注册完时，`winget` 命令不存在，COM 接口报 `0x80040154`（类未注册）。原型在 GitHub 的 Windows 11 运行器上遇到了 | Toolup 把这种状态和"没装 WinGet"区分开，给出微软文档里的修复命令（`Add-AppxPackage -RegisterByFamilyName`），或者经用户同意后代为运行 |
 | WinGet 的 `msstore` 源要求先接受协议，接受前 `winget list` 和 `winget export` 拒绝工作。COM 接口默认把协议当作已接受 | Toolup 不替用户接受协议：连接每个源之前把 `AcceptSourceAgreements` 设成 `false`。`winget` 源没有协议，v1 的配方只用它。要用 `msstore` 时，把条款展示给用户，由用户决定 |
 | 开着 UAC 的机器上，以管理员身份运行的进程可能创建不了 WinGet 的 COM 对象（微软自己的客户端为此另有一条通道）。原型的两台运行器上 UAC 没有拆分管理员的令牌，没有遇到 | 在真实的 Windows 11 开发机上验证。候选办法是用受限令牌起一个子进程去读，原型里这个子进程能正常读取 |

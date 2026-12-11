@@ -19,7 +19,7 @@ use crate::machine::Machine;
 use crate::scan::{Instance, Report};
 use crate::settings::{NPM, Registries, Settings};
 use crate::sources::{self, Layout};
-use crate::{process, rules, version};
+use crate::{process, rules, version, winget};
 
 /// How long Homebrew gets to answer. It may download its formula list first.
 const BREW_LIMIT: Duration = Duration::from_secs(120);
@@ -315,16 +315,17 @@ fn answer(
 }
 
 /// Fills `latest` and `outdated` for the installations Toolup can update: the ones from
-/// Homebrew, npm, cargo and uv, the ones an official script installed, and the binaries Toolup
-/// installed itself. What it could not
+/// Homebrew, WinGet, npm, cargo and uv, the ones an official script installed, and the binaries
+/// Toolup installed itself. What it could not
 /// find out goes to `problems`. The user's rules about updates are applied again, so `outdated`
 /// with a rule means: newer, and held back.
 pub fn check(mut report: Report, catalog: &Catalog, machine: &Machine, web: &dyn Web) -> Report {
-    let mut has_homebrew = false;
+    let (mut has_homebrew, mut has_winget) = (false, false);
     let mut questions: Vec<Question> = Vec::new();
     for tool in &report.tools {
         for instance in &tool.instances {
             has_homebrew |= instance.source == SourceKind::Homebrew;
+            has_winget |= instance.source == SourceKind::Winget;
             if let Some(question) = question(&tool.id, instance)
                 && !questions.contains(&question)
             {
@@ -337,8 +338,9 @@ pub fn check(mut report: Report, catalog: &Catalog, machine: &Machine, web: &dyn
     let settings = Settings::load(machine);
     let registries = settings.mirrors.registries();
     let (settings, registries) = (&settings, &registries);
-    let (homebrew, answers) = std::thread::scope(|scope| {
+    let (homebrew, winget, answers) = std::thread::scope(|scope| {
         let homebrew = has_homebrew.then(|| scope.spawn(|| homebrew_outdated(machine, settings)));
+        let winget = has_winget.then(|| scope.spawn(|| winget::outdated(machine)));
         let asked: Vec<_> = questions
             .iter()
             .map(|question| {
@@ -356,14 +358,18 @@ pub fn check(mut report: Report, catalog: &Catalog, machine: &Machine, web: &dyn
                 Some((question, answer?))
             })
             .collect();
-        let homebrew =
-            homebrew.map(|handle| handle.join().unwrap_or_else(|_| Err(STOPPED.to_string())));
-        (homebrew, answers)
+        let joined = |handle: std::thread::ScopedJoinHandle<'_, _>| {
+            handle.join().unwrap_or_else(|_| Err(STOPPED.to_string()))
+        };
+        (homebrew.map(joined), winget.map(joined), answers)
     });
 
     let mut problems = Vec::new();
     if let Some(Err(problem)) = &homebrew {
         problems.push(format!("Homebrew: {problem}"));
+    }
+    if let Some(Err(problem)) = &winget {
+        problems.push(format!("WinGet: {problem}"));
     }
     for tool in &mut report.tools {
         // One line per question that failed, however many installations asked it.
@@ -377,6 +383,18 @@ pub fn check(mut report: Report, catalog: &Catalog, machine: &Machine, web: &dyn
                         Some(newer) => (Some(newer.clone()), true),
                         None => (instance.version.clone(), false),
                     },
+                    _ => (None, false),
+                },
+                (SourceKind::Winget, _) => match (&winget, &instance.package) {
+                    (Some(Ok(outdated)), Some(package)) => {
+                        let newer = outdated
+                            .iter()
+                            .find(|(id, _)| id.eq_ignore_ascii_case(package));
+                        match newer {
+                            Some((_, newer)) => (Some(newer.clone()), true),
+                            None => (instance.version.clone(), false),
+                        }
+                    }
                     _ => (None, false),
                 },
                 (_, Some(Ok(latest))) => {
