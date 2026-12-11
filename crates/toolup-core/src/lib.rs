@@ -1,4 +1,4 @@
-//! The core of Toolup: the catalog of tools and the signed package a newer one arrives in, the
+//! The core of Toolup: the catalog of tools and the npm package a newer one arrives in, the
 //! scan of what a machine has installed and what is wrong with it, the update check, the tasks
 //! that install, update and uninstall, the install of official binaries, the history of those
 //! tasks, the user's rules about updates, and the user's settings. The interface is a separate
@@ -17,6 +17,7 @@ pub mod scan;
 pub mod settings;
 pub mod shell;
 mod sources;
+pub mod stamp;
 mod store;
 pub mod tasks;
 pub mod version;

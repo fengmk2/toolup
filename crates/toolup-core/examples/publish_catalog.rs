@@ -1,30 +1,35 @@
-//! Signs the catalog of this source tree as the package the apps fetch.
+//! Makes the npm package of this source tree's catalog.
 //!
 //! ```text
-//! cargo run -p toolup-core --example publish_catalog -- <release.secret> <release.cert> <out dir>
+//! cargo run -p toolup-core --example publish_catalog -- <out dir> [<published dir>]
 //! ```
 //!
-//! `nsh keygen` makes the release key, and `nsh certify --apps com.example.toolup.catalog`
-//! makes its certificate with the root key. The package goes to `<out dir>/catalog.nshpkg`.
-//! Nothing is written unless all of this holds:
+//! `<published dir>` holds the package npm has now, unpacked: `npm pack toolup-catalog` and
+//! `tar -xzf` of the file it wrote give the directory `package`. Without it the catalog is a
+//! first publication. The first version on npm holds the name and has no `tools`: every tool
+//! file is new to it. The tool files of this source tree go to `<out dir>` as a package for
+//! `npm publish <out dir>`, with the minute of this run in UTC as the version, when all of
+//! this holds:
 //!
-//! - every tool file passes the catalog's checks,
-//! - `catalog/CHANGELOG.md` has an entry for the version of `catalog/catalog.toml`,
-//! - the version is higher than that of the package already in `<out dir>`,
-//! - an app that trusts the keys of `catalog/roots.txt` takes the package.
+//! - every tool file passes the catalog's checks and is committed,
+//! - a tool file differs from the published ones,
+//! - the version is higher than the published one,
+//! - an app reads every tool file of the package.
 //!
-//! A fourth argument names the public key of a root to check against in place of
-//! `catalog/roots.txt`: a rehearsal with test keys.
+//! With the tool files as npm has them, nothing is written: there is nothing to publish. The
+//! package's `CHANGELOG.md` lists the commits that changed a tool file, as git has them, so the
+//! source tree needs its history.
 
+use std::collections::BTreeMap;
 use std::path::Path;
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 
-use nsh_package::{Certificate, SecretKey};
-use toolup_core::Catalog;
-use toolup_core::catalog::{FILES, VERSION};
-use toolup_core::delivery::{self, PACKAGE, Shipped};
+use toolup_core::catalog::{FILES, PACKAGE};
+use toolup_core::{Catalog, delivery, stamp};
 
-const USAGE: &str = "usage: publish_catalog <release.secret> <release.cert> <out dir> [<root.pub>]";
+const USAGE: &str = "usage: publish_catalog <out dir> [<published dir>]";
+const TOOLS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../catalog/tools");
+const LICENSE: &str = include_str!("../../../LICENSE");
 
 fn main() -> ExitCode {
     match publish() {
@@ -33,71 +38,187 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(why) => {
-            eprintln!("not published: {why}");
+            eprintln!("no package: {why}");
             ExitCode::FAILURE
         }
     }
 }
 
+/// The package npm has now.
+struct Published {
+    version: String,
+    number: u64,
+    /// Its tool files, by file name.
+    tools: BTreeMap<String, String>,
+}
+
 fn publish() -> Result<String, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [key, certificate, out, rehearsal @ ..] = args.as_slice() else {
-        return Err(USAGE.to_string());
+    let (out, published) = match args.as_slice() {
+        [out] => (Path::new(out), None),
+        [out, published] => (Path::new(out), Some(Path::new(published))),
+        _ => return Err(USAGE.to_string()),
     };
-    let read =
-        |path: &str| std::fs::read_to_string(path).map_err(|error| format!("{path}: {error}"));
 
     let (_, problems) = Catalog::parse(FILES.iter().copied());
     if !problems.is_empty() {
         let list: Vec<String> = problems.iter().map(|problem| problem.to_string()).collect();
         return Err(format!("the catalog has problems:\n{}", list.join("\n")));
     }
-    let changes = include_str!("../../../catalog/CHANGELOG.md");
-    let heading = format!("## {VERSION} ");
-    if !changes.lines().any(|line| line.starts_with(&heading)) {
+    let uncommitted = git(&["status", "--porcelain", "--", "."])?;
+    if !uncommitted.is_empty() {
         return Err(format!(
-            "catalog/CHANGELOG.md has no entry `{heading}(date)` for this version"
+            "tool files with changes that are not committed:\n{uncommitted}"
         ));
     }
-    let target = Path::new(out).join(PACKAGE);
-    if let Ok(published) = std::fs::read(&target) {
-        let header = nsh_package::verify_signature(&published);
-        let header = header.map_err(|error| format!("{}: {error}", target.display()))?;
-        let published = header.app().build;
-        if VERSION <= published {
-            return Err(format!(
-                "version {VERSION} is not higher than {published}, the version of {}: raise \
-                 `version` in catalog/catalog.toml",
-                target.display()
-            ));
-        }
+
+    let published = published.map(read).transpose()?;
+    let changes = published
+        .as_ref()
+        .map(|published| changes(&published.tools));
+    if let (Some(published), Some([])) = (&published, changes.as_deref()) {
+        return Ok(format!(
+            "Nothing to publish: the tool files are the ones of {PACKAGE} {}.",
+            published.version
+        ));
+    }
+    let number = stamp::number(delivery::now());
+    let version = stamp::version(number);
+    if let Some(published) = published
+        .as_ref()
+        .filter(|published| number <= published.number)
+    {
+        return Err(format!(
+            "version {version} is not higher than {}, which npm has: run this again in a minute",
+            published.version
+        ));
     }
 
-    let key = SecretKey::from_base64(read(key)?.trim()).map_err(|error| error.to_string())?;
-    let certificate: Certificate = serde_json::from_str(&read(certificate)?)
-        .map_err(|error| format!("{certificate}: {error}"))?;
-    let package = delivery::pack(VERSION, FILES, &key, &certificate)?;
-
-    let roots = match rehearsal {
-        [root] => vec![read(root)?.trim().to_string()],
-        _ => Shipped::builtin().roots,
-    };
-    if roots.is_empty() {
-        return Err("catalog/roots.txt has no root key: no app takes a package".to_string());
-    }
-    let read_back = delivery::inspect(&package, &roots);
+    let files = delivery::pack(PACKAGE, number, FILES, &changelog()?, LICENSE);
+    let read_back = delivery::inspect(&delivery::tarball(&files)?, number);
     let info = read_back.map_err(|error| format!("an app refuses the package: {error}"))?;
     if !info.unread.is_empty() {
         return Err(format!("an app cannot read {}", info.unread.join(", ")));
     }
 
-    std::fs::create_dir_all(out).map_err(|error| format!("{out}: {error}"))?;
-    std::fs::write(&target, &package).map_err(|error| format!("{}: {error}", target.display()))?;
-    Ok(format!(
-        "catalog {VERSION}: {} tool files, {} bytes, signed by key {}: {}",
+    // A file left from another run would go into the package.
+    let empty = std::fs::read_dir(out).map_or(true, |mut entries| entries.next().is_none());
+    if !empty {
+        return Err(format!("{} is not empty", out.display()));
+    }
+    for (path, contents) in &files {
+        let path = out.join(path);
+        let written = path.parent().map_or(Ok(()), std::fs::create_dir_all);
+        let written = written.and_then(|()| std::fs::write(&path, contents));
+        written.map_err(|error| format!("{}: {error}", path.display()))?;
+    }
+    let mut lines = vec![format!(
+        "{PACKAGE} {version}: {} tool files, in {}",
         FILES.len(),
-        package.len(),
-        key.public().id(),
-        target.display()
+        out.display()
+    )];
+    match (&published, changes) {
+        (Some(published), Some(changes)) => {
+            lines.push(format!("Since {}:", published.version));
+            lines.extend(changes);
+        }
+        _ => lines.push("The first publication.".to_string()),
+    }
+    Ok(lines.join("\n"))
+}
+
+/// Reads the package in `dir`: its version and its tool files.
+fn read(dir: &Path) -> Result<Published, String> {
+    let text = |path: &Path| {
+        std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))
+    };
+    let manifest = dir.join("package.json");
+    let json: serde_json::Value = serde_json::from_str(&text(&manifest)?)
+        .map_err(|error| format!("{}: {error}", manifest.display()))?;
+    let version = json["version"].as_str().unwrap_or_default().to_string();
+    let Some(number) = stamp::parse(&version) else {
+        return Err(format!(
+            "{}: `{version}` is no version of a catalog",
+            manifest.display()
+        ));
+    };
+    let mut tools = BTreeMap::new();
+    let dir = dir.join("tools");
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries.filter_map(Result::ok).collect(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => return Err(format!("{}: {error}", dir.display())),
+    };
+    for entry in entries {
+        if let Some(name) = entry
+            .file_name()
+            .to_str()
+            .filter(|name| name.ends_with(".toml"))
+        {
+            tools.insert(name.to_string(), text(&entry.path())?);
+        }
+    }
+    Ok(Published {
+        version,
+        number,
+        tools,
+    })
+}
+
+/// How the tool files of this source tree differ from the published ones: a line per file.
+fn changes(published: &BTreeMap<String, String>) -> Vec<String> {
+    let own: BTreeMap<&str, &str> = FILES.iter().copied().collect();
+    let mut lines = Vec::new();
+    for (name, text) in &own {
+        match published.get(*name) {
+            None => lines.push(format!("- added {name}")),
+            Some(before) if before != text => lines.push(format!("- changed {name}")),
+            Some(_) => {}
+        }
+    }
+    let gone = published
+        .keys()
+        .filter(|name| !own.contains_key(name.as_str()));
+    lines.extend(gone.map(|name| format!("- removed {name}")));
+    lines
+}
+
+/// The package's `CHANGELOG.md`: the commits that changed a tool file, newest first.
+fn changelog() -> Result<String, String> {
+    let commits = git(&[
+        "log",
+        "--date=format-local:%Y-%m-%d",
+        "--format=- %cd %s",
+        "--",
+        ".",
+    ])?;
+    if commits.is_empty() {
+        return Err(
+            "git has no commit that changed a tool file: the package's CHANGELOG.md \
+                    lists them, so this needs a clone with its history"
+                .to_string(),
+        );
+    }
+    Ok(format!(
+        "# Changes\n\nThe commits that changed a tool file, newest first, each with its day in \
+         UTC.\n\n{commits}\n"
     ))
+}
+
+/// What a git command prints, run in the directory of the tool files.
+fn git(args: &[&str]) -> Result<String, String> {
+    let ran = Command::new("git")
+        .arg("-C")
+        .arg(TOOLS)
+        .args(args)
+        .env("TZ", "UTC")
+        .output();
+    let output = ran.map_err(|error| format!("git: {error}"))?;
+    if !output.status.success() {
+        let said = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("git {}: {}", args.join(" "), said.trim()));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .trim_end()
+        .to_string())
 }

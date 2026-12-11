@@ -54,8 +54,8 @@ impl Toolup {
             let outcome = delivery::refresh(&machine, &shipped, &*web, ask, delivery::now());
             let mut updated = false;
             if outcome != Outcome::Skipped {
-                // What the data directory has now: a newer catalog, or none any more once a
-                // revocation list took back the key of the kept one.
+                // What the data directory has now: a newer catalog, or none any more once
+                // npm's registry had another than the one a mirror gave.
                 let next = delivery::load(&machine, &shipped);
                 let mut shelf = shelf().write().unwrap_or_else(PoisonError::into_inner);
                 updated = shelf.info != next.info;

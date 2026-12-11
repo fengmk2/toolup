@@ -1,5 +1,0 @@
-# The root keys an app trusts for a catalog that is newer than its own: one public key per line,
-# as `nsh keygen` writes it into `<name>.pub`. A line that starts with `#` is a comment.
-#
-# No key yet. Until the project has a root key, an app works with the catalog built into it and
-# takes no other.

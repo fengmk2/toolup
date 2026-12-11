@@ -258,13 +258,16 @@ export type Settings = { path_declined: boolean; proxy: string; mirrors: Mirrors
 
 /**
  * The catalog the app works with, and its last look for a newer one. Times are seconds since 1970.
- * `published`: when the catalog was signed, `null` for the one built into the app. `unread`: its files
- * that need a newer app. `address`: where the app asks, `null` when this build takes no other catalog.
- * `checked.error`: why the last look gave nothing.
+ * `at`: when the catalog was published, and for the one built into the app when its tool files last
+ * changed; `null` for a build that does not know. `source`: the npm registry the catalog came from,
+ * `null` for the built-in one. `unread`: its files that need a newer app. `address`: the registry the app
+ * asks, `null` when this build takes no other catalog. `mirror`: the mirror it downloads from first, with
+ * the npm mirror of the settings on. `checked.error`: why the last look gave nothing.
  */
 export type CatalogStatus = {
-  info: { version: number; builtin: number; published: number | null; unread: string[] };
+  info: { version: number; builtin: number; at: number | null; source: string | null; unread: string[] };
   address: string | null;
+  mirror: string | null;
   checked: { at: number | null; error: string | null; fetched: number | null };
 };
 

@@ -1,0 +1,146 @@
+name: Publish catalog
+
+# Publishes the tool files of `catalog/tools` on main as the npm package the apps take a newer
+# catalog from. A person starts it: on the Actions page with "Run workflow", or with
+# `gh workflow run catalog-publish.yml`. A merge to main publishes nothing.
+#
+# The workflow holds no secret. npm lets it publish because the package names this repository,
+# this file and the environment `catalog` as its trusted publisher. catalog/README.md says how
+# that is set up.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Build the package and list what changed. Publish nothing.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One publication at a time: the version is the minute of the run.
+concurrency:
+  group: catalog-publish
+  cancel-in-progress: false
+
+env:
+  # The same Rust as ci.yml.
+  RUST_TOOLCHAIN: "1.100.1"
+  # The name in catalog/catalog.toml.
+  PACKAGE: toolup-catalog
+
+jobs:
+  publish:
+    name: Publish
+    # The menu that starts a run offers every branch. Only main is published.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # A trusted publisher has no branch of its own to name. The environment takes main alone,
+    # and npm takes a publication from this environment alone.
+    environment: catalog
+    permissions:
+      contents: read
+      # npm trades the token GitHub gives this run for the right to publish.
+      id-token: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # The tip of main, whatever commit the run started from: a run that is started again
+          # days later publishes what main has then.
+          ref: main
+          # The package's CHANGELOG.md lists the commits that changed a tool file.
+          fetch-depth: 0
+          persist-credentials: false
+
+      # No cache in a job that publishes.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
+          rustup default "$RUST_TOOLCHAIN"
+
+      # Trusted publishing needs npm 11.5.1 and Node.js 22.14.0, or later ones.
+      - name: Versions
+        run: |
+          node --version
+          npm --version
+          cargo --version
+
+      # What npm has now: the tool files are compared with it. Without a package on npm only
+      # a dry run goes on: npm takes a first publication from a person (catalog/README.md).
+      - name: Fetch the published package
+        id: published
+        working-directory: ${{ runner.temp }}
+        env:
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          mkdir published
+          cd published
+          if version=$(npm view "$PACKAGE" version 2> view.log); then
+            npm pack "$PACKAGE@$version" --silent
+            tar -xzf ./*.tgz
+            echo "dir=$PWD/package" >> "$GITHUB_OUTPUT"
+            echo "npm has $PACKAGE $version"
+          elif grep -q E404 view.log; then
+            echo "npm has no $PACKAGE"
+            if [ "$DRY_RUN" != true ]; then
+              echo "::error::npm has no $PACKAGE yet. A person publishes the first version: see catalog/README.md."
+              exit 1
+            fi
+          else
+            cat view.log
+            exit 1
+          fi
+
+      # Checks the tool files and writes the package, with this minute as its version. With
+      # the tool files as npm has them it writes nothing, and the steps below do nothing.
+      - name: Build the package
+        id: package
+        env:
+          PUBLISHED: ${{ steps.published.outputs.dir }}
+        run: |
+          out="$RUNNER_TEMP/package"
+          cargo run --locked -p toolup-core --example publish_catalog -- "$out" ${PUBLISHED:+"$PUBLISHED"} | tee "$RUNNER_TEMP/summary.txt"
+          {
+            echo '```text'
+            cat "$RUNNER_TEMP/summary.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -f "$out/package.json" ]; then
+            echo "dir=$out" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: List what npm would publish
+        if: ${{ steps.package.outputs.dir != '' && inputs.dry-run }}
+        env:
+          DIR: ${{ steps.package.outputs.dir }}
+        run: npm pack --dry-run "$DIR"
+
+      - name: Publish
+        if: ${{ steps.package.outputs.dir != '' && !inputs.dry-run }}
+        env:
+          DIR: ${{ steps.package.outputs.dir }}
+        run: npm publish "$DIR"
+
+      # npmmirror copies npm's registry by itself, at times hours later. This asks it to copy
+      # the package now, as the button on npmmirror.com/sync/toolup-catalog does. The package
+      # is published either way: a refusal here is a warning.
+      - name: Ask npmmirror to copy the package
+        if: ${{ steps.package.outputs.dir != '' && !inputs.dry-run }}
+        run: |
+          url="https://registry-direct.npmmirror.com/-/package/$PACKAGE/syncs"
+          if curl --fail-with-body --silent --show-error --max-time 30 -X PUT "$url"; then
+            echo
+          else
+            echo "::warning::npmmirror did not take the request to copy $PACKAGE. It copies the package by itself later."
+          fi

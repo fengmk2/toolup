@@ -11,9 +11,9 @@ use serde::{Deserialize, Serialize};
 /// The data format this version of the app reads. A file with a higher number needs a newer app.
 pub const FORMAT: u32 = 1;
 
-// `FILES`: the tool files built into the app. `VERSION`: the version of the catalog they are.
-// `URL` and `ROOTS`: where this build asks for a newer catalog, and the root keys it trusts for
-// one (`delivery`).
+// `FILES`: the tool files built into the app. `VERSION`: the version of the catalog they are, a
+// number of `stamp`. `PACKAGE`: the npm package the catalog is published as. `PUBLISHED`: whether
+// this build asks a registry for a newer one (`delivery`).
 include!(concat!(env!("OUT_DIR"), "/catalog_files.rs"));
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
