@@ -10,7 +10,7 @@
 use toolup_core::latest;
 use toolup_core::scan::Standing;
 use toolup_core::tasks::{self, Action, Request, Step};
-use toolup_core::{Catalog, Machine, scan};
+use toolup_core::{Catalog, Machine, scan, winget};
 
 fn main() {
     let (catalog, machine) = (Catalog::builtin(), Machine::current());
@@ -74,6 +74,21 @@ fn main() {
         report.others.len(),
         report.elapsed_ms
     );
+    // What WinGet reports of the catalog's packages, and where it says their installers put them.
+    match winget::installed(&machine) {
+        Ok(installed) => {
+            for package in winget::packages(catalog, &installed) {
+                let location = package.location.map(|path| path.display().to_string());
+                println!(
+                    "WinGet: {} {} at {}",
+                    package.name,
+                    package.version.as_deref().unwrap_or("?"),
+                    location.as_deref().unwrap_or("(no directory)")
+                );
+            }
+        }
+        Err(problem) => println!("WinGet: {problem}"),
+    }
     if !check {
         return;
     }
