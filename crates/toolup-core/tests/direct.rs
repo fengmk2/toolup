@@ -620,12 +620,17 @@ echo "$*" >> "$prefix/calls"
         lines.contains(&format!("ripgrep 15.1.0 is installed at {}", rg.display())),
         "{lines:#?}"
     );
-    assert_eq!(
-        std::fs::read_to_string(brew.join("calls")).unwrap(),
-        "uninstall ripgrep\n"
-    );
+    // Each scan asks Homebrew its version, which changes nothing. The task asks for one uninstall.
+    let calls = std::fs::read_to_string(brew.join("calls")).unwrap();
+    let changes: Vec<&str> = calls.lines().filter(|call| *call != "--version").collect();
+    assert_eq!(changes, ["uninstall ripgrep"]);
     let report = fixture.scan();
-    let sources: Vec<_> = report.tools[0]
+    let ripgrep = report
+        .tools
+        .iter()
+        .find(|tool| tool.id == "ripgrep")
+        .unwrap();
+    let sources: Vec<_> = ripgrep
         .instances
         .iter()
         .map(|instance| instance.source)

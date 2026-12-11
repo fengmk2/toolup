@@ -14,6 +14,7 @@ platforms = ["macos"]
 source = "homebrew"
 package = "ripgrep"
 docs = "https://github.com/BurntSushi/ripgrep#installation"
+requires = ["homebrew"]
 
 [recipe.reason]
 en = "The project's documentation lists Homebrew for macOS."

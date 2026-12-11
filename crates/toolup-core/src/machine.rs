@@ -89,7 +89,7 @@ impl Machine {
     }
 
     /// Replaces a leading `~` with the home directory and `%NAME%` with that variable.
-    /// `%USERPROFILE%` is the home directory.
+    /// `%USERPROFILE%` is the home directory, and `%HOMEBREW_PREFIX%` [`Machine::homebrew_prefix`].
     pub fn expand(&self, template: &str) -> PathBuf {
         let home = self.home.to_string_lossy();
         let mut text = match template.strip_prefix('~') {
@@ -105,11 +105,31 @@ impl Machine {
             let name = &text[start + 1..start + 1 + length];
             let value = match name {
                 "USERPROFILE" => home.to_string(),
+                "HOMEBREW_PREFIX" => self
+                    .homebrew_prefix()
+                    .map(|prefix| prefix.display().to_string())
+                    .unwrap_or_default(),
                 _ => self.var(name).unwrap_or_default().to_string(),
             };
             text.replace_range(start..start + length + 2, &value);
         }
         PathBuf::from(text)
+    }
+
+    /// Where Homebrew is: `HOMEBREW_PREFIX`, which `brew shellenv` sets in a shell, else the
+    /// prefix Homebrew's installer picks on this machine. A window started from the Dock has no
+    /// shell's variables.
+    pub fn homebrew_prefix(&self) -> Option<PathBuf> {
+        if let Some(prefix) = self.var("HOMEBREW_PREFIX") {
+            return Some(PathBuf::from(prefix));
+        }
+        let prefix = match (self.platform, self.arch) {
+            (Platform::Macos, Arch::Arm64) => "/opt/homebrew",
+            (Platform::Macos, Arch::X64) => "/usr/local",
+            (Platform::Linux, _) => "/home/linuxbrew/.linuxbrew",
+            (Platform::Windows, _) => return None,
+        };
+        Some(PathBuf::from(prefix))
     }
 
     /// Every place on PATH that has the executable `bin`, in PATH order.
@@ -195,6 +215,37 @@ mod tests {
             PathBuf::from("C:/Users/ada/AppData/Local/pnpm")
         );
         assert_eq!(machine.expand("%MISSING%/x"), PathBuf::from("/x"));
+    }
+
+    #[test]
+    fn homebrew_is_where_its_installer_puts_it_unless_the_shell_says_otherwise() {
+        let on = |platform, arch| {
+            let machine = Machine {
+                arch,
+                ..machine(platform)
+            };
+            machine.expand("%HOMEBREW_PREFIX%/bin")
+        };
+        assert_eq!(
+            on(Platform::Macos, Arch::Arm64),
+            PathBuf::from("/opt/homebrew/bin")
+        );
+        assert_eq!(
+            on(Platform::Macos, Arch::X64),
+            PathBuf::from("/usr/local/bin")
+        );
+        assert_eq!(
+            on(Platform::Linux, Arch::X64),
+            PathBuf::from("/home/linuxbrew/.linuxbrew/bin")
+        );
+        let mut machine = machine(Platform::Macos);
+        machine
+            .env
+            .insert("HOMEBREW_PREFIX".to_string(), "/Users/ada/brew".to_string());
+        assert_eq!(
+            machine.expand("%HOMEBREW_PREFIX%/bin"),
+            PathBuf::from("/Users/ada/brew/bin")
+        );
     }
 
     #[test]

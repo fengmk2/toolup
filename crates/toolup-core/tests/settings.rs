@@ -321,6 +321,10 @@ fn the_update_check_asks_the_mirror_an_update_installs_from() {
     // The mirrors are behind: the official registries have newer versions.
     const WEB: Pages = Pages(&[
         (
+            "https://github.com/Homebrew/brew/releases/latest",
+            "https://github.com/Homebrew/brew/releases/tag/7.0.21",
+        ),
+        (
             "https://index.crates.io/ba/co/bacon",
             r#"{"name":"bacon","vers":"3.22.0","yanked":false}"#,
         ),

@@ -11,8 +11,8 @@ terms below are the ones the source states. Nobody has read each owner's brand g
 
 ## From Simple Icons
 
-Ten marks come from [Simple Icons](https://simpleicons.org) 16 (`simple-icons` on npm), which draws each brand's
-logo as one path. The collection is CC0 1.0, and its disclaimer leaves permissions and brand guidelines to
+Eleven marks come from [Simple Icons](https://simpleicons.org) 16 (`simple-icons` on npm), which draws each brand's
+logo as one path. Homebrew's came later, from 16.40.0 (2026-12-11). The collection is CC0 1.0, and its disclaimer leaves permissions and brand guidelines to
 whoever uses a mark. The source and the license of each are from the collection's own data.
 
 | File | Mark | Source the collection names | Terms it names |
@@ -22,6 +22,7 @@ whoever uses a mark. The source and the license of each are from the collection'
 | `gemini-cli.svg` | Google Gemini | gemini.google.com | none |
 | `gh.svg` | GitHub | github.com/logos | guidelines on that page |
 | `git.svg` | Git | git-scm.com/community/logos | CC BY 3.0 |
+| `homebrew.svg` | Homebrew | `assets/img/homebrew.svg` in Homebrew/brew.sh | none (the repository is BSD 2-Clause) |
 | `node.svg` | Node.js | nodejs.org/en/about/branding | guidelines on that page |
 | `pnpm.svg` | pnpm | pnpm.io/logos | none |
 | `pre-commit.svg` | pre-commit | `logo.svg` in pre-commit/pre-commit.com | none (that repository has no license file) |

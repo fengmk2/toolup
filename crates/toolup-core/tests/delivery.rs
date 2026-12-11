@@ -877,8 +877,8 @@ fn the_publisher_makes_a_package_of_data_and_sees_what_an_app_reads_from_it() {
     );
     assert!(text("package.json").starts_with("{\n  \"name\": \"toolup-catalog\",\n"));
     assert!(text("README.md").starts_with("# toolup-catalog\n\nThe catalog"));
-    assert_eq!(text("tools/ripgrep.toml"), files[11].1);
-    assert_eq!(files[11].0, "ripgrep.toml");
+    let ripgrep = files.iter().find(|file| file.0 == "ripgrep.toml").unwrap();
+    assert_eq!(text("tools/ripgrep.toml"), ripgrep.1);
 
     let bytes = delivery::tarball(&packed).unwrap();
     let info = delivery::inspect(&bytes, number(V2)).unwrap();

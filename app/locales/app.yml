@@ -118,6 +118,9 @@ available:
   unsupported:
     en: Not supported yet
     zh: 暂不支持安装
+  by_hand:
+    en: Install by hand
+    zh: 需手动安装
   newer_app:
     en: Needs a newer Toolup
     zh: 需要新版 Toolup
@@ -390,6 +393,9 @@ detail:
   newer_app:
     en: This install method needs a newer version of Toolup.
     zh: 这个装法需要更新版本的 Toolup。
+  by_hand:
+    en: You install this tool yourself. Toolup checks for its updates and runs them.
+    zh: 这个工具需要你自己安装，Toolup 负责检查和执行更新。
   withdrawn:
     en: The catalog took this install method back. Toolup installs and updates nothing with it.
     zh: 目录已经撤回这个装法，Toolup 不再用它安装和更新。

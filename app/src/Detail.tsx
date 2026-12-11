@@ -5,7 +5,7 @@ import { platform, resource, Text, View } from "nsh";
 import { Button, Link } from "nsh/base";
 import { t } from "nsh/i18n";
 import type { Ask } from "./Confirm";
-import { leading, offer, plan, updatable } from "./core";
+import { byHand, leading, offer, plan, updatable } from "./core";
 import type { Choice, Finding, Instance, Offer, Recipe, Refusal, Scan, Source, Tool, ToolReport } from "./core";
 import type { Task } from "./tasks";
 import { buttonClass, findingText, idleButtonClass, linkClass, local, mono, note, primaryButtonClass, primaryTextClass, short, sourceName, statusName, when } from "./text";
@@ -275,6 +275,12 @@ function RecipeNote(props: { recipe: Recipe | undefined }) {
         </>
       ) : source() === "needsnewerapp" ? (
         <Text class="text-foreground">{t("detail.newer_app")}</Text>
+      ) : byHand(props.recipe) ? (
+        <>
+          <Text class="text-foreground">{t("detail.by_hand")}</Text>
+          <Text class="text-muted-foreground">{reason()}</Text>
+          <Docs href={docs()} />
+        </>
       ) : (
         <>
           <Text class="text-foreground">{t("detail.recipe", { source: t(`source.${source() as Source}`) })}</Text>

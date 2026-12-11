@@ -14,6 +14,7 @@ platforms = ["macos"]
 source = "homebrew"
 package = "bat"
 docs = "https://github.com/sharkdp/bat#installation"
+requires = ["homebrew"]
 
 [recipe.reason]
 en = "The project's documentation lists Homebrew for macOS."

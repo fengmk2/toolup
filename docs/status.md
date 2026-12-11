@@ -12,6 +12,8 @@ The app runs on macOS as a window and in a terminal.
 - It checks for updates. Homebrew answers for its formulae. A package from npm, cargo or uv is compared with the
   registry its package manager installs from: the npm registry, crates.io, PyPI, or the mirror the settings turn
   on. For a tool an official script installed, the catalog names the page that publishes the latest version.
+  Homebrew itself is one: you install it by hand, Toolup compares it with its latest GitHub release and updates it
+  with `brew update`. A checkout past a release (`7.0.21-6-gd0bf59d`) counts as newer than that release.
 - It installs, updates and uninstalls through Homebrew, npm, cargo, uv and official install scripts. Before a task
   starts, the app shows every command the task runs and every path it deletes. Tasks of one source run one at a
   time, and a running task can be cancelled.
@@ -90,7 +92,7 @@ tool an inspector on the right with each installation's path and buttons. An upd
 version (`15.1.0 → 16.0.0`), with the part that changes on the one accent color, the yellow of a tool's handle.
 That color marks what the user can act on: the update button, the count of updates, the changed part of a version.
 The theme (light and dark) is in `app/nsh.json`. A tool's own logo stands before its name, in the color of the
-text: 12 of the catalog's 15 tools have one in `app/src/icons/tools`, whose README names each source and its
+text: 13 of the catalog's 16 tools have one in `app/src/icons/tools`, whose README names each source and its
 terms, and the others show the first letter of their name. The terminal app has the same views as a row of tabs,
 and the selected tool under the table. It shows no logos. Screenshots of the window on one Mac in both appearances
 were the check of the look (2026-12-10). The terminal app's screen was read as text there.

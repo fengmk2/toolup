@@ -421,10 +421,14 @@ impl Planner<'_> {
             return Err(Refusal::Requires { tools: missing });
         }
         Ok(match &recipe.method {
-            Method::Script(script) => (
-                SourceKind::Script,
-                commands(&script.install, self.tool, None, self.machine),
-            ),
+            Method::Script(script) => {
+                // You install this tool by hand: Toolup only updates it.
+                let install = script.install.as_deref().ok_or(Refusal::NoRecipe)?;
+                (
+                    SourceKind::Script,
+                    commands(install, self.tool, None, self.machine),
+                )
+            }
             Method::Homebrew(package) => (
                 SourceKind::Homebrew,
                 vec![self.brew("install", &package.package)],
@@ -506,6 +510,9 @@ impl Planner<'_> {
                 };
                 if update {
                     commands(&script.update, self.tool, Some(instance), self.machine)
+                } else if script.uninstall.is_empty() && script.remove.is_empty() {
+                    // A tool you install by hand is yours to uninstall.
+                    return Err(Refusal::NoRecipe);
                 } else {
                     let uninstall = &script.uninstall;
                     let mut steps = commands(uninstall, self.tool, Some(instance), self.machine);

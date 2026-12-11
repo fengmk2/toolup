@@ -6,7 +6,7 @@ import type { DataTableCell } from "nsh/base";
 import { t } from "nsh/i18n";
 import { Confirm } from "./Confirm";
 import type { Ask } from "./Confirm";
-import { check, fromOtherSource, leading, lookForCatalog, offer, scan, setRule, updatable } from "./core";
+import { byHand, check, fromOtherSource, leading, lookForCatalog, offer, scan, setRule, updatable } from "./core";
 import type { Choice, Instance, Offer, Scan, Source, Tool, ToolReport } from "./core";
 import { Detail } from "./Detail";
 import iconAll from "./icons/all.svg";
@@ -156,6 +156,7 @@ export function Installed() {
     const source = recipe?.method.source;
     if (!source || source === "unsupported") return t("available.unsupported");
     if (recipe.withdrawn) return t("available.withdrawn");
+    if (byHand(recipe)) return t("available.by_hand");
     return source === "needsnewerapp" ? t("available.newer_app") : t(`source.${source as Source}`);
   };
   const availableRows = computed(() =>

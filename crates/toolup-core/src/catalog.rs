@@ -208,7 +208,9 @@ impl Method {
 /// list starts one.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Script {
-    pub install: Vec<Vec<String>>,
+    /// `None`: you install the tool by hand, and Toolup only updates it. Homebrew's installer
+    /// asks for an administrator password, which a task cannot type.
+    pub install: Option<Vec<Vec<String>>>,
     pub update: Vec<Vec<String>>,
     /// Commands that uninstall. They run before `remove`.
     #[serde(default)]
@@ -720,15 +722,23 @@ fn check_recipe(tool: &Tool, recipe: &Recipe, problems: &mut Vec<String>) {
     }
     match &recipe.method {
         Method::Script(script) => {
-            for (name, commands) in [("install", &script.install), ("update", &script.update)] {
-                if commands.is_empty() {
+            // Toolup 0.1.0 reads a recipe without `install` as broken and skips it, but runs an
+            // empty `install`: leave the field out instead.
+            let install = script.install.as_deref();
+            for (name, commands) in [("install", install), ("update", Some(&script.update[..]))] {
+                if commands.is_some_and(<[_]>::is_empty) {
                     problems.push(format!("`{name}` is empty"));
                 }
             }
-            if script.uninstall.is_empty() && script.remove.is_empty() {
+            // A tool you install by hand is yours to uninstall.
+            if install.is_some() && script.uninstall.is_empty() && script.remove.is_empty() {
                 problems.push("nothing uninstalls the tool: give `uninstall` commands, `remove` paths, or both".to_string());
             }
-            for commands in [&script.install, &script.update, &script.uninstall] {
+            for commands in [
+                install.unwrap_or_default(),
+                &script.update,
+                &script.uninstall,
+            ] {
                 if commands
                     .iter()
                     .any(|command| command.is_empty() || command[0].is_empty())
@@ -1251,6 +1261,34 @@ bin_dirs = ["~/.local/bin"]
             "uninstall = [[\"uv\", \"self\", \"uninstall\"]]\nbin_dirs =",
         );
         assert_eq!(parse_one("uv.toml", &listed).1, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_script_that_toolup_only_updates_has_no_install_and_no_uninstall() {
+        // Homebrew's installer and uninstaller ask for an administrator password, which a task
+        // cannot type: the recipe updates the tool and leaves both to the user.
+        let install =
+            "install = [[\"sh\", \"-c\", \"curl -LsSf https://astral.sh/uv/install.sh | sh\"]]\n";
+        let remove = "remove = [\"~/.local/bin/uv\", \"~/.local/bin/uvx\"]\n";
+        let text = UV.replace(install, "").replace(remove, "");
+        let (catalog, problems) = parse_one("uv.toml", &text);
+        assert_eq!(problems, Vec::<String>::new());
+        let recipe = catalog
+            .tool("uv")
+            .and_then(|tool| tool.recipe(Platform::Macos));
+        let Some(Method::Script(script)) = recipe.map(|recipe| &recipe.method) else {
+            panic!("{recipe:?}");
+        };
+        assert!(script.install.is_none() && script.uninstall.is_empty());
+
+        // A script that installs the tool also says how it goes away.
+        let (_, problems) = parse_one("uv.toml", &UV.replace(remove, ""));
+        assert!(
+            problems
+                .iter()
+                .any(|problem| problem.contains("nothing uninstalls the tool")),
+            "{problems:?}"
+        );
     }
 
     #[test]

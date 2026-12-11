@@ -53,8 +53,8 @@ pub fn extract(text: &str) -> Option<String> {
 }
 
 /// Whether version `a` is newer than version `b`: by their dotted numbers, and a version with a
-/// pre-release suffix is older than the same numbers without one. `false` when either is not a
-/// version.
+/// pre-release suffix is older than the same numbers without one, a checkout past them newer.
+/// `false` when either is not a version.
 pub fn newer(a: &str, b: &str) -> bool {
     match (parse(a), parse(b)) {
         (Some(a), Some(b)) => a > b,
@@ -62,8 +62,18 @@ pub fn newer(a: &str, b: &str) -> bool {
     }
 }
 
-/// The numbers of a version, whether it is a release, and its pre-release suffix.
-fn parse(version: &str) -> Option<(Vec<u64>, bool, String)> {
+/// Where a version stands among those with its numbers, earliest first.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Stage {
+    /// `2.0.0-rc.1`
+    Pre(String),
+    Release,
+    /// So many commits after the release, as `git describe` writes them: `7.0.21-6-gd0bf59d`.
+    Past(u64),
+}
+
+/// The numbers of a version and its stage.
+fn parse(version: &str) -> Option<(Vec<u64>, Stage)> {
     let version = version.strip_prefix('v').unwrap_or(version);
     let (numbers, suffix) = match version.find(['-', '+']) {
         Some(at) => version.split_at(at),
@@ -77,8 +87,19 @@ fn parse(version: &str) -> Option<(Vec<u64>, bool, String)> {
     while numbers.len() > 1 && numbers.last() == Some(&0) {
         numbers.pop();
     }
-    let pre = suffix.strip_prefix('-').unwrap_or("");
-    Some((numbers, pre.is_empty(), pre.to_string()))
+    let stage = match suffix.strip_prefix('-') {
+        None | Some("") => Stage::Release,
+        Some(pre) => commits_past(pre).map_or_else(|| Stage::Pre(pre.to_string()), Stage::Past),
+    };
+    Some((numbers, stage))
+}
+
+/// The commits of `6-gd0bf59d`: a count, then `g` and an abbreviated commit, maybe `-dirty`.
+fn commits_past(suffix: &str) -> Option<u64> {
+    let suffix = suffix.strip_suffix("-dirty").unwrap_or(suffix);
+    let (commits, commit) = suffix.split_once("-g")?;
+    let is_commit = commit.len() >= 4 && commit.chars().all(|c| c.is_ascii_hexdigit());
+    is_commit.then(|| commits.parse().ok()).flatten()
 }
 
 #[cfg(test)]
@@ -96,6 +117,15 @@ mod tests {
         assert!(!newer("1.29.3", "1.29.3"));
         assert!(!newer("1.29.2", "1.29.3"));
         assert!(!newer("nightly", "1.0.0"));
+    }
+
+    #[test]
+    fn a_checkout_past_a_release_is_not_older_than_it() {
+        // `git describe` of Homebrew six commits after the 7.0.21 tag.
+        assert!(!newer("7.0.21", "7.0.21-6-gd0bf59d"));
+        assert!(!newer("7.0.21", "7.0.21-6-gd0bf59d-dirty"));
+        assert!(newer("7.0.22", "7.0.21-6-gd0bf59d"));
+        assert!(newer("7.0.21", "7.0.20-6-gd0bf59d"));
     }
 
     #[test]

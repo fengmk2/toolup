@@ -16,7 +16,7 @@ use toolup_core::history::History;
 use toolup_core::latest::{self, Web};
 use toolup_core::machine::Arch;
 use toolup_core::rules::{self, Choice, Rule};
-use toolup_core::scan::Standing;
+use toolup_core::scan::{Standing, ToolReport};
 use toolup_core::tasks::{
     Action, Event, Plan, Refusal, Replaced, Request, Status, Step, again, plan,
 };
@@ -86,10 +86,25 @@ impl Fixture {
         scan(Catalog::builtin(), &self.machine)
     }
 
+    /// What the test asked the program that logs at `at`. A scan asks Homebrew its version, which
+    /// changes nothing, so that call is left out.
     fn calls(&self, at: &Path) -> Vec<String> {
         let text = std::fs::read_to_string(at.join("calls")).unwrap_or_default();
-        text.lines().map(str::to_string).collect()
+        let asked = text.lines().filter(|call| *call != "--version");
+        asked.map(str::to_string).collect()
     }
+}
+
+/// The tool `id` in `report`.
+fn found<'a>(report: &'a Report, id: &str) -> &'a ToolReport {
+    let ids: Vec<&str> = report.tools.iter().map(|tool| tool.id.as_str()).collect();
+    let tool = report.tools.iter().find(|tool| tool.id == id);
+    tool.unwrap_or_else(|| panic!("the report has no {id}, only {ids:?}"))
+}
+
+/// The ids of the tools in `report`.
+fn ids(report: &Report) -> Vec<&str> {
+    report.tools.iter().map(|tool| tool.id.as_str()).collect()
 }
 
 /// A Mac with Homebrew and nothing from the catalog but what `tools` adds.
@@ -312,6 +327,117 @@ fn installing_needs_the_tools_the_recipe_requires() {
     );
 }
 
+#[test]
+fn installing_through_homebrew_needs_homebrew() {
+    // A Mac without Homebrew: `brew install` could only fail, so the app asks for Homebrew first.
+    let fixture = fixture(|_, _| {});
+    std::fs::remove_file(fixture.brew.join("bin/brew")).unwrap();
+    let report = fixture.scan();
+    for tool in ["bat", "fd", "gh", "jq", "ripgrep"] {
+        assert_eq!(
+            plan(
+                Catalog::builtin(),
+                &fixture.machine,
+                &report,
+                &request(Action::Install, tool, None),
+            ),
+            Err(Refusal::Requires {
+                tools: vec!["homebrew".to_string()]
+            }),
+            "{tool}"
+        );
+    }
+}
+
+#[test]
+fn homebrew_updates_itself_and_leaves_installing_to_its_installer() {
+    // Homebrew six commits past its 7.0.21 tag, as a developer's checkout is.
+    const HOMEBREW: &str = r#"prefix="${0%/bin/brew}"
+echo "$*" >> "$prefix/calls"
+case "$*" in
+  "--version") echo "Homebrew 7.0.21-6-gd0bf59d" ;;
+  "update") echo "Updated Homebrew from 7.0.21 to 7.0.22." ;;
+esac"#;
+    let fixture = fixture(|_, brew| script(&brew.join("bin/brew"), HOMEBREW));
+    let checked = |pages: &'static [(&'static str, &'static str)]| {
+        latest::check(
+            fixture.scan(),
+            Catalog::builtin(),
+            &fixture.machine,
+            &Pages(pages),
+        )
+    };
+
+    // The installer put it there: Toolup counts it as the recipe's, and asks GitHub for the
+    // latest release. The checkout is not behind the tag it started from.
+    let report = checked(&[HOMEBREW_RELEASE]);
+    let brew = &found(&report, "homebrew").instances[0];
+    assert_eq!(
+        (brew.source, brew.standing, brew.version.as_deref()),
+        (
+            SourceKind::Script,
+            Standing::Recommended,
+            Some("7.0.21-6-gd0bf59d")
+        )
+    );
+    assert_eq!(
+        (brew.latest.as_deref(), brew.outdated),
+        (Some("7.0.21"), false)
+    );
+    let report = checked(&[(
+        HOMEBREW_RELEASE.0,
+        "https://github.com/Homebrew/brew/releases/tag/7.0.22",
+    )]);
+    let brew = &found(&report, "homebrew").instances[0];
+    assert_eq!(
+        (brew.latest.as_deref(), brew.outdated),
+        (Some("7.0.22"), true)
+    );
+
+    // `brew update` updates it, with Homebrew's own executable.
+    let planned = |action: Action| {
+        plan(
+            Catalog::builtin(),
+            &fixture.machine,
+            &report,
+            &request(action, "homebrew", Some(0)),
+        )
+    };
+    let update = planned(Action::Update).unwrap();
+    assert_eq!(
+        lines(&update),
+        [format!(
+            "{} update",
+            fixture.brew.join("bin/brew").display()
+        )]
+    );
+    let tasks = Arc::new(Tasks::default());
+    let id = tasks.start(update, fixture.machine.clone());
+    let told = follow(&tasks).remove(&id).unwrap();
+    assert_eq!(told.statuses.last(), Some(&Status::Succeeded), "{told:?}");
+    assert_eq!(fixture.calls(&fixture.brew), ["update"]);
+
+    // Its installer and its uninstaller ask for an administrator password: Toolup runs neither.
+    assert_eq!(planned(Action::Uninstall), Err(Refusal::NoRecipe));
+    std::fs::remove_file(fixture.brew.join("bin/brew")).unwrap();
+    let report = fixture.scan();
+    assert_eq!(
+        plan(
+            Catalog::builtin(),
+            &fixture.machine,
+            &report,
+            &request(Action::Install, "homebrew", None),
+        ),
+        Err(Refusal::NoRecipe)
+    );
+}
+
+/// Where GitHub sends a request for Homebrew's latest release.
+const HOMEBREW_RELEASE: (&str, &str) = (
+    "https://github.com/Homebrew/brew/releases/latest",
+    "https://github.com/Homebrew/brew/releases/tag/7.0.21",
+);
+
 /// The crates.io index of bacon: one line per release. 3.27.0 was yanked, and 3.28.0-rc.1 is a
 /// pre-release.
 const BACON_INDEX: (&str, &str) = (
@@ -366,6 +492,7 @@ fn the_update_check_asks_each_source_for_its_latest_version() {
         ], "casks": []}"#,
     );
     let web = Pages(&[
+        HOMEBREW_RELEASE,
         (
             "https://github.com/astral-sh/uv/releases/latest",
             "https://github.com/astral-sh/uv/releases/tag/0.13.13",
@@ -438,7 +565,7 @@ fn the_update_check_says_what_it_could_not_find_out() {
         &Pages(&[]),
     );
     assert!(report.checked);
-    assert_eq!(report.problems.len(), 4, "{:?}", report.problems);
+    assert_eq!(report.problems.len(), 5, "{:?}", report.problems);
     assert!(
         report.problems[0].starts_with("Homebrew: `brew outdated` printed no JSON"),
         "{:?}",
@@ -448,6 +575,7 @@ fn the_update_check_says_what_it_could_not_find_out() {
         report.problems[1..],
         [
             "bacon: no page at https://index.crates.io/ba/co/bacon",
+            "Homebrew: no page at https://github.com/Homebrew/brew/releases/latest",
             "rustup: no page at https://static.rust-lang.org/rustup/release-stable.toml",
             "uv: no page at https://github.com/astral-sh/uv/releases/latest"
         ]
@@ -532,7 +660,8 @@ fn installing_and_uninstalling_through_homebrew() {
     let fixture = fixture(|_, _| {});
     let catalog = Catalog::builtin();
     let report = fixture.scan();
-    assert!(report.tools.is_empty(), "{:?}", report.tools);
+    // Homebrew itself, and nothing installed through it.
+    assert_eq!(ids(&report), ["homebrew"]);
 
     let tasks = Arc::new(Tasks::default());
     let install = plan(
@@ -559,7 +688,7 @@ fn installing_and_uninstalling_through_homebrew() {
     );
 
     let report = fixture.scan();
-    let fd = &report.tools[0];
+    let fd = found(&report, "fd");
     assert_eq!(
         (fd.id.as_str(), fd.instances[0].source),
         ("fd", SourceKind::Homebrew)
@@ -576,7 +705,7 @@ fn installing_and_uninstalling_through_homebrew() {
     let id = tasks.start(uninstall, fixture.machine.clone());
     let told = follow(&tasks).remove(&id).unwrap();
     assert_eq!(told.statuses.last(), Some(&Status::Succeeded));
-    assert!(fixture.scan().tools.is_empty());
+    assert_eq!(ids(&fixture.scan()), ["homebrew"]);
     assert_eq!(fixture.calls(&fixture.brew), ["install fd", "uninstall fd"]);
 }
 
@@ -606,7 +735,7 @@ fn installing_updating_and_uninstalling_through_the_official_script() {
         "$ sh -c 'curl -LsSf https://astral.sh/uv/install.sh | sh'"
     );
     let report = fixture.scan();
-    let uv = &report.tools[0].instances[0];
+    let uv = &found(&report, "uv").instances[0];
     assert_eq!(
         (uv.source, uv.version.as_deref(), uv.on_path),
         (SourceKind::Script, Some("0.13.13"), true)
@@ -627,7 +756,7 @@ fn installing_updating_and_uninstalling_through_the_official_script() {
         ]
     );
     assert!(!uv.exists());
-    assert!(fixture.scan().tools.is_empty());
+    assert_eq!(ids(&fixture.scan()), ["homebrew"]);
 }
 
 #[test]
@@ -889,10 +1018,13 @@ fn npm_works_in_the_prefix_the_package_sits_in() {
     };
     use SourceKind::Npm;
 
-    let web = Pages(&[(
-        "https://registry.npmjs.org/@google/gemini-cli/latest",
-        r#"{"name": "@google/gemini-cli", "version": "0.73.0"}"#,
-    )]);
+    let web = Pages(&[
+        HOMEBREW_RELEASE,
+        (
+            "https://registry.npmjs.org/@google/gemini-cli/latest",
+            r#"{"name": "@google/gemini-cli", "version": "0.73.0"}"#,
+        ),
+    ]);
     let report = latest::check(scan(catalog, &machine), catalog, &machine, &web);
     assert_eq!(report.problems, Vec::<String>::new());
     assert_eq!(
@@ -1025,6 +1157,7 @@ fn cargo_installs_updates_and_uninstalls_a_crate() {
     });
     let (catalog, machine) = (Catalog::builtin(), &fixture.machine);
     const WEB: Pages = Pages(&[
+        HOMEBREW_RELEASE,
         BACON_INDEX,
         (
             "https://static.rust-lang.org/rustup/release-stable.toml",
@@ -1101,7 +1234,8 @@ fn a_crate_from_a_git_repository_or_a_folder_is_not_updated_from_crates_io() {
     });
     let (catalog, machine) = (Catalog::builtin(), &fixture.machine);
     // Nothing is asked: a network without pages gives no problem.
-    let report = latest::check(scan(catalog, machine), catalog, machine, &Pages(&[]));
+    let web = Pages(&[HOMEBREW_RELEASE]);
+    let report = latest::check(scan(catalog, machine), catalog, machine, &web);
     assert_eq!(report.problems, Vec::<String>::new());
     assert_eq!(
         checked(&report, "bacon"),
@@ -1146,6 +1280,7 @@ fn uv_installs_upgrades_and_uninstalls_a_tool() {
     let fixture = fixture(|home, _| script(&home.join(".local/bin/uv"), UV));
     let (catalog, machine) = (Catalog::builtin(), &fixture.machine);
     const WEB: Pages = Pages(&[
+        HOMEBREW_RELEASE,
         (
             "https://pypi.org/pypi/pre-commit/json",
             r#"{"info": {"name": "pre_commit", "version": "4.7.0"}, "releases": {}}"#,
@@ -1276,8 +1411,8 @@ fn switching_installs_the_catalogs_way_then_uninstalls_the_old_installation() {
     );
 
     let report = fixture.scan();
-    assert_eq!(report.tools.len(), 1, "{:?}", report.tools);
-    let uv = &report.tools[0].instances;
+    assert_eq!(ids(&report), ["homebrew", "uv"]);
+    let uv = &found(&report, "uv").instances;
     assert_eq!(uv.len(), 1, "{uv:?}");
     assert_eq!(
         (uv[0].source, uv[0].standing, uv[0].active),
@@ -1381,7 +1516,7 @@ fn a_switch_that_does_not_install_keeps_the_old_installation() {
     };
     let still_from_homebrew = |fixture: &Fixture| {
         let report = fixture.scan();
-        let uv = &report.tools[0].instances;
+        let uv = &found(&report, "uv").instances;
         assert_eq!(uv.len(), 1, "{uv:?}");
         assert_eq!(uv[0].source, SourceKind::Homebrew);
         // Homebrew was not asked to uninstall anything.
@@ -1728,6 +1863,7 @@ const OUTDATED: &str = r#"{"formulae": [
 ], "casks": []}"#;
 
 const RELEASES: Pages = Pages(&[
+    HOMEBREW_RELEASE,
     (
         "https://github.com/astral-sh/uv/releases/latest",
         "https://github.com/astral-sh/uv/releases/tag/0.13.13",

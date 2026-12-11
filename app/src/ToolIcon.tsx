@@ -7,6 +7,7 @@ import claudeCode from "./icons/tools/claude-code.svg";
 import geminiCli from "./icons/tools/gemini-cli.svg";
 import gh from "./icons/tools/gh.svg";
 import git from "./icons/tools/git.svg";
+import homebrew from "./icons/tools/homebrew.svg";
 import jq from "./icons/tools/jq.svg";
 import node from "./icons/tools/node.svg";
 import pnpm from "./icons/tools/pnpm.svg";
@@ -22,6 +23,7 @@ const marks: Record<string, typeof git | undefined> = {
   "gemini-cli": geminiCli,
   gh,
   git,
+  homebrew,
   jq,
   node,
   pnpm,

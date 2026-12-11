@@ -493,6 +493,52 @@ fn vite_plus_is_the_tool_among_its_own_shims() {
 }
 
 #[test]
+fn homebrew_itself_is_what_its_installer_put_in_the_prefix() {
+    // On Apple silicon the prefix is Homebrew's own repository, `bin/brew` a file in it. On an
+    // Intel Mac and on Linux, `bin/brew` links into the repository at `<prefix>/Homebrew`. Neither
+    // is a formula in the Cellar. A window's PATH may not have the prefix at all.
+    let output = "Homebrew 5.0.4";
+    for layout in ["repository", "linked", "off PATH"] {
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path().canonicalize().unwrap();
+        let (home, brew) = (base.join("home"), base.join("brew"));
+        match layout {
+            "repository" => executable(&brew.join("bin/brew"), output),
+            _ => {
+                executable(&brew.join("Homebrew/bin/brew"), output);
+                link(&brew.join("Homebrew/bin/brew"), &brew.join("bin/brew"));
+            }
+        }
+        std::fs::create_dir_all(brew.join("Cellar")).unwrap();
+        let on_path = layout != "off PATH";
+        let machine = Machine {
+            platform: Platform::Macos,
+            arch: Arch::Arm64,
+            home: home.clone(),
+            path: if on_path {
+                vec![brew.join("bin")]
+            } else {
+                Vec::new()
+            },
+            pathext: Vec::new(),
+            env: BTreeMap::from([("HOMEBREW_PREFIX".to_string(), brew.display().to_string())]),
+        };
+        let report = scan(Catalog::builtin(), &machine);
+        assert_eq!(
+            summary(&report, "homebrew"),
+            [(
+                SourceKind::Script,
+                None,
+                Some("5.0.4"),
+                Standing::Recommended,
+                on_path
+            )],
+            "{layout}"
+        );
+    }
+}
+
+#[test]
 fn the_report_says_which_tools_are_installed_more_than_once() {
     // uv is there twice, and PATH resolves to the newer one. No other tool is there twice.
     let fixture = fixture();

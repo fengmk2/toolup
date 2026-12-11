@@ -246,7 +246,7 @@ function plan(reportJson: string, requestJson: string, settings?: Settings): str
   if (request.action === "install") {
     if (request.tool === "fd") return planned("homebrew", [run("brew", "install", "fd")]);
     if (request.tool === "bacon") return refused({ reason: "requires", tools: ["rustup"] });
-    if (request.tool === "node") return refused({ reason: "no-recipe" });
+    if (request.tool === "node" || request.tool === "homebrew") return refused({ reason: "no-recipe" });
     if (request.tool === "uv") return planned("script", [uvScript]);
     if (request.tool === "bat") return refused({ reason: "in-the-way", path: "/Users/dev/.local/bin/bat" });
     if (request.tool === "jq") {
@@ -1459,6 +1459,35 @@ test("the catalog's part of the settings in Chinese", async () => {
   expect(texts).toContain("立即检查");
   expect(texts).toContain(`上次检查 ${when(NOW)}：没有更新的目录。`);
   expect(texts).toContain("Toolup 只接受比当前更新的目录，并把下载的文件和源给出的哈希比对。检查的地址是 https://registry.npmjs.org，经过上面的代理。");
+});
+
+test("a tool you install by hand is not offered to install, and says Toolup updates it", async () => {
+  const homebrew: Tool = {
+    id: "homebrew",
+    name: "Homebrew",
+    description: text("A package manager.", "包管理器。"),
+    homepage: "https://brew.sh/",
+    category: "package-managers",
+    bins: ["brew"],
+    recipes: [
+      {
+        platforms: ["macos", "linux"],
+        reason: text("Its installer asks for an administrator password.", "它的安装程序要输入管理员密码。"),
+        docs: "https://brew.sh/",
+        requires: [],
+        method: { source: "script", install: null },
+      },
+    ],
+  };
+  const app = await launch({ catalog: [...catalog, homebrew] }).app;
+  await app.press("Not installed 3");
+  expect(rows(app, "available")).toContain("Homebrew Install by hand A package manager.");
+  // fd's install method is Homebrew too.
+  await app.press("text:A package manager.");
+  await app.waitUntil(() => app.shows("Its installer asks for an administrator password."));
+  expect(app.texts()).toContain("You install this tool yourself. Toolup checks for its updates and runs them.");
+  expect(app.shows("Toolup's install method here: Official script")).toBe(false);
+  expect(app.shows("id:install")).toBe(false);
 });
 
 test("a method the catalog took back is not offered, and says why", async () => {

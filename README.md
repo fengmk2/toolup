@@ -35,7 +35,7 @@ install scripts yourself. It is built with [NSH](https://github.com/longbridge/n
 
 ## Supported tools
 
-The catalog has 15 tools. Each row names the install method Toolup uses on each platform.
+The catalog has 16 tools. Each row names the install method Toolup uses on each platform.
 
 | Tool        | macOS          | Linux          | Windows        |
 | ----------- | -------------- | -------------- | -------------- |
@@ -46,6 +46,7 @@ The catalog has 15 tools. Each row names the install method Toolup uses on each 
 | Gemini CLI  | npm            | npm            | npm            |
 | GitHub CLI  | Homebrew       | release binary | WinGet ¹       |
 | Git         | not managed ²  | not managed ²  | not managed ²  |
+| Homebrew    | update only ³  | update only ³  | not managed ²  |
 | jq          | Homebrew       | release binary | WinGet ¹       |
 | Node.js     | not managed ²  | not managed ²  | not managed ²  |
 | pnpm        | install script | install script | install script |
@@ -57,6 +58,10 @@ The catalog has 15 tools. Each row names the install method Toolup uses on each 
 
 ¹ Toolup does not run WinGet tasks yet.
 ² The scan finds the tool, and the app points to the official instructions.
+³ You install Homebrew with the command on brew.sh, which asks for an administrator password. Toolup checks for
+  Homebrew's releases and updates it with `brew update`.
+
+A Homebrew recipe needs Homebrew: on a Mac without it, the app asks you to install Homebrew from brew.sh first.
 
 To add a tool or change a recipe, see [catalog/README.md](catalog/README.md).
 

@@ -36,8 +36,11 @@ export type Recipe = {
   requires: string[];
   /** Why the catalog took the method back: Toolup installs and updates nothing with it. */
   withdrawn?: Text2 | null;
-  /** `source` is "unsupported" or "needsnewerapp" when the recipe installs nothing here. */
-  method: { source: string; package?: string };
+  /**
+   * `source` is "unsupported" or "needsnewerapp" when the recipe installs nothing here. A "script"
+   * with `install` null: you install the tool by hand, and Toolup updates it.
+   */
+  method: { source: string; package?: string; install?: string[][] | null };
 };
 
 export type Tool = {
@@ -321,6 +324,11 @@ export async function lookForCatalog(ask: "start" | "daily" | "manual"): Promise
 /** Adds the line that puts the bin directory on PATH to the configuration of the user's shell, or takes it out. */
 export async function setPath(add: boolean): Promise<Preferences> {
   return preferencesOf(await Toolup.path(add));
+}
+
+/** You install the tool by hand, and Toolup only updates it: Homebrew, whose installer asks for a password. */
+export function byHand(recipe: Recipe | undefined): boolean {
+  return recipe?.method.source === "script" && recipe.method.install === null;
 }
 
 /** An update Toolup offers: a newer version that no rule of the user holds back. */

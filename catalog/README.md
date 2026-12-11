@@ -90,7 +90,7 @@ The other fields depend on `source`:
 
 | `source` | Fields |
 | --- | --- |
-| `script` | `install` and `update`: commands, each a list of arguments. `uninstall`: commands, and `remove`: paths to delete (give one of the two, or both). `uninstall_deletes`: optional, the paths the `uninstall` commands delete. `bin_dirs`: the directories the script puts executables in. |
+| `script` | `install` and `update`: commands, each a list of arguments. `uninstall`: commands, and `remove`: paths to delete (give one of the two, or both). `uninstall_deletes`: optional, the paths the `uninstall` commands delete. `bin_dirs`: the directories the script puts executables in. Leave out `install` for a tool the user installs by hand and Toolup only updates: Homebrew, whose installer asks for an administrator password. Such a recipe needs no `uninstall` or `remove`, and Toolup 0.1.0 skips it. Do not write `install = []`: 0.1.0 would run the empty install. |
 | `direct` | `repo` (`owner/name` on GitHub), `tag`, `asset`, `[recipe.arch]` with `x64` and `arm64`. Optional: `[recipe.bins]` (executable name to its path inside the archive) and `checksum` (the release file that lists SHA-256 sums). |
 | `homebrew`, `winget`, `npm`, `uv` | `package` |
 | `scoop` | `package`, optional `bucket` |
@@ -116,7 +116,9 @@ source. With a `script` recipe, `bin_dirs` also says where a switch is not offer
 command in one of these directories would take the new command with it when its source uninstalls it.
 
 Commands run without a shell unless the list starts one (`["sh", "-c", "..."]`). Paths may start with `~` and may use
-`%NAME%` for an environment variable. A command that starts with one of the tool's own executables (`uv self update`)
+`%NAME%` for an environment variable. Without `HOMEBREW_PREFIX`, which a window started from the Dock does not have,
+`%HOMEBREW_PREFIX%` is the prefix Homebrew's installer picks: `/opt/homebrew` on Apple silicon, `/usr/local` on an
+Intel Mac, `/home/linuxbrew/.linuxbrew` on Linux. A command that starts with one of the tool's own executables (`uv self update`)
 runs the executable of the installation it acts on, whatever PATH resolves the name to.
 
 Toolup deletes the `remove` paths itself, so they are limited: a path starts with `~` or `%USERPROFILE%` and goes two

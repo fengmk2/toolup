@@ -1,0 +1,35 @@
+format = 1
+id = "homebrew"
+name = "Homebrew"
+homepage = "https://brew.sh/"
+category = "package-managers"
+bins = ["brew"]
+
+[description]
+en = "Package manager for macOS and Linux"
+zh = "macOS 和 Linux 上的包管理器"
+
+[latest]
+github = "Homebrew/brew"
+tag = "{version}"
+
+# No `install`: you run Homebrew's installer, and Toolup updates what it put in the prefix.
+[[recipe]]
+platforms = ["macos", "linux"]
+source = "script"
+docs = "https://brew.sh/"
+update = [["brew", "update"]]
+bin_dirs = ["%HOMEBREW_PREFIX%/bin"]
+
+[recipe.reason]
+en = "Homebrew's installer asks for an administrator password, which a task cannot type: install Homebrew with the command on brew.sh. Toolup updates it with `brew update`, which updates Homebrew and its list of formulae but no formula you installed."
+zh = "Homebrew 的安装程序要输入管理员密码，任务没法代你输入，请用 brew.sh 上的命令安装。Toolup 用 `brew update` 更新它：这会更新 Homebrew 本身和公式列表，不会升级你装的公式。"
+
+[[recipe]]
+platforms = ["windows"]
+source = "unsupported"
+docs = "https://docs.brew.sh/Installation"
+
+[recipe.reason]
+en = "Homebrew does not run on Windows itself, only inside WSL."
+zh = "Homebrew 不能直接在 Windows 上运行，只能在 WSL 里用。"
