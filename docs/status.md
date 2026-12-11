@@ -1,0 +1,144 @@
+# Status
+
+What Toolup does today, what has been checked and where, and what is not built yet. A date says when a check
+ran. [The README](../README.md) has the short version.
+
+## What the app does
+
+The app runs on macOS as a window and in a terminal.
+
+- It scans the machine and lists every installation of each catalog tool with its source and path. It marks the
+  ones that came from another source than the catalog's recipe.
+- It checks for updates. Homebrew answers for its formulae. A package from npm, cargo or uv is compared with the
+  registry its package manager installs from: the npm registry, crates.io, PyPI, or the mirror the settings turn
+  on. For a tool an official script installed, the catalog names the page that publishes the latest version.
+- It installs, updates and uninstalls through Homebrew, npm, cargo, uv and official install scripts. Before a task
+  starts, the app shows every command the task runs and every path it deletes. Tasks of one source run one at a
+  time, and a running task can be cancelled.
+- It switches an installation from another source to the catalog's install method, one tool at a time. The task
+  installs first, checks that the new installation prints its version, and only then uninstalls the old one through
+  the source it came from. When the install fails, the old installation stays. An installation of unknown origin
+  stays too, and the task says where it is. There is no switch for an installation a version manager keeps, and
+  none when the old installation has its command in the directory the official script installs into (uninstall it,
+  then install).
+- It installs official binaries itself where the catalog's recipe is `direct`: today ripgrep, fd, bat, jq and the
+  GitHub CLI on Linux. The task reads the latest version from the tool's GitHub releases, downloads the release
+  file and compares its SHA-256 with the one the release publishes: a file of sums beside the release file, or the
+  digest GitHub keeps for it. It unpacks the file into `~/.local/share/toolup/tools/<tool>/<version>` and links the
+  command into `~/.local/bin`. A sum that differs stops the task before anything is installed, and so does an
+  archive that holds a link or a path outside its own directory. An update unpacks the new version, moves the link
+  and deletes the old directory. An uninstall deletes the link and the tool's directory. A file in `~/.local/bin`
+  that Toolup did not put there is left alone: the app offers no install, and names the file.
+- When PATH does not have `~/.local/bin`, the question before such a task shows the line that puts it there and the
+  file it goes to: `.zshrc`, `.bashrc` (`.bash_profile` on macOS), or a file of its own in fish's `conf.d`. The box
+  beside it is ticked. The task adds the line once, at the end of the file, under a comment that names Toolup. A
+  user who unticks the box gets no line, and the box starts unticked from then on.
+- It keeps a history. A task that ended is a file with its plan, its status and every line it printed, and the next
+  run of the app lists it. The newest 200 stay. A failed task stays at the top of the list until a later task of the
+  same tool succeeds or fails, and it can run once more: the app plans it again on the machine as it is now, and
+  asks with the commands as it did the first time.
+- It holds an update back when the user says so, per installation. A pin keeps an installation at the version it
+  has, for as long as it has that version. A skip leaves out one version, until its source offers a newer one.
+  Neither shows among the updates, and "Update all" leaves both out.
+- It says what the scan found wrong with the installations, in its Diagnostics view. A command that PATH resolves
+  to an older version than another installation of the tool has comes first, with both versions and their sources.
+  The other tools installed more than once follow, each with the installation its command runs. A row opens the
+  tool's installations, where the user updates or uninstalls one through its source. An installation whose
+  version the scan could not read is neither older nor newer than another. An older version a version manager
+  keeps in front on purpose shows too: the view states what PATH resolves to, and changes nothing.
+- It takes a proxy in its settings: `http://`, `https://`, `socks5://` or `socks5h://`. Each command of a task gets
+  the address as `HTTPS_PROXY`, `HTTP_PROXY` and `ALL_PROXY`, in capitals and in small letters. Toolup's own
+  downloads and version checks go through it too. Without one, they use the proxy of the environment Toolup
+  started in, and reach the hosts of `NO_PROXY` directly. The question before a task names the proxy without its
+  login, and so does the task's output.
+- It has a preset of mirrors in China: npmmirror for npm, TUNA for Homebrew and PyPI, RsProxy for crates.io. One
+  switch turns the four on, and each can go back to its official registry alone. A mirror goes to the one command
+  that installs from it, and the question before the task shows it: `--registry=` for npm, two `--config`
+  arguments for cargo, `--default-index` for uv, `HOMEBREW_API_DOMAIN` and `HOMEBREW_BOTTLE_DOMAIN` for Homebrew.
+  Toolup writes no mirror into the configuration of a package manager, and does not set Homebrew's Git remotes
+  (`brew update` would rewrite the remotes of the user's Homebrew checkout). Official scripts and official binaries
+  come from their maker's address. A first start in Chinese asks about the preset once.
+- uv keeps the index with each tool it installs, in the tool's `uv-receipt.toml`. A tool installed from the mirror
+  upgrades from the mirror outside Toolup too. With the mirror off, the next update in Toolup passes
+  `--default-index https://pypi.org/simple`, and uv records PyPI again. An index the user chose stays.
+- Its settings say whether PATH has `~/.local/bin`, add the line for it, and take it out again. Taking it out
+  removes the line under Toolup's comment and the empty line before it. A line the user wrote stays, a linked file
+  stays a link, and the file keeps its permissions.
+- It can take a catalog newer than the one built into it, so a recipe that stops working is fixed without a new
+  app. A catalog travels as the npm package `toolup-catalog`: the tool files, with the minute of the publication
+  as the version (`2026.1211.930`). The app asks npm's registry for the latest version and the SHA-512 of its
+  file, and takes the download when the hash is that one and the version is higher than the one in use. With the
+  npm mirror on, the file comes from the mirror first, and npm's registry still names the version and the hash.
+  The mirror's own answer counts while npm's registry gives none, and the app drops a catalog it took that way
+  when npm's registry later names another. It keeps the file and compares the hash again at every start. It
+  refuses a version older than one it took before. It asks at start and once a day, through the proxy. The
+  settings turn that off, have a button that asks now, and show the catalog's date, the registry it came from
+  and the last look. A tool file in the format of a later app gives way to the file the app was built with, and
+  the settings name it. Builds ask since 2026-12-11 (`published = true` in `catalog/catalog.toml`).
+- It installs nothing by a recipe the catalog took back (`withdrawn`, with the reason in both languages): no
+  install, no switch to it, and no update of an installation it made. The tool's page shows the reason.
+  Uninstalling stays, and so does updating an installation from another source.
+
+## The interface
+
+In a window the views are a list down the left, the tools a table of name, version and source, and the selected
+tool an inspector on the right with each installation's path and buttons. An update shows beside the installed
+version (`15.1.0 → 16.0.0`), with the part that changes on the one accent color, the yellow of a tool's handle.
+That color marks what the user can act on: the update button, the count of updates, the changed part of a version.
+The theme (light and dark) is in `app/nsh.json`. A tool's own logo stands before its name, in the color of the
+text: 11 of the catalog's 14 tools have one in `app/src/icons/tools`, whose README names each source and its
+terms, and the others show the first letter of their name. The terminal app has the same views as a row of tabs,
+and the selected tool under the table. It shows no logos. Screenshots of the window on one Mac in both appearances
+were the check of the look (2026-12-10). The terminal app's screen was read as text there.
+
+## What has been checked
+
+The tests install official binaries from release files they make themselves, with a network that answers from a
+table. The core has also installed from GitHub once, through a small driver program in a Debian 12 container on
+arm64 (2026-12-10): ripgrep 16.0.0, jq 1.8.2 and fd 10.5.2, with the PATH line in `.bashrc`, then one update and
+the three uninstalls. The app itself has not started such a task on Linux, and no install from GitHub has run on
+x64. The recipes of bat and the GitHub CLI match what GitHub publishes (tags, file names, sums), and neither was
+installed.
+
+The tests of the settings run `brew`, `npm`, `cargo` and `uv` as shell scripts, and the proxy is a listener on the
+test's machine. Two mirror arguments met the real tools, with nothing installed (2026-12-10): cargo resolved a
+dependency through the RsProxy index with the two `--config` arguments and wrote crates.io as its source into the
+lock file, and `npm view --registry=` answered from npmmirror. How uv records an index was read off uv 0.13.13,
+with a wheel made by hand. No task has installed through a mirror or a proxy on a real machine.
+
+The Diagnostics view has run on one Mac, in a window and in a terminal, and listed three tools installed more
+than once. CI's Windows runner has Git three times, and the view opens on that one finding there, headless and
+in the terminal app. A command that runs an older version has shown up only on the machines the tests build.
+
+The tests of the catalog's delivery publish packages on two registries that are tables in memory, npm's and a
+mirror. One test fetches from a listener on its own machine with the app's HTTPS client. `npm pack` made the
+file of a package the publish tool wrote, and the app's code read its 14 tool files (2026-12-11). One rehearsal
+ran the app with its real core on a Mac that day, with `catalog.url` naming a registry on the same machine. At
+its first start the app asked once for the version and once for the file, and listed a tool only that catalog
+had. At the next start it read the kept file and asked for the version alone. It went on with the kept catalog
+when the registry stopped answering, and went back to the built-in one when the kept file was changed.
+
+The publish workflow published the first catalog on 2026-12-11: `toolup-catalog` 2026.1211.218, through trusted
+publishing. npmmirror took the run's request to copy the package, but copied the version before: the request came
+before npm handed the new version out. The workflow now waits for npm first, and has not run since. The same day,
+with `published = true`, the app with its real core took 2026.1211.218 from npm's registry on a Mac, in a temporary
+data directory: the hash matched, and the next start read the kept file and asked for the version alone. That
+rehearsal found that an open settings page kept the state from before a look the app made on its own. The page now
+takes the result of every look, and a test moves the app's clock an hour to check it with the daily look.
+
+CI has run the checks on GitHub's runners since 2026-12-10 (see [CI](../README.md#ci)). The core's 115 tests pass
+on Linux (x64 and arm64) as on macOS. On Windows (Server 2025, x64) cargo runs 60 of them, the unit tests and the
+tests of the catalog's delivery: the others build a machine out of shell scripts. The app's 40 headless tests pass
+on the three systems (pull request 2, 2026-12-11). On Linux and Windows the terminal app also scans the runner and
+shows a tool's installations, the settings and the Diagnostics view. The scan of the Windows runner finds Git, the
+GitHub CLI, jq, Node.js and rustup and names no source for any of them, where the Linux scan credits rustup to its
+official script. The first scan on a Windows runner takes 13 to 15 s and later ones 1 to 2.4 s, and the `scan`
+example, a first scan, did not read the GitHub CLI's version. Nobody has looked into why. No window has opened on
+Linux or Windows, no task has run on Windows, and nobody has looked at the terminal app's screen on either system:
+tests pressed its tabs and read its text.
+
+## Not built yet
+
+Tasks through WinGet and Scoop, archives other than `.tar.gz` for official binaries, the PATH setting on Windows,
+the other settings of the design (the sources to scan, language and theme), and the run of every recipe on three
+platforms before a catalog is published.
