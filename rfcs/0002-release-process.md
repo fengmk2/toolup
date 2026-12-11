@@ -52,7 +52,7 @@
 
 **能发，但有代价：**
 
-- Windows 的程序不签名，从浏览器下载后运行时，SmartScreen 会拦下，要点"更多信息"再点"仍要运行"。安装脚本和 Scoop 下载的文件会不会被拦，要在演练时看。
+- Windows 的程序和安装包不签名，从浏览器下载后运行时，SmartScreen 会拦下，要点"更多信息"再点"仍要运行"。安装脚本和 Scoop 下载的文件会不会被拦，要在演练时看。
 - Linux 窗口版要求 GTK 4.14 以上：Ubuntu 24.04 起、Debian 13、Fedora 40 起能用；Ubuntu 22.04（GTK 4.6）、Debian 12（GTK 4.8）用不了，那里的用户只能用终端版。NSH 的 AppImage 会不会把 GTK 一起打包进去，没查到，要在第一次打包时看。
 - Windows 控制台里终端版的画面没有看过，CI 只确认了程序能启动并保持运行。Windows arm64 上什么都没跑过。
 - macOS 终端版的 x86_64 包要在 `macos-15-intel` 运行器上构建。GitHub 说这是最后一个 x86_64 的 macOS 运行器，2027 年秋天随 macOS 15 镜像退役，之后要换成交叉编译。
@@ -85,6 +85,7 @@ Linux 窗口版在 `ubuntu-24.04` 上构建，跟着它要求 glibc 2.39。`ubun
 | `Toolup-0.1.0-macos-universal.zip` | 签过名、公证过、钉上公证票据的 `.app` |
 | `Toolup-0.1.0-linux-{x86_64,aarch64}.tar.gz` | Linux 窗口版：可执行文件、包、`.desktop` 文件 |
 | `Toolup-0.1.0-windows-{x86_64,aarch64}.zip` | Windows 窗口版：`Toolup.exe` 和包 |
+| `Toolup-0.1.0-windows-{x86_64,aarch64}-setup.exe` | Windows 窗口版的安装包：Inno Setup 编译，装到 `%LOCALAPPDATA%\Programs\`，不要管理员权限 |
 | `toolup-tui-0.1.0-macos-{aarch64,x86_64}.tar.gz` | macOS 终端版，签过名、公证过 |
 | `toolup-tui-0.1.0-linux-{x86_64,aarch64}.tar.gz` | Linux 终端版，glibc 2.17 |
 | `toolup-tui-musl-0.1.0-linux-{x86_64,aarch64}.tar.gz` | Linux 终端版，musl 静态链接 |
@@ -155,7 +156,7 @@ Linux 窗口版在 `ubuntu-24.04` 上构建，跟着它要求 glibc 2.39。`ubun
 | macOS 终端版 x86_64 | `macos-15-intel` | 同上。`nsh package --target tui` 只为本机构建 |
 | Linux 窗口版 | `ubuntu-24.04`、`ubuntu-24.04-arm` | 装 `libgtk-4-dev`，`nsh package --target linux` |
 | Linux 终端版 | `ubuntu-latest`、`ubuntu-24.04-arm` | 原型的 `relink.sh`（glibc 2.17）和 `musl.sh` |
-| Windows 窗口版和终端版 | `windows-latest`、`windows-11-arm` | `nsh package --target windows` 和 `--target tui` |
+| Windows 窗口版和终端版 | `windows-latest`、`windows-11-arm` | `nsh package --target windows` 和 `--target tui`。机器上有 Inno Setup 6 时，`nsh package` 还写出 `Toolup.iss` 并编译成 `Toolup-setup.exe`（`PrivilegesRequired=lowest`）。`windows-latest` 预装了 Inno Setup，`windows-11-arm` 有没有要看 |
 
 原型里，首次构建在 Linux 上 12 到 18 分钟，在 Windows 上 21 到 35 分钟；恢复缓存后，Linux 1.5 到 3.5 分钟，Windows 3 分钟。每个平台的构建目录压缩后约 1 GB，GitHub 每个仓库的缓存上限是 10 GB，作业多了要挑着缓存。
 
@@ -240,7 +241,7 @@ Windows：
 irm https://github.com/<所有者>/toolup/releases/latest/download/install.ps1 | iex
 ```
 
-终端版解压到 `%LOCALAPPDATA%\toolup\self\`，把这个目录加进用户的 PATH 并说明改了什么。加 `-App` 时，窗口版解压到 `%LOCALAPPDATA%\Programs\Toolup\`，在开始菜单建快捷方式。
+它只装终端版：解压到 `%LOCALAPPDATA%\toolup\self\`，把这个目录加进用户的 PATH 并说明改了什么。窗口版用 Release 里的 `-setup.exe` 装，安装包自己建开始菜单的快捷方式和卸载项。
 
 两个脚本都不需要管理员权限，都接受 `TOOLUP_VERSION=0.1.0` 指定版本，再运行一次就是重装。
 
@@ -271,7 +272,8 @@ irm https://github.com/<所有者>/toolup/releases/latest/download/install.ps1 |
 
 | 怎么装的 | 怎么更新 |
 |---|---|
-| 安装脚本、Release 里的 zip | 应用自己替换：macOS 替换整个 `.app`，Linux 替换整个目录，Windows 逐个替换目录里的文件（NSH 的做法，因为 Windows 不让改名正在运行的程序所在的目录） |
+| 安装脚本、Release 里的 zip 或安装包 | 应用自己替换：macOS 替换整个 `.app`，Linux 替换整个目录，Windows 逐个替换目录里的文件（NSH 的做法，因为 Windows 不让改名正在运行的程序所在的目录） |
+| Inno Setup 安装包装的（Windows 窗口版） | 同上。系统"已安装的应用"里卸载项显示的版本号不会跟着变，要等下一次用安装包安装 |
 | Homebrew cask（窗口版） | 应用自己替换。cask 写了 `auto_updates true`，Homebrew 不会和它抢 |
 | Homebrew formula（终端版） | 不替换，提示 `brew upgrade toolup` |
 | Scoop | 不替换，提示 `scoop update toolup` 或 `scoop update toolup-app` |
