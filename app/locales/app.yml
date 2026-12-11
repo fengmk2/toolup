@@ -459,6 +459,9 @@ detail:
   homepage:
     en: Homepage
     zh: 主页
+  catalog_file:
+    en: Catalog file
+    zh: 目录配置
 settings:
   proxy:
     en: Proxy

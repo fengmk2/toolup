@@ -4,11 +4,11 @@
 // in. The home directory shows as `~`, and addresses and npm settings lose their logins.
 import { appInfo, platform } from "nsh";
 import { arch } from "os";
+import { REPOSITORY } from "./core";
 import type { Instance, Preferences, Report } from "./core";
 import type { Task } from "./tasks";
 import { shortLine, when } from "./text";
 
-const REPOSITORY = "https://github.com/fengmk2/toolup";
 /** The end of the output the text carries. The history file has all of it. */
 export const COPIED_LINES = 200;
 

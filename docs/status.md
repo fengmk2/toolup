@@ -43,6 +43,8 @@ The app runs on macOS as a window and in a terminal.
   failed and where the recipe is in this repository, the commands, the last 200 lines of output, the app's version,
   the system, the catalog, the proxy and mirror settings, and the installations the last scan found. The home
   directory shows as `~`, and logins in addresses and npm tokens are left out.
+- A tool's page links to the tool's file in the catalog on GitHub's `main`, which may be newer than the catalog the
+  app holds.
 - It holds an update back when the user says so, per installation. A pin keeps an installation at the version it
   has, for as long as it has that version. A skip leaves out one version, until its source offers a newer one.
   Neither shows among the updates, and "Update all" leaves both out.

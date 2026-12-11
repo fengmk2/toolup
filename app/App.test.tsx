@@ -1461,6 +1461,16 @@ test("the catalog's part of the settings in Chinese", async () => {
   expect(texts).toContain("Toolup 只接受比当前更新的目录，并把下载的文件和源给出的哈希比对。检查的地址是 https://registry.npmjs.org，经过上面的代理。");
 });
 
+test("a tool's page links to its file in the catalog's source", async () => {
+  const app = await launch().app;
+  await app.press("text:Node.js");
+  // Beside the official instructions, under the install method: the header keeps its room for the name.
+  const texts = app.texts();
+  expect(texts.indexOf("Catalog file")).toBe(texts.indexOf("Official documentation") + 1);
+  await app.press("id:catalog-file");
+  expect(app.openedUrls()).toEqual(["https://github.com/fengmk2/toolup/blob/main/catalog/tools/node.toml"]);
+});
+
 test("a tool you install by hand is not offered to install, and says Toolup updates it", async () => {
   const homebrew: Tool = {
     id: "homebrew",

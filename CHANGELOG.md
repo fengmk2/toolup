@@ -8,6 +8,7 @@ version may change what the one before it did. The Release workflow takes a vers
 - The catalog has Homebrew. You install it with the command on brew.sh, and Toolup checks for its releases and
   updates it with `brew update`. On a Mac without it, bat, fd, the GitHub CLI, jq and ripgrep ask for Homebrew
   first. 0.1.0 offered them and ran a `brew install` that failed.
+- A tool's page links to its file in the catalog on GitHub, to read the recipe and the update check it follows.
 - The app has an icon: a shell prompt turned up, in the app's yellow. 0.1.0 shows the system's generic icon.
 - A failed task has a "Copy for an agent" button. It copies a report to paste to a coding agent: the commands, the
   end of their output, the machine, the settings and the installations the scan found, without logins or tokens.

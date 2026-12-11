@@ -326,6 +326,14 @@ export async function setPath(add: boolean): Promise<Preferences> {
   return preferencesOf(await Toolup.path(add));
 }
 
+/** Toolup's repository, which has the catalog's source. */
+export const REPOSITORY = "https://github.com/fengmk2/toolup";
+
+/** The tool's file in the catalog's source, as the repository has it now: its recipes, its update check. */
+export function catalogFile(id: string): string {
+  return `${REPOSITORY}/blob/main/catalog/tools/${id}.toml`;
+}
+
 /** You install the tool by hand, and Toolup only updates it: Homebrew, whose installer asks for a password. */
 export function byHand(recipe: Recipe | undefined): boolean {
   return recipe?.method.source === "script" && recipe.method.install === null;

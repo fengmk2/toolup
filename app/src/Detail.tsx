@@ -5,7 +5,7 @@ import { platform, resource, Text, View } from "nsh";
 import { Button, Link } from "nsh/base";
 import { t } from "nsh/i18n";
 import type { Ask } from "./Confirm";
-import { byHand, leading, offer, plan, updatable } from "./core";
+import { byHand, catalogFile, leading, offer, plan, updatable } from "./core";
 import type { Choice, Finding, Instance, Offer, Recipe, Refusal, Scan, Source, Tool, ToolReport } from "./core";
 import type { Task } from "./tasks";
 import { buttonClass, findingText, idleButtonClass, linkClass, local, mono, note, primaryButtonClass, primaryTextClass, short, sourceName, statusName, when } from "./text";
@@ -209,7 +209,7 @@ export function Detail(props: {
       ))}
 
       <View class="border-border" style={{ ...part, gap: terminal ? 8 : 10 }}>
-        <RecipeNote recipe={recipe()} />
+        <RecipeNote recipe={recipe()} file={props.entry ? catalogFile(props.entry.id) : null} />
         {current()?.install && !switches() && (
           <View style={{ flexDirection: "row" }}>
             {act("install", props.tool ? t("detail.install_recommended") : t("detail.install"), current()?.install, "install", !props.tool)}
@@ -252,10 +252,13 @@ function refusedText(refusal: Refusal | null | undefined, scanned: Scan): string
   return "";
 }
 
-function RecipeNote(props: { recipe: Recipe | undefined }) {
+/** `file`: the tool's file in the catalog's source, where the recipe comes from. */
+function RecipeNote(props: { recipe: Recipe | undefined; file: string | null }) {
   const source = () => props.recipe?.method.source;
   const reason = () => (props.recipe ? local(props.recipe.reason) : "");
   const docs = () => props.recipe?.docs ?? "";
+  // A recipe this app cannot read has no instructions to point to, unless the catalog took it back.
+  const hasDocs = () => Boolean(props.recipe && (props.recipe.withdrawn || source() !== "needsnewerapp"));
   // Which note shows follows the recipe: a newer catalog may change it under the selected tool.
   return (
     <View style={{ gap: 0 }}>
@@ -265,13 +268,11 @@ function RecipeNote(props: { recipe: Recipe | undefined }) {
         <>
           <Text class="text-foreground">{t("detail.no_recipe")}</Text>
           <Text class="text-muted-foreground">{reason()}</Text>
-          <Docs href={docs()} />
         </>
       ) : props.recipe.withdrawn ? (
         <>
           <Text class="text-destructive">{t("detail.withdrawn")}</Text>
           <Text class="text-foreground">{props.recipe?.withdrawn ? local(props.recipe.withdrawn) : ""}</Text>
-          <Docs href={docs()} />
         </>
       ) : source() === "needsnewerapp" ? (
         <Text class="text-foreground">{t("detail.newer_app")}</Text>
@@ -279,14 +280,22 @@ function RecipeNote(props: { recipe: Recipe | undefined }) {
         <>
           <Text class="text-foreground">{t("detail.by_hand")}</Text>
           <Text class="text-muted-foreground">{reason()}</Text>
-          <Docs href={docs()} />
         </>
       ) : (
         <>
           <Text class="text-foreground">{t("detail.recipe", { source: t(`source.${source() as Source}`) })}</Text>
           <Text class="text-muted-foreground">{reason()}</Text>
-          <Docs href={docs()} />
         </>
+      )}
+      {(hasDocs() || props.file) && (
+        <View style={{ flexDirection: "row", gap: 12 }}>
+          {hasDocs() && <Docs href={docs()} />}
+          {props.file && (
+            <Link href={props.file} testID="catalog-file">
+              <Text class={linkClass}>{t("detail.catalog_file")}</Text>
+            </Link>
+          )}
+        </View>
       )}
     </View>
   );
