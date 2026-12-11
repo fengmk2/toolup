@@ -3,9 +3,9 @@
 Toolup's releases, newest first. Versions follow [Semantic Versioning](https://semver.org): before 1.0, a minor
 version may change what the one before it did. The Release workflow takes a version's notes from its section here.
 
-## 0.0.1 - 2026-12-11
+## 0.1.0 - 2026-12-11
 
-The first run of the release process: the windowed app only, unsigned, without self-update.
+The first release: the windowed app only, unsigned, without self-update.
 
 - macOS: one universal app for Apple silicon and Intel.
 - Linux: x86_64 and aarch64. The app needs GTK 4.14 or newer: Ubuntu 24.04, Debian 13, Fedora 40 or later.
