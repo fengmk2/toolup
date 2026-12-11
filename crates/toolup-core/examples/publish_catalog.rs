@@ -6,7 +6,8 @@
 //!
 //! `<published dir>` holds the package npm has now, unpacked: `npm pack toolup-catalog` and
 //! `tar -xzf` of the file it wrote give the directory `package`. Without it the catalog is a
-//! first publication. The tool files of this source tree go to `<out dir>` as a package for
+//! first publication. The first version on npm holds the name and has no `tools`: every tool
+//! file is new to it. The tool files of this source tree go to `<out dir>` as a package for
 //! `npm publish <out dir>`, with the minute of this run in UTC as the version, when all of
 //! this holds:
 //!
@@ -143,8 +144,12 @@ fn read(dir: &Path) -> Result<Published, String> {
     };
     let mut tools = BTreeMap::new();
     let dir = dir.join("tools");
-    let entries = std::fs::read_dir(&dir).map_err(|error| format!("{}: {error}", dir.display()))?;
-    for entry in entries.filter_map(Result::ok) {
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries.filter_map(Result::ok).collect(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => return Err(format!("{}: {error}", dir.display())),
+    };
+    for entry in entries {
         if let Some(name) = entry
             .file_name()
             .to_str()

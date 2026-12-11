@@ -388,7 +388,7 @@ Homebrew、Scoop、npm、cargo、uv 报告的顶层包即使不在目录里也�
 
 - 占住名字：crates.io 上的 `toolup` 已在 2026-12-09 发布 0.0.1 占位。npm 不占名（见第 12 节）。GitHub 上的仓库名和域名还没有占，商标还没有查。
 - 仓库位置。开源许可已定为 MIT（2026-12-11），`LICENSE` 里版权人一行暂写 Toolup contributors，待确认。
-- 目录的第一次发布：在 npm 上发布 `toolup-catalog` 的第一个版本，建 GitHub 环境 `catalog`，配 trusted publisher，再把 `catalog/catalog.toml` 的 `published` 改成 `true`。步骤在 `catalog/README.md`，都要账号的主人操作。
+- 目录的第一次发布：GitHub 环境 `catalog` 已在 2026-12-11 建好。还要在 npm 上发布占住包名的第一个版本，配 trusted publisher，由工作流发布真正的目录，再把 `catalog/catalog.toml` 的 `published` 改成 `true`。步骤在 `catalog/README.md`，npm 上的几步要账号的主人操作。
 - Windows 代码签名证书。
 - Node.js、Python、Go、Java、Git、Docker 的配方，在目录初稿里确认。
 - 直装的 SHA-256 以谁为准：上游随发布包提供的校验文件（和发布包同源），还是我们在目录里按版本写入的值（更安全，但上游每次发版目录都要先更新）。直装原型提出的问题。

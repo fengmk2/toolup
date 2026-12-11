@@ -213,19 +213,27 @@ has no automation yet.
 ### Before the first publication
 
 `toolup-catalog` is not on npm yet. `published = false` in `catalog.toml` says so: an app built now asks no
-registry and works with the catalog built into it. The steps below happen once, and the owner of the npm
-account takes them:
+registry and works with the catalog built into it.
+
+npm sets a trusted publisher on a package that exists, and a new trusted publisher expires unless it publishes
+within 2 days. The workflow publishes nothing while npm has the same tool files, so the first version on npm
+holds the name and has no tool file. An app takes no catalog from it, and the workflow's first run publishes
+every tool file. The owner of the npm account takes these steps once:
 
 1. On GitHub, make the environment `catalog` in the repository's settings, with `main` as its only deployment
-   branch. A private repository needs a paid plan for environments.
-2. Publish the first version by hand, because npm sets a trusted publisher on a package that exists: run the
-   publish tool with an `<out dir>`, then `npm publish <out dir>`.
-3. In the package's settings on npmjs.com, add the trusted publisher: GitHub Actions, this repository, the
-   workflow file `catalog-publish.yml`, the environment `catalog`, with `npm publish` allowed. npm does not
-   check these values when it saves them.
-4. In the same settings, choose "Require two-factor authentication and disallow tokens".
-5. Within 2 days, start the workflow with a change to a tool file on `main`. A new trusted publisher that
-   publishes nothing in that time expires, and this run shows that npm takes the workflow's publication.
+   branch.
+2. Publish the version that holds the name: a directory with `package.json` (the name, a version in the
+   catalog's form, a description and the license), `README.md` and `LICENSE`, then `npm publish <dir>`.
+3. With the workflow on `main`, add the trusted publisher. npm does not check these values when it saves them:
+
+   ```sh
+   npm trust github toolup-catalog --file catalog-publish.yml --repo fengmk2/toolup --env catalog --allow-publish
+   ```
+
+4. Require two-factor authentication and disallow tokens: `npm access set mfa=publish toolup-catalog`. The
+   workflow still publishes: npm gives it a token of its own for each run.
+5. Within 2 days of step 3, start the workflow. It publishes the catalog of `main`, and the run shows that npm
+   takes the workflow's publication.
 6. Set `published = true` in `catalog.toml`. Apps built from then on ask the registry.
 
 Keep the order of steps 2 and 6. An app that asks for a package name nobody owns takes the catalog of whoever

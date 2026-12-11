@@ -264,20 +264,20 @@ jobs:
 
 ### 第一次上线要做的事
 
-这些步骤只做一次，都由你本人操作：
+这些步骤只做一次。第 1 步已在 2026-12-11 完成，其余要你本人登录 npm 操作：
 
 1. 在 GitHub 的仓库设置里建环境 `catalog`，部署分支只允许 `main`。
-2. 在本机运行 `publish_catalog` 生成包目录，用 `npm publish <目录>` 手工发布第一个版本，内容就是当前的目录。
-3. 在 npm 的包设置里添加 trusted publisher：仓库、工作流文件名 `catalog-publish.yml`、环境名 `catalog`，并勾选允许 `npm publish`。npm 保存时不校验这些值。
-4. 在 npm 的包设置里选 "Require two-factor authentication and disallow tokens"。
-5. 2 天之内，带着 `main` 上一处工具文件的改动触发一次工作流。新配置在 2 天内没有成功发布就过期，这次运行也验证 npm 收工作流发的版本。
+2. 手工发布一个占位版本：只有 `package.json`、`README.md` 和 `LICENSE`，没有工具文件。它只用来占住包名。
+3. `main` 上有了工作流之后，添加 trusted publisher：`npm trust github toolup-catalog --file catalog-publish.yml --repo fengmk2/toolup --env catalog --allow-publish`。npm 保存时不校验这些值。
+4. `npm access set mfa=publish toolup-catalog`，对应网页上的 "Require two-factor authentication and disallow tokens"。trusted publishing 不受影响。
+5. 第 3 步之后 2 天之内触发一次工作流。它发布 `main` 上的目录，这一次也验证 npm 收工作流发的版本。
 6. 把 `catalog/catalog.toml` 的 `published` 改成 `true`。之后构建的应用才会去取目录。
 
-第 2 步的依据：npm 文档把 trusted publisher 放在包的设置页里，没有写新包怎么配，所以按“包要先存在”处理。
+依据：npm 的 `npm trust` 说明写着包必须已经存在；npm 文档写着新配置要在 2 天内完成第一次成功发布，否则过期，不能再用也不能再改。
+
+第 2 步发占位版本而不是当前目录：工作流在工具文件和 npm 上一致时不发布。第一版就是当前目录的话，工作流 2 天内没有东西可发，配置会过期。占位版本里没有工具文件，应用不会收它，工作流第一次运行就把 14 个工具文件全部发出去。
 
 第 2 步和第 6 步的先后不能反：`published = true` 的应用会去问这个包名，名字要先在自己手里。
-
-第 5 步要有一处真实的改动：工具文件和 npm 上的一致时，工作流不发布。
 
 ### 出错时
 
@@ -349,13 +349,13 @@ jobs:
 - 解包上限 32 MiB。
 - 包里带 `LICENSE`。
 - 包还不在 npm 上时，工作流只允许 `dry-run`。
+- npm 上的第一版是不含工具文件的占位版本，真正的目录由工作流第一次发布。发布工具把没有 `tools/` 的已发布包当作没有工具文件。
 
 ## 留给你的事
 
-- “第一次上线要做的事”里的六步。
+- “第一次上线要做的事”里的第 2 到第 6 步。
 - `LICENSE` 里版权人一行写的是 "Toolup contributors"，是实现时填的，要你确认。
 - 包里的 `CHANGELOG.md` 会公开改动过工具文件的提交标题。仓库是私有的，现在有两条这样的提交。
-- 私有仓库用 GitHub 环境要 Pro 或 Team 套餐。你的套餐从 API 查不到。
 - npm 收不收 `toolup-catalog` 这个名字，要到第一次发布才知道：它拒绝过 `toolup`，理由是和 rollup 太像。
 
 ## 参考
