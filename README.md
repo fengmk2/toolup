@@ -169,9 +169,9 @@ record what the app asked for, and settings and a registry that live in the test
 core to scan, check for updates and ask npm for a newer catalog. It starts no task and sets no rule, so it is the
 file to run with `--target`. It writes the catalog it takes to your data directory, as the app does.
 
-The app's icon is `app/icon.svg` for Windows and Linux and `app/icon-macos.svg` for macOS, a square that macOS cuts to
-its own shape. After editing one, run `scripts/icon.sh` to redraw the 1024 by 1024 PNGs beside them, which `nsh.json`
-names and the packages take their icons from. The script draws with headless Chrome.
+The app's icon is `app/icon.svg`, a tile on the grid of macOS app icons. After editing it, run `scripts/icon.sh` to
+redraw `app/icon.png`, 1024 by 1024, which `nsh.json` names and every package takes its icon from. The script draws
+with headless Chrome.
 
 ### CI
 

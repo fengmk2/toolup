@@ -3,7 +3,7 @@
   "id": "com.fengmk2.toolup",
   "version": "0.1.0",
   "build": 2,
-  "icon": { "macos": "icon-macos.png", "windows": "icon.png", "linux": "icon.png" },
+  "icon": "icon.png",
   "dependencies": {
     "toolup-native": {
       "path": "ext/toolup-native"

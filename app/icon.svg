@@ -1,7 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <!-- Toolup's icon on Windows and Linux: a shell prompt turned up, and its cursor, on a tile 824
-       square at 100 with a soft shadow. macOS takes icon-macos.svg. app/icon.png is this file
-       drawn at 1024 by 1024. -->
+  <!-- Toolup's icon: a shell prompt turned up, and its cursor, on a tile 824 square at 100 with a
+       soft shadow. That is the grid of macOS app icons: macOS 26 and later show a tile of this
+       shape as it is, and the Dock of `nsh run`, which takes the PNG unchanged, matches the other
+       apps. app/icon.png is this file drawn at 1024 by 1024. -->
   <defs>
     <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#FFD54F"/>

@@ -150,9 +150,9 @@ the app on the three systems and created a draft with five files, `SHA256SUMS` a
 A maintainer published it. A later push that changed `app/nsh.json` but kept the version started the workflow too,
 and it packaged nothing.
 
-The app's icon came after 0.1.0, which shows the system's generic icon. On one Mac, a package shows the icon in
-Finder and the Dock: macOS cuts the full square of `app/icon-macos.png` to its own shape. The first try, a tile with
-a transparent margin, sat shrunk on a gray tile.
+The app's icon came after 0.1.0, which shows the system's generic icon. All three systems take `app/icon.png`, a
+tile with a transparent margin on the grid of macOS app icons. On macOS 27, Finder draws a bundle with that icon at the
+size of the system's own apps, with no gray tile, and the Dock of `nsh run` matches them. macOS 26 is not checked.
 
 ## Not built yet
 
