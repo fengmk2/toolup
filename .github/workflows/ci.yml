@@ -7,6 +7,7 @@ on:
     branches: [main]
     paths:
       - "crates/**"
+      - "scripts/**"
       - "catalog/**"
       - "app/**"
       - "Cargo.toml"
@@ -15,6 +16,7 @@ on:
   pull_request:
     paths:
       - "crates/**"
+      - "scripts/**"
       - "catalog/**"
       - "app/**"
       - "Cargo.toml"
@@ -58,6 +60,11 @@ jobs:
       - name: The app's Rust module
         working-directory: app/ext/toolup-native
         run: cargo fmt --check
+
+      # app/nsh.json, app/nsh.lock, the two Cargo.toml and the two Cargo.lock hold the same
+      # version. scripts/version.sh sets it in all of them.
+      - name: Version numbers agree
+        run: scripts/version.sh
 
   core:
     name: Core (${{ matrix.os }})

@@ -13,14 +13,16 @@
 - 0.1.0 发全部平台：macOS、Linux、Windows，窗口版和终端版都发。
 - Homebrew tap 放在本仓库，不提交到 homebrew-core。
 - 0.1.0 带自更新，窗口版和终端版都带。
+- 仓库公开，2026-12-11 已公开。公开前用 gitleaks 扫过 44 个提交，没有发现密钥。
+- 应用 id 是 `com.fengmk2.toolup`。发布之后，自更新、设置目录和系统都按它认这个应用，不再改。
+- 暂不加入苹果开发者计划：macOS 的包只有 ad hoc 签名，不公证。用户从 GitHub 下载，不走 App Store。后果见"签名和公证"。
 
-还要你定的事，前三件不定就发不了：
+还要你定的事：
 
-1. **仓库公开。** 私有仓库的 Release 文件要登录才能下载，安装脚本、Homebrew、Scoop 和自更新都用不了。
-2. **苹果开发者账号。** 没有 Developer ID 签名和公证，从浏览器下载的 `.app` 会被 Gatekeeper 拦下，Homebrew 也不再接受过不了 Gatekeeper 的 cask。
-3. **应用 id。** `app/nsh.json` 里现在是 `com.example.toolup`。发布之后，自更新、设置目录和系统都按它认这个应用，改不了。
-4. **Windows 签不签名。** 建议 0.1.0 不签，理由见"签名和公证"。
-5. **Scoop bucket 也放在本仓库**，和 tap 一样。建议放，见"发布之后"。
+1. **Windows 签不签名。** 建议 0.1.0 不签，理由见"签名和公证"。
+2. **Scoop bucket 也放在本仓库**，和 tap 一样。建议放，见"发布之后"。
+
+发布流程的第一次演练是 0.0.1：`scripts/version.sh` 一次改好所有版本号，`release.yml` 调用 `package.yml` 打包，再建草稿 Release。0.0.1 只有窗口版，不签名，没有自更新和安装脚本。
 
 "全平台的阻碍"一节列出了发布前要补的功能，其中 Windows 和 Linux 的几项是开发工作，不只是发布流程的事。
 
@@ -29,12 +31,12 @@
 和发布有关的事实，都在 2026-12-11 核对过：
 
 - 版本号在三处，都是 `0.0.0`：`app/nsh.json`（还有 `"build": 1`）、`crates/toolup-core/Cargo.toml`、`app/ext/toolup-native/Cargo.toml`。crates.io 上的 `toolup` 是 0.0.1 占位包。
-- 应用 id 是 `com.example.toolup`，没有应用图标，仓库里没有 CHANGELOG。应用界面里不显示自己的版本号。终端宿主不处理命令行参数，`toolup --version` 不存在。
-- 打包：终端版的打包原型在三个平台跑过，Linux 上验证了 zig 对着 glibc 2.17 链接和 musl 静态构建，14 个发行版的镜像都能启动（`prototypes/README.md` 第 2 节）。窗口版只在本机（macOS）用 `nsh run` 跑过，没有在 CI 里打过包，没有签过名，在 Linux 和 Windows 上没有打开过窗口。
+- 应用 id 原来是 `com.example.toolup`，已改成 `com.fengmk2.toolup`。没有应用图标。`CHANGELOG.md` 随 0.0.1 加上。应用界面里不显示自己的版本号。终端宿主不处理命令行参数，`toolup --version` 不存在。
+- 打包：终端版的打包原型在三个平台跑过，Linux 上验证了 zig 对着 glibc 2.17 链接和 musl 静态构建，14 个发行版的镜像都能启动（`prototypes/README.md` 第 2 节）。窗口版由 `package.yml` 在 CI 里打包，三个平台都打出了包。macOS 的窗口打开正常；Linux 的窗口第一次只有 390 宽，Windows 的作业启动了安装包而不是应用，两处修复后还没在 CI 上跑过。
 - 功能：macOS 上窗口版和终端版都能扫描、检查更新、执行任务。Linux 和 Windows 上，CI 用真实的核心扫描过运行器，应用没有在这两个平台上执行过安装、更新、卸载任务。
 - Windows 上目录的 14 个工具里：bat、fd、gh、jq、ripgrep 走 WinGet，核心没有实现 WinGet，任务规划会拒绝（`Refusal::SourceNotReady`）；git、node、rustup 没有不需要管理员权限的装法；剩下 6 个走脚本、cargo、npm 或 uv。
 - 自更新没有实现，`app/nsh.json` 里没有 `updater`。
-- 仓库是私有的，账号是 GitHub Free（设置分支保护时 API 返回 403，提示升级到 Pro）。
+- 仓库 2026-12-11 起公开，账号是 GitHub Free。私有时，这个月的运行用完了 2000 分钟的免费额度，作业被拦下；公开仓库用标准运行器不计分钟，环境保护规则和构建证明也能用了。
 
 ## 全平台的阻碍
 
@@ -42,11 +44,8 @@
 
 | 阻碍 | 平台 | 要做的事 |
 |---|---|---|
-| 仓库私有 | 全部 | 公开前用 gitleaks 一类工具扫一遍提交历史 |
-| 没有 Developer ID 证书 | macOS | 加入 Apple Developer Program |
-| 应用 id 是占位的 | 全部 | 定下 id，再生成更新清单的密钥 |
-| 自更新没做 | 全部 | 见"自更新" |
-| 窗口版没打过包，没打开过窗口 | Linux、Windows | CI 里打包，在运行器上启动一次窗口（Linux 用 xvfb），截图看界面 |
+| 自更新没做 | 全部 | 生成更新清单的密钥，见"自更新" |
+| 窗口版的窗口没验证 | Linux、Windows | `package.yml` 的修复在 CI 上跑通，看截图 |
 | WinGet 没实现，5 个工具装不了 | Windows | 在核心里实现 WinGet 的安装、更新、卸载 |
 | 应用没在 Linux、Windows 上执行过任务 | Linux、Windows | 在运行器上用临时的用户目录，真实执行每种渠道的安装、更新、卸载 |
 
@@ -101,7 +100,13 @@ Linux 窗口版在 `ubuntu-24.04` 上构建，跟着它要求 glibc 2.39。`ubun
 
 ## 签名和公证
 
-**macOS。** 加入 Apple Developer Program（每年 99 美元），拿到 Developer ID Application 证书。工作流做四步：
+**macOS，现在的做法：不签名。** 包里只有 NSH 加的 ad hoc 签名。Apple 芯片要求程序至少有 ad hoc 签名，所以能运行。会不会被 Gatekeeper 拦，看文件有没有隔离属性：
+
+- 浏览器下载的 zip 带隔离属性，解压出的 `.app` 第一次打开会被拦下。macOS 15 起要到"系统设置 → 隐私与安全性"里点"仍要打开"，或者运行 `xattr -dr com.apple.quarantine /Applications/Toolup.app`。发布说明里写明这一步。
+- `curl` 下载的文件没有隔离属性。`install.sh` 装的终端版和 `install.sh --app` 装的窗口版不会被拦，应用自更新下载的新版本也不会。
+- Homebrew 给 cask 下载的应用加隔离属性，5.0 又去掉了 `--no-quarantine`，所以 cask 装的窗口版第一次打开同样会被拦。不签名时窗口版先不发 cask，用 `install.sh --app`。formula 装的终端版不受影响。
+
+**macOS，以后签名时。** 加入 Apple Developer Program（每年 99 美元），拿到 Developer ID Application 证书。工作流做四步：
 
 1. `nsh package --target macos --arch universal --sign "Developer ID Application: …"`。
 2. 用 `xcrun notarytool submit --wait` 提交公证，凭据是 App Store Connect 的 API 密钥。
@@ -298,13 +303,13 @@ irm https://github.com/<所有者>/toolup/releases/latest/download/install.ps1 |
 ## 第一次发布前要做的事
 
 1. 定下结论里还没定的事。
-2. 仓库公开前，用 gitleaks 一类工具扫一遍提交历史。公开后，所有提交的作者名和邮箱都看得见。
-3. 换掉应用 id，加上应用图标，设置页显示版本号。
+2. ~~仓库公开前，用 gitleaks 一类工具扫一遍提交历史。~~ 2026-12-11 扫过并公开。所有提交的作者名和邮箱现在都看得见。
+3. ~~换掉应用 id~~（已改成 `com.fengmk2.toolup`），加上应用图标，设置页显示版本号。
 4. 在核心里实现 WinGet。在 Linux 和 Windows 的运行器上真实执行每种渠道的任务。
 5. CI 里给三个平台的窗口版打包，启动一次，截图：工作流是 [package.yml](../.github/workflows/package.yml)。`release.yml` 的打包作业照它写，再加上签名。
-6. 版本号脚本和 CI 检查，`CHANGELOG.md`。
+6. ~~版本号脚本和 CI 检查，`CHANGELOG.md`。~~ 0.0.1 演练时加上。
 7. 生成更新清单的密钥，接上窗口版和终端版的自更新。
-8. 写 `release.yml`、`release-published.yml`、`install.sh`、`install.ps1`，把原型的 Linux 打包脚本搬进正式目录。配好环境 `release` 和它的 secret。
+8. 写 `release.yml`（0.0.1 演练时已有不签名、只发窗口版的一版）、`release-published.yml`、`install.sh`、`install.ps1`，把原型的 Linux 打包脚本搬进正式目录。配好环境 `release` 和它的 secret。
 9. 演练：先发 `0.1.0-rc.1` 和 `0.1.0-rc.2` 两个预发布。预发布不会成为 `latest`，安装脚本和已装的应用都看不到它们。rc.1 打包时把三份清单的地址临时指向 rc.2 的固定地址（`releases/download/v0.1.0-rc.2/…`），每个平台装上 rc.1，看它能不能更新到 rc.2。演练过了再发 0.1.0。
 
 ## 顺带发现的一件事

@@ -1,0 +1,2 @@
+# Shell scripts keep LF line endings in a Windows checkout too: sh stops at a carriage return.
+*.sh text eol=lf

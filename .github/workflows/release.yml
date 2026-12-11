@@ -1,0 +1,139 @@
+name: Release
+
+# Builds a release as a draft (rfcs/0002). A person starts it on main after the release PR is
+# merged, with the version that PR set: on the Actions page with "Run workflow", or with
+# `gh workflow run release.yml -f version=0.1.0`. It checks the version, packages the windowed
+# app with the Package workflow, and puts the files, their SHA-256 sums and the CHANGELOG
+# section on a draft release. Nobody else sees the draft. A maintainer reads it and publishes
+# it by hand, and that creates the tag.
+#
+# The files are not signed: the macOS app has an ad hoc signature, and nothing signs the
+# Windows ones. GitHub attests where each file was built: `gh attestation verify <file>
+# --repo fengmk2/toolup` checks one.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version the release PR set, such as 0.1.0
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  check:
+    name: Check the version
+    # The menu that starts a run offers every branch. Only main is released.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: The files hold the version
+        run: |
+          found=$(scripts/version.sh)
+          if [ "$found" != "$VERSION" ]; then
+            echo "::error::main holds version $found, not $VERSION. Merge the release PR first."
+            exit 1
+          fi
+
+      - name: CHANGELOG.md has a section for it
+        run: |
+          if ! grep -q "^## $(printf '%s' "$VERSION" | sed 's/\./\\./g') - " CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no '## $VERSION - <date>' section"
+            exit 1
+          fi
+
+      - name: The tag does not exist
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" > /dev/null; then
+            echo "::error::The tag v$VERSION exists: $VERSION was released"
+            exit 1
+          fi
+
+  package:
+    name: Package
+    needs: check
+    uses: ./.github/workflows/package.yml
+
+  draft:
+    name: Draft the release
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      # The draft release and its files.
+      contents: write
+      # The attestations.
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: app-*
+          path: artifacts
+
+      - name: Collect the files
+        run: |
+          mkdir dist
+          for file in \
+            "Toolup-$VERSION-macos-universal.zip" \
+            "Toolup-$VERSION-linux-x86_64.tar.gz" \
+            "Toolup-$VERSION-linux-aarch64.tar.gz" \
+            "Toolup-$VERSION-windows-x86_64.zip" \
+            "Toolup-$VERSION-windows-x86_64-setup.exe"; do
+            found=$(find artifacts -type f -name "$file")
+            if [ "$(printf '%s\n' "$found" | grep -c .)" -ne 1 ]; then
+              echo "::error::Expected one $file in the packages, found: ${found:-none}"
+              exit 1
+            fi
+            cp "$found" dist/
+          done
+          (cd dist && sha256sum -- * > SHA256SUMS)
+          ls -l dist
+          cat dist/SHA256SUMS
+
+      - name: Notes from CHANGELOG.md
+        run: |
+          awk -v head="## $VERSION - " '
+            index($0, head) == 1 { inside = 1; next }
+            inside && /^## / { exit }
+            inside { print }
+          ' CHANGELOG.md > notes.md
+          cat notes.md
+
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/Toolup-*
+
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # `gh release view` finds a draft too.
+          if gh release view "v$VERSION" > /dev/null 2>&1; then
+            echo "::error::A release for v$VERSION exists, perhaps as a draft. Delete the draft to build it again."
+            exit 1
+          fi
+          # A version such as 0.1.0-rc.1 is a pre-release: releases/latest never points to it.
+          prerelease=
+          case "$VERSION" in *-*) prerelease=--prerelease ;; esac
+          gh release create "v$VERSION" dist/* \
+            --draft \
+            --target "$GITHUB_SHA" \
+            --title "Toolup $VERSION" \
+            --notes-file notes.md \
+            ${prerelease:+"$prerelease"}
+          gh release view "v$VERSION" --json url,isDraft,assets --jq '{url, isDraft, assets: [.assets[].name]}'
