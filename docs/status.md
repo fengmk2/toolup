@@ -37,6 +37,10 @@ The app runs on macOS as a window and in a terminal.
   run of the app lists it. The newest 200 stay. A failed task stays at the top of the list until a later task of the
   same tool succeeds or fails, and it can run once more: the app plans it again on the machine as it is now, and
   asks with the commands as it did the first time.
+- A failed task has "Copy for an agent", which puts a report in English on the clipboard for a coding agent: what
+  failed and where the recipe is in this repository, the commands, the last 200 lines of output, the app's version,
+  the system, the catalog, the proxy and mirror settings, and the installations the last scan found. The home
+  directory shows as `~`, and logins in addresses and npm tokens are left out.
 - It holds an update back when the user says so, per installation. A pin keeps an installation at the version it
   has, for as long as it has that version. A skip leaves out one version, until its source offers a newer one.
   Neither shows among the updates, and "Update all" leaves both out.

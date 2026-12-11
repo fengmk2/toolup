@@ -1,15 +1,16 @@
 // The Tasks view: the tasks of this run and of earlier ones, and what the selected one ran and
 // printed. A failed task that nothing has answered yet stays at the top, and can be asked for
-// once more.
-import { computed, effect, platform, resource, Scroll, Text, View } from "nsh";
-import type { ScrollRef } from "nsh";
+// once more. A failed task's report for a coding agent goes on the clipboard with one press.
+import { Clipboard, computed, effect, platform, resource, Scroll, signal, Text, View } from "nsh";
+import type { ClipboardWrite, ScrollRef } from "nsh";
 import { Button, DataTable } from "nsh/base";
 import { t } from "nsh/i18n";
 import type { Ask } from "./Confirm";
-import { again } from "./core";
+import { again, preferences } from "./core";
 import type { Report } from "./core";
 import { isOver } from "./tasks";
 import type { Tasks } from "./tasks";
+import { troubleshooting } from "./troubleshoot";
 import { buttonClass, mono, ROW, short, shortLine, sourceName, statusName, tableClasses, tableStyle, when } from "./text";
 
 const terminal = platform.idiom === "terminal";
@@ -47,6 +48,18 @@ export function TaskPanel(props: { tasks: Tasks; home: string; report: Report | 
   );
   const offered = () => (failed() && !retry.loading() ? (retry() ?? null) : null);
   const busy = () => props.tasks.active().some((active) => active.plan.tool === task()?.plan.tool);
+  // What became of the last copy, and of which task's report.
+  const copied = signal<{ key: string; result: ClipboardWrite | "error" } | null>(null);
+  const copy = async () => {
+    const shown = task();
+    if (!shown) return;
+    // The settings change what a command does, so the report has them when the core answers.
+    const settings = await preferences().catch(() => undefined);
+    const text = troubleshooting(shown, props.home, props.report, settings);
+    const result = await Clipboard.writeText(text).catch((): "error" => "error");
+    copied.set({ key: shown.key, result });
+  };
+  const copyResult = () => (copied()?.key === task()?.key ? copied()!.result : null);
 
   // Follow the output as it grows.
   let log: ScrollRef | undefined;
@@ -102,7 +115,15 @@ export function TaskPanel(props: { tasks: Tasks; home: string; report: Report | 
                   <Text class={busy() ? "text-muted-foreground" : "text-foreground"}>{t("tasks.retry")}</Text>
                 </Button>
               )}
+              {task()!.status === "failed" && (
+                <Button onPress={copy} class={buttonClass} testID="task-copy" accessibilityHint={t("tasks.copy_hint")}>
+                  <Text class="text-foreground">{copyResult() === "written" || copyResult() === "requested" ? t("tasks.copied") : t("tasks.copy")}</Text>
+                </Button>
+              )}
             </View>
+            {copyResult() === "failed" || copyResult() === "error" ? (
+              <Text class="text-destructive">{t("tasks.copy_failed")}</Text>
+            ) : null}
             {task()!.message ? (
               <Text class="text-destructive" style={{ userSelect: "text" }}>{shortLine(task()!.message!, props.home)}</Text>
             ) : null}

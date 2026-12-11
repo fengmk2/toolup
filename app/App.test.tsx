@@ -899,6 +899,39 @@ test("lists the tasks of earlier runs, keeps an unanswered failure at the top, a
   expect(rows(app, "tasks")).toEqual([`ripgrep Update Homebrew Succeeded ${when(NOW)}`, before[1], before[0], before[2]]);
 });
 
+test("a failed task copies a report for a coding agent, without logins", async () => {
+  const failed = past(4, "ripgrep", "failed", NOW - DAY);
+  failed.record.output = [
+    "$ brew upgrade ripgrep",
+    "curl: (22) https://ada:hunter2@mirror.example/ripgrep.tar.gz returned 403",
+    "//registry.npmjs.org/:_authToken=npm_secret",
+    "Error: ``` in the output",
+  ];
+  const { app: opening } = launch({ history: [failed], inheritedProxy: "http://ada:secret@proxy.corp.example:3128" });
+  const app = await opening;
+  await app.waitUntil(() => app.shows("Updates 3"));
+  await app.press("Tasks");
+  await app.waitUntil(() => app.shows("id:task-copy"));
+  expect(app.clipboard()).toBe(null);
+  await app.press("id:task-copy");
+  await app.waitUntil(() => app.shows("Copied"));
+
+  const copied = app.clipboard()!;
+  expect(copied).toContain("Toolup could not update ripgrep. Find the cause and fix it in https://github.com/fengmk2/toolup");
+  expect(copied).toContain("catalog/tools/ripgrep.toml");
+  expect(copied).toContain("- Error: `brew upgrade ripgrep` ended with exit status: 1");
+  expect(copied).toContain("- All of the output: ~/.local/share/toolup/history/4.json");
+  expect(copied).toContain("```sh\nbrew upgrade ripgrep\n```");
+  // The output keeps its lines in a fence longer than the backticks it holds.
+  expect(copied).toContain("````text\n$ brew upgrade ripgrep\ncurl: (22) https://mirror.example/ripgrep.tar.gz returned 403\n");
+  expect(copied).toContain("//registry.npmjs.org/:_authToken=<removed>");
+  expect(copied).toContain("- Proxy from the environment: http://proxy.corp.example:3128");
+  expect(copied).toContain("- Mirrors: off");
+  expect(copied).toContain("## Installations of ripgrep the last scan found");
+  expect(copied).toContain("- Catalog 2026.1201.0, built into the app");
+  for (const secret of ["hunter2", "secret", "npm_secret", "/Users/dev"]) expect(copied).not.toContain(secret);
+});
+
 test("the detail of a tool lists its latest tasks, and one opens in the Tasks view", async () => {
   const more = [past(0, "uv", "succeeded", NOW - 5 * DAY), past(9, "uv", "cancelled", NOW - 4 * DAY), ...earlier];
   const app = await launch({ history: more }).app;

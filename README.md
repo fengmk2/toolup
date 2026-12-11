@@ -27,7 +27,8 @@ install scripts yourself. It is built with [NSH](https://github.com/longbridge/n
 - Moves a tool to its recommended source: it installs the new one, checks that it prints its version, then
   uninstalls the old one.
 - Finds tools installed more than once, and commands on PATH that run an older version than another installation.
-- Keeps a history of tasks, and lets you pin an installation or skip one version.
+- Keeps a history of tasks, and lets you pin an installation or skip one version. A failed task copies a report
+  to paste to a coding agent: the commands, the end of their output, the machine and the settings.
 - Sends every task and its own downloads through one proxy, and has a preset of mirrors in China (npmmirror, TUNA,
   RsProxy) that it passes to each command without writing them into a package manager's configuration.
 - Takes catalog updates from npm, so a broken recipe is fixed without a new app.

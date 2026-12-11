@@ -6,6 +6,8 @@ version may change what the one before it did. The Release workflow takes a vers
 ## Unreleased
 
 - The app has an icon: a shell prompt turned up, in the app's yellow. 0.1.0 shows the system's generic icon.
+- A failed task has a "Copy for an agent" button. It copies a report to paste to a coding agent: the commands, the
+  end of their output, the machine, the settings and the installations the scan found, without logins or tokens.
 - A tool from a Homebrew formula that wraps an npm package, such as `brew install gemini-cli`, is Homebrew's: the
   app updates it with `brew upgrade`. 0.1.0 listed it twice and updated it with npm inside Homebrew's directory.
 

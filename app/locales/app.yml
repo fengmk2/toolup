@@ -269,6 +269,18 @@ tasks:
   retry:
     en: Retry
     zh: 重试
+  copy:
+    en: Copy for an agent
+    zh: 复制给 agent 排查
+  copy_hint:
+    en: Copies what the task ran and printed, the machine and the settings, as a report to paste to a coding agent.
+    zh: 把任务执行的命令和输出、本机信息和设置复制成一份报告，可以直接贴给编码 agent 排查。
+  copied:
+    en: Copied
+    zh: 已复制
+  copy_failed:
+    en: The clipboard did not take the report.
+    zh: 剪贴板没有收下这份报告。
   file:
     en: "All of the output: %{path}"
     zh: "完整输出：%{path}"
