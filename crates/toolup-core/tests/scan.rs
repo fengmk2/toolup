@@ -418,6 +418,7 @@ fn a_formula_that_wraps_an_npm_package_is_homebrews() {
 fn vite_plus_is_the_tool_among_its_own_shims() {
     // Vite+ keeps `vp` in the bin directory where it puts its shims for node and pnpm. The shims
     // are the version manager's; `vp` is the tool, from the install script or the Homebrew tap.
+    // `vpr` and `vpx` beside it are the same executable: one installation, not three.
     let machine = |home: &PathBuf, brew: &PathBuf| Machine {
         platform: Platform::Macos,
         arch: Arch::Arm64,
@@ -443,7 +444,9 @@ fn vite_plus_is_the_tool_among_its_own_shims() {
         let data = home.join(data);
         executable(&data.join("1.10.0/bin/vp"), "vp v1.10.0");
         link(&data.join("1.10.0"), &data.join("current"));
-        link(&data.join("current/bin/vp"), &data.join("bin/vp"));
+        for bin in ["vp", "vpr", "vpx"] {
+            link(&data.join("current/bin/vp"), &data.join("bin").join(bin));
+        }
         link(&data.join("bin/vp"), &data.join("bin/node"));
         let mut machine = machine(&home, &brew);
         machine.path[0] = data.join("bin");
@@ -465,8 +468,10 @@ fn vite_plus_is_the_tool_among_its_own_shims() {
     formula(&brew, "vp", "1.10.0", &[], true);
     let keg = brew.join("Cellar/vp/1.10.0");
     executable(&keg.join("libexec/vp"), "vp v1.10.0");
-    link(&keg.join("libexec/vp"), &keg.join("bin/vp"));
-    link(&keg.join("bin/vp"), &brew.join("bin/vp"));
+    for bin in ["vp", "vpr", "vpx"] {
+        link(&keg.join("libexec/vp"), &keg.join("bin").join(bin));
+        link(&keg.join("bin").join(bin), &brew.join("bin").join(bin));
+    }
     let data = home.join(".local/share/vite-plus");
     link(&brew.join("bin/vp"), &data.join("bin/vp"));
     link(&brew.join("bin/vp"), &data.join("bin/node"));

@@ -3,7 +3,7 @@ id = "vite-plus"
 name = "Vite+"
 homepage = "https://viteplus.dev/"
 category = "build"
-bins = ["vp"]
+bins = ["vp", "vpr", "vpx"]
 
 [description]
 en = "Toolchain for the web in one command: Vite, Vitest, Oxlint and Oxfmt, plus Node.js and package manager versions"
