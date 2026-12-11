@@ -61,10 +61,19 @@ impl Machine {
     }
 
     pub fn var(&self, name: &str) -> Option<&str> {
-        self.env
+        // Windows takes a variable's name in any case, and Git Bash passes some in upper case.
+        let any_case = || match self.platform {
+            Platform::Windows => self
+                .env
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case(name)),
+            _ => None,
+        };
+        let value = self
+            .env
             .get(name)
-            .map(String::as_str)
-            .filter(|value| !value.is_empty())
+            .or_else(|| any_case().map(|(_, value)| value));
+        value.map(String::as_str).filter(|value| !value.is_empty())
     }
 
     /// Where Toolup keeps what it remembers on this machine: the history of its tasks, the user's
@@ -195,6 +204,25 @@ mod tests {
                 "C:/Users/ada/AppData/Local".to_string(),
             )]),
         }
+    }
+
+    #[test]
+    fn windows_names_a_variable_in_any_case() {
+        // Git Bash passes `ProgramFiles` to the programs it starts as `PROGRAMFILES`.
+        let mut windows = machine(Platform::Windows);
+        let program_files = "C:/Program Files".to_string();
+        windows
+            .env
+            .insert("PROGRAMFILES".to_string(), program_files.clone());
+        assert_eq!(windows.var("ProgramFiles"), Some("C:/Program Files"));
+        assert_eq!(
+            windows.var("LocalAppData"),
+            Some("C:/Users/ada/AppData/Local")
+        );
+        // Elsewhere a variable's name is case-sensitive.
+        let mut linux = machine(Platform::Linux);
+        linux.env.insert("PROGRAMFILES".to_string(), program_files);
+        assert_eq!(linux.var("ProgramFiles"), None);
     }
 
     #[test]

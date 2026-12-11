@@ -690,8 +690,9 @@ mod tests {
                     "LOCALAPPDATA".to_string(),
                     base.join("Local").display().to_string(),
                 ),
+                // As Git Bash passes it, and CI runs the scan from Git Bash.
                 (
-                    "ProgramFiles".to_string(),
+                    "PROGRAMFILES".to_string(),
                     program_files.display().to_string(),
                 ),
             ]),
