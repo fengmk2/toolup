@@ -38,6 +38,10 @@ env:
   RUST_TOOLCHAIN: "1.100.1"
   NSH_VERSION: v0.9.0
   CARGO_INCREMENTAL: "0"
+  # The narrowest first window the check below accepts. The runners' screens are 1024 (macOS,
+  # Windows) and 1280 (Linux, the virtual display) wide. Without nsh.json's
+  # `window.defaultSize` the Linux window opened 390 wide, with the tool list squeezed to 30.
+  MIN_WIDTH: "900"
 
 jobs:
   package:
@@ -150,12 +154,15 @@ jobs:
             if "$RUNNER_TEMP/windows-of" "$pid"; then shown=1; break; fi
           done
           if [ -z "${shown:-}" ]; then echo "::error::No window after 90 seconds"; cat out/launch.log; kill "$pid"; exit 1; fi
+          width=$("$RUNNER_TEMP/windows-of" "$pid" | head -1 | cut -d x -f 1)
           # Time for the first scan to fill the window.
           sleep 10
           kill -0 "$pid" 2>/dev/null || { echo "::error::The app exited after it showed a window"; cat out/launch.log; exit 1; }
           screencapture -x out/screenshot.png || echo "::warning::screencapture failed"
           kill "$pid"
+          wait "$pid" 2>/dev/null || true
           cat out/launch.log
+          if [ "$width" -lt "$MIN_WIDTH" ]; then echo "::error::The window is $width wide, less than $MIN_WIDTH"; exit 1; fi
 
       - name: Start it (Linux)
         if: runner.os == 'Linux'
@@ -187,17 +194,34 @@ jobs:
           for id in $(xdotool search --onlyvisible --pid "$pid"); do
             echo "Window $id: $(xdotool getwindowname "$id") $(xdotool getwindowgeometry "$id" | grep Geometry)"
           done
+          id=$(xdotool search --onlyvisible --pid "$pid" | head -1)
+          width=$(xdotool getwindowgeometry --shell "$id" | sed -n 's/^WIDTH=//p')
           sleep 10
           kill -0 "$pid" 2>/dev/null || { echo "::error::The app exited after it showed a window"; cat out/launch.log; exit 1; }
           import -window root out/screenshot.png
           kill "$pid"
+          wait "$pid" 2>/dev/null || true
           cat out/launch.log
+          if [ "$width" -lt "$MIN_WIDTH" ]; then echo "::error::The window is $width wide, less than $MIN_WIDTH"; exit 1; fi
 
       - name: Start it (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $exe = Get-ChildItem out -Recurse -Filter *.exe | Select-Object -First 1
+          $packaged = Get-ChildItem out\*\*.exe | Select-Object -First 1
+          # The runner has Inno Setup 6, so NSH also wrote an installer: Toolup.iss, compiled to
+          # Toolup-setup.exe. Install it the way a user would, without its prompts, and start what
+          # it installed. Without the installer, start the packaged directory's executable.
+          $setup = Get-ChildItem out\*-setup.exe | Select-Object -First 1
+          if ($setup) {
+            Get-Content out\*.iss
+            $install = Start-Process -FilePath $setup.FullName -PassThru -Wait -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$PWD\out\setup.log"
+            if ($install.ExitCode -ne 0) { Get-Content out\setup.log; throw "The installer exited with $($install.ExitCode)" }
+            $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter $packaged.Name | Select-Object -First 1
+            if (-not $exe) { Get-Content out\setup.log; throw "The installer put no $($packaged.Name) under $env:LOCALAPPDATA\Programs" }
+          } else {
+            $exe = $packaged
+          }
           "Starting $($exe.FullName)"
           $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput out\launch.log -RedirectStandardError out\launch.err.log
           $deadline = (Get-Date).AddSeconds(90)
@@ -214,7 +238,18 @@ jobs:
             Stop-Process -Id $p.Id
             throw "No window after 90 seconds"
           }
-          "Window: '$($p.MainWindowTitle)'"
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class Win32 {
+            [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
+          }
+          '@
+          $rect = New-Object Win32+Rect
+          [void][Win32]::GetWindowRect($p.MainWindowHandle, [ref]$rect)
+          $width = $rect.Right - $rect.Left
+          "Window: '$($p.MainWindowTitle)' $($width)x$($rect.Bottom - $rect.Top)"
           Start-Sleep -Seconds 10
           if ($p.HasExited) { throw "The app exited with $($p.ExitCode) after it showed a window" }
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -224,9 +259,11 @@ jobs:
           $bitmap.Save("$PWD\out\screenshot.png")
           Stop-Process -Id $p.Id
           Get-Content out\launch.log, out\launch.err.log -ErrorAction SilentlyContinue
+          if ($width -lt [int]$env:MIN_WIDTH) { throw "The window is $width wide, less than $env:MIN_WIDTH" }
 
-      # The archives NSH wrote (Linux: .tar.gz, Windows: .zip; macOS: the ditto zip above),
-      # the screenshot and the app's output. Kept a few days, to try a package on a machine.
+      # The archives NSH wrote (Linux: .tar.gz; Windows: .zip, and the installer with its script;
+      # macOS: the ditto zip above), the screenshot and the app's output. Kept a few days, to try
+      # a package on a machine.
       - name: Upload
         if: always()
         uses: actions/upload-artifact@v7
@@ -235,6 +272,8 @@ jobs:
           path: |
             app/out/*.zip
             app/out/*.tar.gz
+            app/out/*-setup.exe
+            app/out/*.iss
             app/out/screenshot.png
             app/out/*.log
           retention-days: 5
