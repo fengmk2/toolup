@@ -1,5 +1,6 @@
 //! Running a tool and reading what it prints, with a time limit.
 
+use std::ffi::OsStr;
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -23,7 +24,7 @@ pub fn run_with(
     env: &[(String, String)],
     limit: Duration,
 ) -> Option<Output> {
-    let mut child = Command::new(program)
+    let mut child = command(program)
         .args(args)
         .envs(env.iter().map(|(name, value)| (name, value)))
         .stdin(Stdio::null())
@@ -59,6 +60,20 @@ pub fn run_with(
         stdout: stdout.join().ok()?,
         stderr: stderr.join().ok()?,
     })
+}
+
+/// The process gets a console with no window.
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// A command for `program`. Every process the core starts is built here: Windows opens a console
+/// window for each console program a windowed app starts, and this command asks it not to.
+pub fn command(program: impl AsRef<OsStr>) -> Command {
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut command = Command::new(program);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
+    command
 }
 
 /// Windows gives each console program a console. A program started from a window has none to

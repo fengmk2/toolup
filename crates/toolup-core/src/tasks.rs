@@ -21,7 +21,7 @@
 
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -894,7 +894,7 @@ fn execute(
             .or_else(beside_the_cellar)
             .ok_or_else(|| format!("`{program}` was not found on PATH"))?,
     };
-    let mut command = Command::new(&resolved);
+    let mut command = process::command(&resolved);
     command
         .args(args)
         .stdin(Stdio::null())
@@ -1034,7 +1034,7 @@ fn stop(child: &mut Child) {
     #[cfg(windows)]
     {
         let _ = GRACE;
-        let _ = Command::new("taskkill")
+        let _ = process::command("taskkill")
             .args(["/PID", &child.id().to_string(), "/T", "/F"])
             .output();
     }
