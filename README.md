@@ -119,7 +119,7 @@ against the SHA-512 npm's registry gives, and never takes a version older than o
 
 A maintainer publishes the catalog by starting a GitHub Actions workflow. [catalog/README.md](catalog/README.md)
 describes the file format, the rules for choosing a recipe, and how publishing works.
-[RFC 0001](rfcs/0001-catalog-publish-to-npm.md) has the design of the delivery (in Chinese).
+[RFC 0001](rfcs/0001-catalog-publish-to-npm.md) has the design of the delivery.
 
 ## Development
 
@@ -196,7 +196,7 @@ file to run with `--target`. It writes the catalog it takes to your data directo
 | [catalog](catalog)                       | The tools and their install methods, one TOML file per tool                                      |
 | [crates/toolup-core](crates/toolup-core) | The core: catalog, scan, update check, tasks, official binaries, history, update rules, settings |
 | [docs](docs)                             | [What works and what has been checked](docs/status.md)                                           |
-| [rfcs](rfcs)                             | Design proposals (in Chinese)                                                                    |
+| [rfcs](rfcs)                             | Design proposals                                                                                 |
 | [prototypes](prototypes)                 | Direct install of official binaries, terminal app packaging, reading WinGet                      |
 | [placeholder/crate](placeholder/crate)   | The `toolup` 0.0.1 crate that holds the name on crates.io                                        |
 | [product-design.md](product-design.md)   | User needs, product design and the v1 scope (in Chinese)                                         |
