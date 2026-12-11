@@ -74,8 +74,8 @@ a window and in a terminal:
   refuses a version older than one it took before. It asks at start and once a day, through the proxy. The
   settings turn that off, have a button that asks now, and show the catalog's date, the registry it came from
   and the last look. A tool file in the format of a later app gives way to the file the app was built with, and
-  the settings name it. The package is not on npm yet (`published = false` in `catalog/catalog.toml`): this
-  build asks no registry and works with the catalog built into it.
+  the settings name it. The package has been on npm since 2026-12-11, and `published = false` in
+  `catalog/catalog.toml` still keeps this build from asking: it works with the catalog built into it.
 - It installs nothing by a recipe the catalog took back (`withdrawn`, with the reason in both languages): no
   install, no switch to it, and no update of an installation it made. The tool's page shows the reason.
   Uninstalling stays, and so does updating an installation from another source.
@@ -122,8 +122,10 @@ registry on the same machine. At its first start the app asked once for the vers
 listed a tool only that catalog had. At the next start it read the kept file and asked for the version alone.
 It went on with the kept catalog when the registry stopped answering, and went back to the built-in one when
 the kept file was changed. The data directory was a temporary one, and `published` is `false` again.
-No catalog has been published: `toolup-catalog` is not on npm, the publish workflow has not run, and nobody has
-sent npmmirror the request to copy a package.
+The publish workflow published the first catalog on 2026-12-11: `toolup-catalog` 2026.1211.218, through
+trusted publishing. npmmirror took the run's request to copy the package, but copied the version before:
+the request came before npm handed the new version out. The workflow now waits for npm first, and has not run
+since. No app has taken a catalog from npm: builds still have `published = false`.
 
 CI has run the checks on GitHub's runners since 2026-12-10 (see [CI](#ci)). The core's 104 tests pass on Linux
 (x64 and arm64) as on macOS. On Windows (Server 2025, x64) cargo runs 49 of them, the unit tests and the tests
@@ -188,11 +190,19 @@ changes the core, the catalog or the app:
 - Clippy, `cargo test -p toolup-core` and the `scan` example on macOS (arm64), Linux (x64 and arm64) and Windows
   (x64). On Windows, cargo runs the unit tests and the tests of the catalog's delivery. The tests that build a
   machine out of shell scripts need macOS or Linux.
+- The catalog files, on every system: the build stops when `catalog/catalog.toml` lacks `package` or has a
+  `published` other than `true` or `false`, and a test reads every tool file the way the app does. A TOML
+  syntax error, a misspelt or missing field, or a tool with no recipe for one of the platforms fails that
+  test, and the failure names the file.
 - `nsh check` and `nsh test` on macOS, Linux and Windows, then `nsh test machine.test.tsx --target tui` on Linux
   and Windows: the real scan of the runner in the terminal app.
 
 The workflow installs the Rust and the NSH named at its top (`RUST_TOOLCHAIN`, `NSH_VERSION`), the versions the
 checks ran with before the push. Raise them there by hand.
+
+[.github/workflows/workflows.yml](.github/workflows/workflows.yml) runs actionlint, with shellcheck, on the
+workflow files when a push or a pull request changes one. `actionlint` in the repository does the same on a
+developer's machine.
 
 [.github/workflows/catalog-publish.yml](.github/workflows/catalog-publish.yml) publishes the catalog to npm. It
 runs when a person starts it, and a push starts no run. [catalog/README.md](catalog/README.md#publishing) has

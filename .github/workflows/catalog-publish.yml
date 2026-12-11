@@ -36,7 +36,8 @@ jobs:
     # The menu that starts a run offers every branch. Only main is published.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The build takes a few minutes, and the wait for npm below up to 30.
+    timeout-minutes: 45
     # A trusted publisher has no branch of its own to name. The environment takes main alone,
     # and npm takes a publication from this environment alone.
     environment: catalog
@@ -127,16 +128,41 @@ jobs:
         run: npm pack --dry-run "$DIR"
 
       - name: Publish
+        id: publish
         if: ${{ steps.package.outputs.dir != '' && !inputs.dry-run }}
         env:
           DIR: ${{ steps.package.outputs.dir }}
-        run: npm publish "$DIR"
+        run: |
+          npm publish "$DIR"
+          echo "version=$(jq -r .version "$DIR/package.json")" >> "$GITHUB_OUTPUT"
+
+      # npm takes a version in and hands it out a few minutes later (2 minutes on 2026-12-11).
+      # Until then `latest` names the version before, and a mirror that copies the package
+      # copies that one. The step ends after 30 minutes either way.
+      - name: Wait for npm to hand out the version
+        if: ${{ steps.publish.outputs.version != '' }}
+        env:
+          VERSION: ${{ steps.publish.outputs.version }}
+        run: |
+          # By the clock: a slow answer from npm does not stretch the wait past 30 minutes.
+          end=$((SECONDS + 30 * 60))
+          while [ "$SECONDS" -lt "$end" ]; do
+            latest=$(curl --fail --silent --show-error --max-time 30 -H 'Cache-Control: no-cache' \
+              "https://registry.npmjs.org/$PACKAGE/latest" | jq -r .version) || latest=
+            if [ "$latest" = "$VERSION" ]; then
+              echo "npm hands out $PACKAGE $VERSION as latest, after $SECONDS seconds"
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "::warning::After 30 minutes npm's latest $PACKAGE is ${latest:-unknown}, not $VERSION. npmmirror may copy ${latest:-the version before} now, and copies $VERSION by itself later."
 
       # npmmirror copies npm's registry by itself, at times hours later. This asks it to copy
-      # the package now, as the button on npmmirror.com/sync/toolup-catalog does. The package
-      # is published either way: a refusal here is a warning.
+      # the package now, as the button on npmmirror.com/sync/toolup-catalog does, after the
+      # wait above whatever its end. The package is published either way: a refusal here is a
+      # warning.
       - name: Ask npmmirror to copy the package
-        if: ${{ steps.package.outputs.dir != '' && !inputs.dry-run }}
+        if: ${{ !cancelled() && steps.publish.outputs.version != '' }}
         run: |
           url="https://registry-direct.npmmirror.com/-/package/$PACKAGE/syncs"
           if curl --fail-with-body --silent --show-error --max-time 30 -X PUT "$url"; then

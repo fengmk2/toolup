@@ -189,8 +189,10 @@ The run checks out `main`, fetches the package npm has, and runs the publish too
 unless every tool file passes the checks and is committed, the version is higher than the published one, and
 the app's own code reads every tool file back from the package. With the tool files as npm has them, the run
 publishes nothing and succeeds. The run's summary lists the tool files that were added, changed and removed.
-After `npm publish`, the run asks npmmirror to copy the package: a refusal there is a warning, and npmmirror
-copies the package by itself later.
+npm hands a version out a few minutes after it takes it in, and until then `latest` names the version before.
+The run waits until `latest` is the new version, up to 30 minutes, and then asks npmmirror to copy the package.
+When npm still holds the version back after 30 minutes, the run asks anyway and leaves a warning: npmmirror may
+copy the version before, and copies the new one by itself later. A refusal from npmmirror is a warning too.
 
 The workflow holds no secret. npm takes the publication because the package's settings name this repository,
 the workflow's file and the environment `catalog` as its trusted publisher.
@@ -210,10 +212,10 @@ is public, also while this repository is private: write those subjects for the u
 Before a publication, a change goes through review, and its recipes run on the three platforms. The second step
 has no automation yet.
 
-### Before the first publication
+### The first publication
 
-`toolup-catalog` is not on npm yet. `published = false` in `catalog.toml` says so: an app built now asks no
-registry and works with the catalog built into it.
+These steps ran on 2026-12-11, up to step 5. `published = false` in `catalog.toml` still keeps an app from
+asking a registry: an app built now works with the catalog built into it.
 
 npm sets a trusted publisher on a package that exists, and a new trusted publisher expires unless it publishes
 within 2 days. The workflow publishes nothing while npm has the same tool files, so the first version on npm
@@ -238,3 +240,9 @@ every tool file. The owner of the npm account takes these steps once:
 
 Keep the order of steps 2 and 6. An app that asks for a package name nobody owns takes the catalog of whoever
 publishes under that name first.
+
+What npm did on 2026-12-11: at the first `npm publish` of the new name it showed a version `0.0.0-stage`
+("Temporary package placeholder for staged publishing") as `latest`, and a minute and a half later the version
+that holds the name, `2026.1211.209`. Nobody approved anything. `0.0.0-stage` stays in the list of versions.
+The workflow published `2026.1211.218` with the 14 tool files, and npm records "GitHub Actions" with the
+trusted publisher's id as the one who published it.
