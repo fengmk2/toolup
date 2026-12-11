@@ -384,7 +384,8 @@ fn attribute(
     let dir = path.parent().map(sources::real);
     // npm links the commands of a package into its own prefix, also when the prefix is a Node.js
     // that a version manager keeps. A link from anywhere else is judged by where it lies first:
-    // a version manager's shim may end in a package that is the manager itself.
+    // a version manager's shim may end in a package that is the manager itself, and a Homebrew
+    // formula (gemini-cli, nx) may keep an npm package inside its keg.
     let npm = npm_package(real_path);
     let linked_by_npm = |package: &&NpmPackage| {
         let prefix = &package.prefix;
@@ -417,9 +418,6 @@ fn attribute(
             ..Origin::of(SourceKind::Direct)
         };
     }
-    if let Some(package) = npm {
-        return package.origin();
-    }
     for cellar in &layout.cellars {
         // Cellar/<formula>/<version>/bin/<executable>
         if let Ok(inside) = real_path.strip_prefix(cellar) {
@@ -432,6 +430,9 @@ fn attribute(
                 ..Origin::of(SourceKind::Homebrew)
             };
         }
+    }
+    if let Some(package) = npm {
+        return package.origin();
     }
     if let Ok(inside) = real_path.strip_prefix(&layout.uv_tools) {
         let name = inside

@@ -965,6 +965,38 @@ fn npm_works_in_the_prefix_the_package_sits_in() {
     );
 }
 
+#[test]
+fn a_formula_that_wraps_an_npm_package_changes_through_homebrew() {
+    // `brew install gemini-cli` keeps the npm package inside the keg, where npm must not write.
+    let fixture = fixture(|_, brew| {
+        formula(brew, "gemini-cli", "0.22.4", &[], true);
+        let keg = brew.join("Cellar/gemini-cli/0.22.4");
+        let package = keg.join("libexec/lib/node_modules/@google/gemini-cli");
+        write(
+            &package.join("package.json"),
+            r#"{"name": "@google/gemini-cli", "version": "0.22.4"}"#,
+        );
+        common::executable(&package.join("dist/index.js"), "0.22.4");
+        common::link(
+            &package.join("dist/index.js"),
+            &keg.join("libexec/bin/gemini"),
+        );
+        common::link(&keg.join("libexec/bin/gemini"), &keg.join("bin/gemini"));
+        common::link(&keg.join("bin/gemini"), &brew.join("bin/gemini"));
+    });
+    let (catalog, report) = (Catalog::builtin(), fixture.scan());
+    let planned = |action| {
+        let asked = request(action, "gemini-cli", Some(0));
+        plan(catalog, &fixture.machine, &report, &asked).map(|plan| (plan.source, lines(&plan)))
+    };
+    let homebrew = |line: &str| Ok((SourceKind::Homebrew, vec![line.to_string()]));
+    assert_eq!(planned(Action::Update), homebrew("brew upgrade gemini-cli"));
+    assert_eq!(
+        planned(Action::Uninstall),
+        homebrew("brew uninstall gemini-cli")
+    );
+}
+
 /// cargo, as far as these tests care.
 const CARGO: &str = r#"echo "cargo $*" >> "$HOME/calls"
 case "$1" in

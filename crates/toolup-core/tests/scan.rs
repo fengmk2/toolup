@@ -370,6 +370,50 @@ fn npm_owns_the_commands_it_linked_and_no_others() {
 }
 
 #[test]
+fn a_formula_that_wraps_an_npm_package_is_homebrews() {
+    // `brew install gemini-cli` installs the npm package inside the keg: the keg's `bin` links
+    // to `libexec/bin`, which links into `libexec/lib/node_modules`. nx and qwen-code are laid
+    // out the same way.
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().canonicalize().unwrap();
+    let (home, brew) = (base.join("home"), base.join("brew"));
+    formula(&brew, "gemini-cli", "0.22.4", &[], true);
+    let keg = brew.join("Cellar/gemini-cli/0.22.4");
+    let package = keg.join("libexec/lib/node_modules/@google/gemini-cli");
+    write(
+        &package.join("package.json"),
+        r#"{"name": "@google/gemini-cli", "version": "0.22.4"}"#,
+    );
+    executable(&package.join("dist/index.js"), "gemini, not asked");
+    link(
+        &package.join("dist/index.js"),
+        &keg.join("libexec/bin/gemini"),
+    );
+    link(&keg.join("libexec/bin/gemini"), &keg.join("bin/gemini"));
+    link(&keg.join("bin/gemini"), &brew.join("bin/gemini"));
+
+    let machine = Machine {
+        platform: Platform::Macos,
+        arch: Arch::Arm64,
+        home,
+        path: vec![brew.join("bin")],
+        pathext: Vec::new(),
+        env: BTreeMap::from([("HOMEBREW_PREFIX".to_string(), brew.display().to_string())]),
+    };
+    let report = scan(Catalog::builtin(), &machine);
+    assert_eq!(
+        summary(&report, "gemini-cli"),
+        [(
+            SourceKind::Homebrew,
+            Some("gemini-cli"),
+            Some("0.22.4"),
+            Standing::OtherSource,
+            true
+        )]
+    );
+}
+
+#[test]
 fn the_report_says_which_tools_are_installed_more_than_once() {
     // uv is there twice, and PATH resolves to the newer one. No other tool is there twice.
     let fixture = fixture();
