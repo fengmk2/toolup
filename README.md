@@ -158,6 +158,10 @@ file to run with `--target`. It writes the catalog it takes to your data directo
   reads every tool file the way the app does, so a TOML syntax error, a misspelt or missing field, or a tool with
   no recipe for a platform fails CI with the file's name. The Rust and NSH versions are pinned at the top of the
   workflow (`RUST_TOOLCHAIN`, `NSH_VERSION`): raise them there by hand.
+- [package.yml](.github/workflows/package.yml) packages the windowed app on the same changes: macOS (one universal
+  app), Linux (x64 and arm64, built on Ubuntu 24.04 for GTK 4.14) and Windows (x64). It starts each package, waits
+  for its window, and keeps the archive, a screenshot and the app's output as the run's artifacts for five days.
+  The packages are not signed.
 - [workflows.yml](.github/workflows/workflows.yml) runs actionlint, with shellcheck, when a workflow file changes.
   Run `actionlint` in the repository to do the same locally.
 - [catalog-publish.yml](.github/workflows/catalog-publish.yml) publishes the catalog to npm. Only a person starts it.

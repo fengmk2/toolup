@@ -1,0 +1,260 @@
+name: Package
+
+# Packages the windowed app on macOS, Linux and Windows the way a release will (rfcs/0002),
+# starts each package once, waits for its window and keeps a screenshot. The packages are not
+# signed: the macOS one has an ad hoc signature.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/**"
+      - "catalog/**"
+      - "app/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/package.yml"
+      - ".github/scripts/**"
+  pull_request:
+    paths:
+      - "crates/**"
+      - "catalog/**"
+      - "app/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/package.yml"
+      - ".github/scripts/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The same Rust and NSH as the CI workflow.
+  RUST_TOOLCHAIN: "1.100.1"
+  NSH_VERSION: v0.9.0
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  package:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS (universal)
+            os: macos-latest
+            target: macos
+            arch: universal
+          # The Linux app links the GTK of the system it is built on: GTK 4.14 and glibc 2.39
+          # on Ubuntu 24.04. `ubuntu-latest` would ask for a newer glibc.
+          - name: Linux (x86_64)
+            os: ubuntu-24.04
+            target: linux
+          - name: Linux (aarch64)
+            os: ubuntu-24.04-arm
+            target: linux
+          # Windows on arm64 waits for the decision the design leaves open about it.
+          - name: Windows (x86_64)
+            os: windows-latest
+            target: windows
+    defaults:
+      run:
+        shell: bash
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
+          rustup default "$RUST_TOOLCHAIN"
+          # A universal app holds an Intel build beside the Apple silicon one.
+          if [ "${{ matrix.arch }}" = universal ]; then
+            rustup target add x86_64-apple-darwin aarch64-apple-darwin
+          fi
+
+      - name: Install GTK and a virtual display
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev xvfb xdotool x11-utils imagemagick
+          pkg-config --modversion gtk4
+
+      # A package build compiles NSH's crates in the release profile, apart from the CI
+      # workflow's test builds, so it keeps a cache of its own.
+      - name: Restore the build cache
+        id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            app/.nsh
+            app/target
+            app/ext/toolup-native/target
+          key: package-1-${{ matrix.os }}-rust-${{ env.RUST_TOOLCHAIN }}-nsh-${{ env.NSH_VERSION }}-${{ hashFiles('app/nsh.json', 'app/nsh.lock', 'app/ext/toolup-native/Cargo.lock', 'Cargo.lock') }}
+          restore-keys: package-1-${{ matrix.os }}-rust-${{ env.RUST_TOOLCHAIN }}-nsh-${{ env.NSH_VERSION }}-
+
+      - name: Install NSH
+        if: runner.os != 'Windows'
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install NSH (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          irm https://nsh.dev/install.ps1 | iex
+          "$env:LOCALAPPDATA\nsh\bin" >> $env:GITHUB_PATH
+
+      - name: Versions
+        run: |
+          nsh --version
+          rustc --version
+
+      # -v shows cargo's output. Without it a build of many minutes prints nothing.
+      - name: Package
+        timeout-minutes: 90
+        run: nsh package . --target ${{ matrix.target }} ${{ matrix.arch && format('--arch {0}', matrix.arch) || '' }} -o out -v
+
+      - name: What the package holds
+        run: |
+          find out -maxdepth 3 | sort | head -50
+          du -sh out/* 2>/dev/null
+
+      - name: Start it (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          app=$(find out -maxdepth 1 -name '*.app' | head -1)
+          exe="$app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
+          lipo -archs "$exe"
+          codesign --display --verbose=2 "$app" 2>&1 | grep -E '^(Identifier|Signature|Format)' || true
+          # An upload loses the bundle's links and modes: ditto keeps them.
+          ditto -c -k --keepParent "$app" "out/$(basename "$app" .app)-macos-universal.zip"
+
+          swiftc -O ../.github/scripts/macos-windows-of.swift -o "$RUNNER_TEMP/windows-of"
+          "$exe" > out/launch.log 2>&1 &
+          pid=$!
+          for _ in $(seq 90); do
+            sleep 1
+            kill -0 "$pid" 2>/dev/null || { echo "::error::The app exited before it showed a window"; cat out/launch.log; exit 1; }
+            if "$RUNNER_TEMP/windows-of" "$pid"; then shown=1; break; fi
+          done
+          if [ -z "${shown:-}" ]; then echo "::error::No window after 90 seconds"; cat out/launch.log; kill "$pid"; exit 1; fi
+          # Time for the first scan to fill the window.
+          sleep 10
+          kill -0 "$pid" 2>/dev/null || { echo "::error::The app exited after it showed a window"; cat out/launch.log; exit 1; }
+          screencapture -x out/screenshot.png || echo "::warning::screencapture failed"
+          kill "$pid"
+          cat out/launch.log
+
+      - name: Start it (Linux)
+        if: runner.os == 'Linux'
+        env:
+          DISPLAY: ":99"
+          # GTK asks the accessibility bus first; the runner has none, and the wait is long.
+          GTK_A11Y: none
+        run: |
+          Xvfb :99 -screen 0 1280x800x24 &
+          sleep 2
+          dir=$(find out -mindepth 1 -maxdepth 1 -type d | head -1)
+          exe=$(find "$dir" -maxdepth 1 -type f -perm -u+x | head -1)
+          echo "Starting $exe"
+          ldd "$exe" | grep -E 'gtk|libc\.so' || true
+          "$exe" > out/launch.log 2>&1 &
+          pid=$!
+          for _ in $(seq 90); do
+            sleep 1
+            kill -0 "$pid" 2>/dev/null || { echo "::error::The app exited before it showed a window"; cat out/launch.log; exit 1; }
+            if xdotool search --onlyvisible --pid "$pid" > /dev/null; then shown=1; break; fi
+          done
+          if [ -z "${shown:-}" ]; then
+            echo "::error::No window after 90 seconds"
+            xwininfo -root -tree || true
+            cat out/launch.log
+            kill "$pid"
+            exit 1
+          fi
+          for id in $(xdotool search --onlyvisible --pid "$pid"); do
+            echo "Window $id: $(xdotool getwindowname "$id") $(xdotool getwindowgeometry "$id" | grep Geometry)"
+          done
+          sleep 10
+          kill -0 "$pid" 2>/dev/null || { echo "::error::The app exited after it showed a window"; cat out/launch.log; exit 1; }
+          import -window root out/screenshot.png
+          kill "$pid"
+          cat out/launch.log
+
+      - name: Start it (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem out -Recurse -Filter *.exe | Select-Object -First 1
+          "Starting $($exe.FullName)"
+          $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput out\launch.log -RedirectStandardError out\launch.err.log
+          $deadline = (Get-Date).AddSeconds(90)
+          while ((Get-Date) -lt $deadline) {
+            Start-Sleep -Seconds 1
+            if ($p.HasExited) {
+              Get-Content out\launch.log, out\launch.err.log -ErrorAction SilentlyContinue
+              throw "The app exited with $($p.ExitCode) before it showed a window"
+            }
+            $p.Refresh()
+            if ($p.MainWindowHandle -ne 0) { break }
+          }
+          if ($p.MainWindowHandle -eq 0) {
+            Stop-Process -Id $p.Id
+            throw "No window after 90 seconds"
+          }
+          "Window: '$($p.MainWindowTitle)'"
+          Start-Sleep -Seconds 10
+          if ($p.HasExited) { throw "The app exited with $($p.ExitCode) after it showed a window" }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bitmap = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+          [System.Drawing.Graphics]::FromImage($bitmap).CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+          $bitmap.Save("$PWD\out\screenshot.png")
+          Stop-Process -Id $p.Id
+          Get-Content out\launch.log, out\launch.err.log -ErrorAction SilentlyContinue
+
+      # The archives NSH wrote (Linux: .tar.gz, Windows: .zip; macOS: the ditto zip above),
+      # the screenshot and the app's output. Kept a few days, to try a package on a machine.
+      - name: Upload
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: app-${{ matrix.target }}-${{ runner.arch }}
+          path: |
+            app/out/*.zip
+            app/out/*.tar.gz
+            app/out/screenshot.png
+            app/out/*.log
+          retention-days: 5
+          if-no-files-found: warn
+
+      - name: Size of the build output
+        if: always()
+        run: du -sh .nsh target ext/toolup-native/target ~/.cargo/registry 2>/dev/null || true
+
+      # A job that failed or timed out keeps what it built under a key of its own, so the next
+      # run goes on from there.
+      - name: Save the build cache
+        if: ${{ always() && steps.cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            app/.nsh
+            app/target
+            app/ext/toolup-native/target
+          key: ${{ job.status == 'success' && steps.cache.outputs.cache-primary-key || format('{0}-partial-{1}', steps.cache.outputs.cache-primary-key, github.run_id) }}
