@@ -148,6 +148,10 @@ record what the app asked for, and settings and a registry that live in the test
 core to scan, check for updates and ask npm for a newer catalog. It starts no task and sets no rule, so it is the
 file to run with `--target`. It writes the catalog it takes to your data directory, as the app does.
 
+The app's icon is `app/icon.svg` for Windows and Linux and `app/icon-macos.svg` for macOS, a square that macOS cuts to
+its own shape. After editing one, run `scripts/icon.sh` to redraw the 1024 by 1024 PNGs beside them, which `nsh.json`
+names and the packages take their icons from. The script draws with headless Chrome.
+
 ### CI
 
 - [ci.yml](.github/workflows/ci.yml) runs on pushes to `main` and on pull requests that change the core, the
@@ -162,7 +166,8 @@ file to run with `--target`. It writes the catalog it takes to your data directo
 - [package.yml](.github/workflows/package.yml) packages the windowed app when `app/`, the workflow or
   `.github/scripts` changes: macOS (one universal app), Linux (x64 and arm64, built on Ubuntu 24.04 for GTK 4.14) and
   Windows (x64). On Windows NSH also writes an Inno Setup installer, and the job installs the app with it. Each job
-  starts the app, waits for its window, fails when the window is narrower than 900, and keeps the files under their
+  checks that the package carries Toolup's icon, starts the app, waits for its window, fails when the window is
+  narrower than 900, and keeps the files under their
   release names (`Toolup-<version>-<platform>`), a screenshot and the app's output as the run's artifacts for five
   days. The packages are not signed.
 - [release.yml](.github/workflows/release.yml) builds a release as a draft when a push to `main` changes the

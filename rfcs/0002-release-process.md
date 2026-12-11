@@ -34,7 +34,7 @@ PR 3 runs the process for the first time, as 0.1.0: `scripts/version.sh` sets ev
 Facts that bear on releasing, all checked on 2026-12-11:
 
 - Six files hold the version: `app/nsh.json` (next to `"build"`), `app/nsh.lock`, both `Cargo.toml` and both `Cargo.lock`. `scripts/version.sh` keeps them equal, and CI checks that they agree. Before PR 3 they held 0.0.0 with build 1; PR 3 sets 0.1.0 with build 2. On crates.io, `toolup` is a 0.0.1 placeholder.
-- The app id was `com.example.toolup` and is now `com.fengmk2.toolup`. The app has no icon. `CHANGELOG.md` arrives with PR 3. The app does not show its own version anywhere. The terminal host ignores command-line arguments, so `toolup --version` does not exist.
+- The app id was `com.example.toolup` and is now `com.fengmk2.toolup`. The app's icon is `app/icon.svg`, and `app/icon-macos.svg` on macOS; `scripts/icon.sh` draws them into the PNGs that `nsh.json` names. `CHANGELOG.md` arrives with PR 3. The app does not show its own version anywhere. The terminal host ignores command-line arguments, so `toolup --version` does not exist.
 - Packaging: the terminal app's packaging prototype ran on all three platforms. On Linux it proved that zig can link against glibc 2.17 and that a static musl build works, and the package started in images of 14 distributions (section 2 of `prototypes/README.md`). `package.yml` packages the windowed app in CI, and the window opened on all three platforms (PR 3). The Linux window is 1200×800; before `nsh.json` set a size it was 390 wide. On Windows, the job first runs the Inno Setup installer that NSH compiles, which installs into `%LOCALAPPDATA%\Programs\Toolup`, then starts the installed app.
 - Features: on macOS, both the windowed app and the terminal app scan, check for updates and run tasks. On Linux and Windows, CI scanned the runners with the real core, but the app has not run an install, update or uninstall task on either platform.
 - Of the catalog's 14 tools on Windows: bat, fd, gh, jq and ripgrep install through WinGet, which the core does not implement, so task planning refuses them (`Refusal::SourceNotReady`); git, node and rustup have no install method that works without admin rights; the remaining 6 use a script, cargo, npm or uv.
@@ -306,7 +306,7 @@ The executable's path tells the install method: under Homebrew's `Cellar/` means
 
 1. Settle what the summary leaves open.
 2. ~~Before making the repository public, scan the commit history with a tool such as gitleaks.~~ Scanned and made public on 2026-12-11. Every commit's author name and email are now visible.
-3. ~~Replace the app id~~ (now `com.fengmk2.toolup`), add an app icon, and show the version on the settings page.
+3. ~~Replace the app id~~ (now `com.fengmk2.toolup`), ~~add an app icon~~ (`app/icon.svg`), and show the version on the settings page.
 4. Implement WinGet in the core. Run real tasks through each source on Linux and Windows runners.
 5. Package the windowed app for all three platforms in CI, start it once and take a screenshot: the workflow is [package.yml](../.github/workflows/package.yml). The packaging jobs in `release.yml` follow it and add signing.
 6. ~~A version script, a CI check and `CHANGELOG.md`.~~ Added in PR 3.

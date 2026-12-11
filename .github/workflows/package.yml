@@ -141,6 +141,35 @@ jobs:
           find out -maxdepth 3 | sort | head -50
           du -sh out/* 2>/dev/null
 
+      # nsh.json gives each system its icon. A package without one shows the system's generic
+      # icon and nothing else fails, so look for it here.
+      - name: The package has the icon (macOS, Linux)
+        if: runner.os != 'Windows'
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            test -s out/Toolup.app/Contents/Resources/AppIcon.icns
+            echo "Info.plist names $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' out/Toolup.app/Contents/Info.plist)"
+          else
+            desktop=$(find out/Toolup -name '*.desktop' | head -n 1)
+            icon=$(sed -n 's/^Icon=//p' "$desktop")
+            echo "$desktop names the icon '$icon'"
+            test -n "$icon"
+            find out/Toolup \( -path "*/$icon" -o -name "$(basename "$icon").png" -o -name "$(basename "$icon").svg" \) | grep .
+          fi
+
+      - name: The package has the icon (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # The icon Windows shows for the executable: Toolup's is yellow below the prompt, where
+          # the generic one is not.
+          Add-Type -AssemblyName System.Drawing
+          $exe = (Get-ChildItem out\*\*.exe | Select-Object -First 1).FullName
+          $bitmap = [System.Drawing.Icon]::ExtractAssociatedIcon($exe).ToBitmap()
+          $pixel = $bitmap.GetPixel([int]($bitmap.Width / 2), [int]($bitmap.Height * 0.8))
+          "$exe shows a $($bitmap.Width) by $($bitmap.Height) icon, $pixel below the prompt"
+          if (-not ($pixel.R -gt 200 -and $pixel.G -gt 150 -and $pixel.B -lt 120)) { throw "$exe does not show Toolup's icon" }
+
       # The names `nsh update-manifest` asks for: <name>-<version>-<system>-<arch>.<extension>.
       - name: Name the files for a release
         env:
