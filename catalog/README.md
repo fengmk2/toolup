@@ -214,8 +214,8 @@ has no automation yet.
 
 ### The first publication
 
-These steps ran on 2026-12-11, up to step 5. `published = false` in `catalog.toml` still keeps an app from
-asking a registry: an app built now works with the catalog built into it.
+The owner of the npm account took these steps on 2026-12-11, and `catalog.toml` has `published = true` since.
+They stay here for a package under another name.
 
 npm sets a trusted publisher on a package that exists, and a new trusted publisher expires unless it publishes
 within 2 days. The workflow publishes nothing while npm has the same tool files, so the first version on npm

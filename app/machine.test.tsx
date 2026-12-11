@@ -26,10 +26,12 @@ test("shows the settings of this machine, and changes none", async () => {
   }
   expect(texts.some((text) => text.startsWith("These settings are in "))).toBe(true);
   expect(texts.some((text) => text.startsWith("PATH has ") || text.startsWith("PATH does not have ") || text.includes("has the line that puts"))).toBe(true);
-  // The catalog is not on npm yet: this build works with its own and asks no registry. A build from
-  // a source without its history does not know when its catalog last changed.
-  expect(texts.some((text) => /^The catalog (of \d{4}-\d\d-\d\d \d\d:\d\d, )?built into this app\.$/.test(text))).toBe(true);
-  expect(texts).toContain("This build works with the catalog built into it: the project publishes no other yet.");
+  // The catalog is on npm, and this build asks for it at start. The look may still run, may have
+  // failed without a network, or may have brought the published catalog. A build from a source
+  // without its history does not know when its catalog last changed.
+  expect(texts.some((text) => /^The catalog (of \d{4}-\d\d-\d\d \d\d:\d\d, )?(built into this app|from \S+)\.$/.test(text))).toBe(true);
+  expect(app.shows("id:catalog-auto")).toBe(true);
+  expect(texts.some((text) => text.startsWith("Toolup takes a catalog only when it is newer than the one it has"))).toBe(true);
 });
 
 test("shows what the scan found wrong with the installations of this machine", async () => {

@@ -5,4 +5,4 @@ package = "toolup-catalog"
 # Whether the package is on npm under the project's account. false: an app works with the
 # catalog built into it and asks no registry. Set it to true after the first publication, not
 # before: an app that asks for a name nobody owns takes what a stranger publishes under it.
-published = false
+published = true
