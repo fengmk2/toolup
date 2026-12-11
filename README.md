@@ -35,7 +35,7 @@ install scripts yourself. It is built with [NSH](https://github.com/longbridge/n
 
 ## Supported tools
 
-The catalog has 14 tools. Each row names the install method Toolup uses on each platform.
+The catalog has 15 tools. Each row names the install method Toolup uses on each platform.
 
 | Tool        | macOS          | Linux          | Windows        |
 | ----------- | -------------- | -------------- | -------------- |
@@ -53,6 +53,7 @@ The catalog has 14 tools. Each row names the install method Toolup uses on each 
 | ripgrep     | Homebrew       | release binary | WinGet ¹       |
 | rustup      | install script | install script | not managed ²  |
 | uv          | install script | install script | install script |
+| Vite+       | install script | install script | install script |
 
 ¹ Toolup does not run WinGet tasks yet.
 ² The scan finds the tool, and the app points to the official instructions.

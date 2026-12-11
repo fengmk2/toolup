@@ -361,7 +361,15 @@ impl Origin {
 
 /// Version managers, and what the paths of the executables they keep contain.
 const MANAGERS: &[(&str, &[&str])] = &[
-    ("vp", &["/.local/share/vite-plus/"]),
+    // Vite+ on macOS and Linux, before 0.3.0 there, and on Windows.
+    (
+        "vp",
+        &[
+            "/.local/share/vite-plus/",
+            "/.vite-plus/",
+            "/AppData/Local/vite-plus/",
+        ],
+    ),
     (
         "fnm",
         &["/fnm_multishells/", "/fnm/node-versions/", "/.fnm/"],
@@ -397,6 +405,11 @@ fn attribute(
     }
     let texts = [slashes(path), slashes(real_path)];
     for (manager, markers) in MANAGERS {
+        // A manager keeps its own executable among its shims (`vp` in Vite+'s bin). That one is
+        // the tool itself, and where it came from decides how it updates.
+        if tool.bins.iter().any(|bin| bin == manager) {
+            continue;
+        }
         if markers
             .iter()
             .any(|marker| texts.iter().any(|text| text.contains(marker)))

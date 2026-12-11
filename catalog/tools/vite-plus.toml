@@ -1,0 +1,43 @@
+format = 1
+id = "vite-plus"
+name = "Vite+"
+homepage = "https://viteplus.dev/"
+category = "build"
+bins = ["vp", "vpr", "vpx"]
+
+[description]
+en = "Toolchain for the web in one command: Vite, Vitest, Oxlint and Oxfmt, plus Node.js and package manager versions"
+zh = "一个命令装齐 Web 工具链：Vite、Vitest、Oxlint、Oxfmt，并管理 Node.js 和包管理器的版本"
+
+# The install script asks npm for the `latest` tag of this package.
+[latest]
+npm = "vite-plus"
+
+[[recipe]]
+platforms = ["macos", "linux"]
+source = "script"
+docs = "https://viteplus.dev/guide/"
+install = [["sh", "-c", "curl -fsSL https://vite.plus | bash"]]
+update = [["vp", "upgrade"]]
+uninstall = [["vp", "implode", "--yes"]]
+uninstall_deletes = ["~/.local/share/vite-plus", "~/.cache/vite-plus", "~/.config/vite-plus", "~/.local/state/vite-plus", "~/.vite-plus"]
+# A fresh install puts vp in the data directory's bin. Installs from before Vite+ 0.3.0 keep ~/.vite-plus.
+bin_dirs = ["~/.local/share/vite-plus/bin", "~/.vite-plus/bin"]
+
+[recipe.reason]
+en = "The install script is the first method in the Vite+ guide. It needs no administrator rights and no Node.js, `vp upgrade` updates it and `vp implode` removes it."
+zh = "安装脚本是 Vite+ 指南列出的第一种方式，不需要管理员权限，也不需要先装 Node.js；`vp upgrade` 更新，`vp implode` 卸载。"
+
+[[recipe]]
+platforms = ["windows"]
+source = "script"
+docs = "https://viteplus.dev/guide/"
+install = [["powershell", "-ExecutionPolicy", "ByPass", "-c", "irm https://vite.plus/ps1 | iex"]]
+update = [["vp", "upgrade"]]
+uninstall = [["vp", "implode", "--yes"]]
+uninstall_deletes = ['%LOCALAPPDATA%\vite-plus', '%APPDATA%\vite-plus', '%USERPROFILE%\.vite-plus']
+bin_dirs = ['%LOCALAPPDATA%\vite-plus\bin', '%USERPROFILE%\.vite-plus\bin']
+
+[recipe.reason]
+en = "The install script is the first method in the Vite+ guide. It needs no administrator rights and no Node.js, `vp upgrade` updates it and `vp implode` removes it."
+zh = "安装脚本是 Vite+ 指南列出的第一种方式，不需要管理员权限，也不需要先装 Node.js；`vp upgrade` 更新，`vp implode` 卸载。"

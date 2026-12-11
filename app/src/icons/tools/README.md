@@ -43,6 +43,9 @@ Two of these need a credit:
 - `jq.svg` is `docs/public/icon.svg` in jqlang/jq. jq's `COPYING` puts everything under `docs/` under the
   Creative Commons Attribution 3.0 license (https://creativecommons.org/licenses/by/3.0/). Changed here: one
   color where the file has two grays, and no style rule.
+- `vite-plus.svg` is the mark of `docs/public/favicon.svg` in voidzero-dev/vite-plus (2026-12-11), whose
+  `LICENSE` is MIT, copyright VoidZero Inc. Changed here: the file's first path alone, in black, without the
+  masked ellipses that shade it, on a square around the file's 17 by 16 box.
 
 ## Tools without a file
 

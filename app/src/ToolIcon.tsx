@@ -13,6 +13,7 @@ import pnpm from "./icons/tools/pnpm.svg";
 import preCommit from "./icons/tools/pre-commit.svg";
 import rustup from "./icons/tools/rustup.svg";
 import uv from "./icons/tools/uv.svg";
+import vitePlus from "./icons/tools/vite-plus.svg";
 
 /** The logos the app has, by the tool's id in the catalog. */
 const marks: Record<string, typeof git | undefined> = {
@@ -27,6 +28,7 @@ const marks: Record<string, typeof git | undefined> = {
   "pre-commit": preCommit,
   rustup,
   uv,
+  "vite-plus": vitePlus,
 };
 
 /** The tool's mark in a square of `size` points. The name beside it says the same to a screen reader. */
