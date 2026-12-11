@@ -90,10 +90,10 @@ jobs:
           exit 0
 
       # Windows builds the proxies for WinGet's interfaces from this file, and looks for it in
-      # the program's directory.
+      # the program's directory. The bindings job checks the core's copy against Microsoft's
+      # package; the Windows runners' Git Bash has no `unzip` to fetch it here.
       - name: Put WinGet's metadata file next to the program
-        shell: bash
-        run: sh fetch-winmd.sh target/release
+        run: Copy-Item ../../crates/toolup-core/src/winget/Microsoft.Management.Deployment.winmd target/release/
 
       # On the Windows 11 runner App Installer is not registered for the runner's user, and this
       # run answers "Class not registered".

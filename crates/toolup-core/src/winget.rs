@@ -55,6 +55,20 @@ pub fn links(machine: &Machine) -> Vec<PathBuf> {
         .collect()
 }
 
+/// The directories installers put programs in: Program Files, and the user's own Programs
+/// directory. WinGet reports a package an MSI installed without its directory when the MSI
+/// records none, as the GitHub CLI's does.
+pub fn installer_dirs(machine: &Machine) -> Vec<PathBuf> {
+    let local = machine
+        .var("LOCALAPPDATA")
+        .map(|local| Path::new(local).join("Programs"));
+    ["ProgramFiles", "ProgramFiles(x86)"]
+        .into_iter()
+        .filter_map(|name| Some(PathBuf::from(machine.var(name)?)))
+        .chain(local)
+        .collect()
+}
+
 /// The WinGet id of the portable package `real_path` lies in: WinGet keeps each one in a directory
 /// `Packages/<id>_<source>`.
 pub fn portable(machine: &Machine, real_path: &Path) -> Option<String> {

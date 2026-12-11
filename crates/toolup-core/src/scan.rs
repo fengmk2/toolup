@@ -259,18 +259,27 @@ fn find(
         let recipe = tool.recipe(machine.platform).map(|recipe| &recipe.method);
         let ours = packages.iter().filter(|package| is_tool(tool, package));
         // WinGet says where the installers of its packages put them (Git for Windows in
-        // `Program Files\Git`): an executable there of unknown origin is the package's.
+        // `Program Files\Git`): an executable there of unknown origin is the package's. Where
+        // WinGet does not know, the package claims one in the directories installers use.
         let placed = |package: &&Package| package.location.as_deref().map(sources::real);
-        for (package, location) in ours
+        let installers: Vec<PathBuf> = winget::installer_dirs(machine)
+            .iter()
+            .map(|dir| sources::real(dir))
+            .collect();
+        for package in ours
             .clone()
-            .filter_map(|package| Some((package, placed(&package)?)))
+            .filter(|package| package.source == SourceKind::Winget)
         {
+            let claimed = match placed(&package) {
+                Some(location) => vec![location],
+                None => installers.clone(),
+            };
             let inside = |instance: &&mut Instance| {
                 instance.source == SourceKind::Unknown
                     && instance
                         .real_path
                         .as_ref()
-                        .is_some_and(|real| real.starts_with(&location))
+                        .is_some_and(|real| claimed.iter().any(|dir| real.starts_with(dir)))
             };
             for instance in instances.iter_mut().filter(inside) {
                 instance.source = package.source;
@@ -636,4 +645,91 @@ fn probe_versions(
         }
     });
     found.into_inner().unwrap()
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+    use crate::machine::Arch;
+    use crate::winget::Installed;
+
+    fn executable(path: &Path) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn what_an_installer_from_winget_put_in_place_is_the_packages() {
+        // A Windows machine like GitHub's runner: Git for Windows and the GitHub CLI's MSI in
+        // Program Files, and ripgrep from Chocolatey. WinGet reports Git with the directory its
+        // installer recorded, and the GitHub CLI and ripgrep without one.
+        let root = tempfile::tempdir().unwrap();
+        let base = sources::real(root.path());
+        let program_files = base.join("Program Files");
+        let chocolatey = base.join("ProgramData/chocolatey/bin");
+        let git = program_files.join("Git/cmd/git.exe");
+        let gh = program_files.join("GitHub CLI/gh.exe");
+        let rg = chocolatey.join("rg.exe");
+        for path in [&git, &gh, &rg] {
+            executable(path);
+        }
+        let machine = Machine {
+            platform: Platform::Windows,
+            arch: Arch::X64,
+            home: base.join("home"),
+            path: [&git, &gh, &rg]
+                .map(|path| path.parent().unwrap().to_path_buf())
+                .to_vec(),
+            pathext: vec![".exe".to_string()],
+            env: BTreeMap::from([
+                (
+                    "LOCALAPPDATA".to_string(),
+                    base.join("Local").display().to_string(),
+                ),
+                (
+                    "ProgramFiles".to_string(),
+                    program_files.display().to_string(),
+                ),
+            ]),
+        };
+        let reported = |id: &str, location: Option<PathBuf>| Installed {
+            id: id.to_string(),
+            version: Some("1.0".to_string()),
+            newer: None,
+            location,
+        };
+        let installed = [
+            reported("Git.Git", Some(program_files.join("Git"))),
+            reported("GitHub.cli", None),
+            reported("BurntSushi.ripgrep.MSVC", None),
+        ];
+        let catalog = Catalog::builtin();
+        let (tools, _) = find(catalog, &machine, &Layout::of(&machine), Vec::new(), || {
+            winget::packages(catalog, &installed)
+        });
+        let found = |id: &str| -> Vec<(SourceKind, Option<String>, Option<PathBuf>)> {
+            let tool = tools.iter().find(|tool| tool.id == id).unwrap();
+            let instances = tool.instances.iter();
+            instances
+                .map(|i| (i.source, i.package.clone(), i.path.clone()))
+                .collect()
+        };
+        let winget = |id: &str, path: Option<&PathBuf>| {
+            (SourceKind::Winget, Some(id.to_string()), path.cloned())
+        };
+        assert_eq!(found("git"), [winget("Git.Git", Some(&git))]);
+        assert_eq!(found("gh"), [winget("GitHub.cli", Some(&gh))]);
+        // Chocolatey's directory is not one an installer puts a program in.
+        assert_eq!(
+            found("ripgrep"),
+            [
+                (SourceKind::Unknown, None, Some(rg.clone())),
+                winget("BurntSushi.ripgrep.MSVC", None)
+            ]
+        );
+    }
 }
