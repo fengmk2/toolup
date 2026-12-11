@@ -1,21 +1,26 @@
 name: Release
 
-# Builds a release as a draft (rfcs/0002). A person starts it on main after the release PR is
-# merged, with the version that PR set: on the Actions page with "Run workflow", or with
-# `gh workflow run release.yml -f version=0.1.0`. It checks the version, packages the windowed
-# app with the Package workflow, and puts the files, their SHA-256 sums and the CHANGELOG
-# section on a draft release. Nobody else sees the draft. A maintainer reads it and publishes
-# it by hand, and that creates the tag.
+# Builds a release as a draft (rfcs/0002). Merging the release PR starts it: the PR changes the
+# version in app/nsh.json, and a push to main that changes the version starts a release. A run
+# started by hand, on the Actions page with "Run workflow" or with
+# `gh workflow run release.yml -f version=0.1.0`, builds the draft again after a failed run.
+# It checks the version, packages the windowed app with the Package workflow, and puts the
+# files, their SHA-256 sums and the CHANGELOG section on a draft release. Nobody else sees the
+# draft. A maintainer reads it and publishes it by hand, and that creates the tag.
 #
 # The files are not signed: the macOS app has an ad hoc signature, and nothing signs the
 # Windows ones. GitHub attests where each file was built: `gh attestation verify <file>
 # --repo fengmk2/toolup` checks one.
 
 on:
+  push:
+    branches: [main]
+    # scripts/version.sh changes app/nsh.json with every other place that holds the version.
+    paths: [app/nsh.json]
   workflow_dispatch:
     inputs:
       version:
-        description: The version the release PR set, such as 0.1.0
+        description: The version on main, such as 0.1.0
         required: true
         type: string
 
@@ -26,9 +31,6 @@ concurrency:
   group: release
   cancel-in-progress: false
 
-env:
-  VERSION: ${{ inputs.version }}
-
 jobs:
   check:
     name: Check the version
@@ -36,18 +38,46 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      release: ${{ steps.version.outputs.release }}
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
 
-      - name: The files hold the version
+      - name: The version to release
+        id: version
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT: ${{ inputs.version }}
+          BEFORE: ${{ github.event.before }}
         run: |
-          found=$(scripts/version.sh)
-          if [ "$found" != "$VERSION" ]; then
-            echo "::error::main holds version $found, not $VERSION. Merge the release PR first."
-            exit 1
+          version=$(scripts/version.sh)
+          if [ "$EVENT" = workflow_dispatch ]; then
+            if [ "$version" != "$INPUT" ]; then
+              echo "::error::main holds version $version, not $INPUT. Merge the release PR first."
+              exit 1
+            fi
+          else
+            # Other changes to app/nsh.json keep the version: they release nothing.
+            if ! git fetch --quiet --no-tags --depth=1 origin "$BEFORE"; then
+              echo "::error::Cannot fetch $BEFORE, the commit main pointed to before the push. Start a run by hand to release $version."
+              exit 1
+            fi
+            before=$(git show "$BEFORE:app/nsh.json" | tr -d '\r' | sed -n 's/^  "version": "\(.*\)",$/\1/p')
+            if [ "$version" = "$before" ]; then
+              echo "The push keeps version $version: nothing to release."
+              echo "release=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "The push changes the version from $before to $version."
           fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "release=true" >> "$GITHUB_OUTPUT"
 
       - name: CHANGELOG.md has a section for it
+        if: steps.version.outputs.release == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           if ! grep -q "^## $(printf '%s' "$VERSION" | sed 's/\./\\./g') - " CHANGELOG.md; then
             echo "::error::CHANGELOG.md has no '## $VERSION - <date>' section"
@@ -55,6 +85,9 @@ jobs:
           fi
 
       - name: The tag does not exist
+        if: steps.version.outputs.release == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" > /dev/null; then
             echo "::error::The tag v$VERSION exists: $VERSION was released"
@@ -64,11 +97,12 @@ jobs:
   package:
     name: Package
     needs: check
+    if: needs.check.outputs.release == 'true'
     uses: ./.github/workflows/package.yml
 
   draft:
     name: Draft the release
-    needs: package
+    needs: [check, package]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -77,6 +111,8 @@ jobs:
       # The attestations.
       id-token: write
       attestations: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
     steps:
       - uses: actions/checkout@v7
 
