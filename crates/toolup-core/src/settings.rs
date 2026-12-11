@@ -32,8 +32,8 @@ pub struct Settings {
 pub struct CatalogUpdates {
     /// Ask for a newer catalog at start and once a day. Off: only when the user asks.
     pub auto: bool,
-    /// An address to ask in place of the one built into the app: a copy of it closer to the
-    /// user. A catalog from any address has to carry the project's signature.
+    /// An npm registry to ask in place of npm's own and its mirror: one inside a company's
+    /// network. The app asks no other, and trusts what this one answers.
     pub url: String,
 }
 
@@ -107,6 +107,9 @@ pub const MIRRORS: [Mirror; 4] = [
         url: "https://pypi.tuna.tsinghua.edu.cn",
     },
 ];
+
+/// npm's own registry.
+pub const NPM: &str = "https://registry.npmjs.org";
 
 /// The index uv installs from when no one names another.
 pub const PYPI_SIMPLE: &str = "https://pypi.org/simple";
@@ -201,9 +204,7 @@ impl Mirrors {
     /// Python package: the registries the installs read.
     pub fn registries(&self) -> Registries {
         Registries {
-            npm: self
-                .of(SourceKind::Npm)
-                .unwrap_or("https://registry.npmjs.org"),
+            npm: self.of(SourceKind::Npm).unwrap_or(NPM),
             crates: self
                 .of(SourceKind::Cargo)
                 .unwrap_or("https://index.crates.io"),

@@ -65,14 +65,17 @@ a window and in a terminal:
   removes the line under Toolup's comment and the empty line before it. A line the user wrote stays, a linked file
   stays a link, and the file keeps its permissions.
 - It can take a catalog newer than the one built into it, so a recipe that stops working is fixed without a new
-  app. A catalog travels as a signed NSH package (`nsh-package`): the tool files are the package's assets, and the
-  catalog's version is its build number. The app takes a package when a root key built into the app certified the
-  signing key for the catalog's id, the signature and the hash of every file check out, and the version is higher
-  than the one in use. It keeps the package and checks it again at every start. It refuses a version older than one
-  it took before, and a package signed by a key the root revoked. It asks at start and once a day, through the
-  proxy. The settings turn that off, have a button that asks now, and show the catalog's version and the last
-  look. A tool file in the format of a later app gives way to the file the app was built with, and the settings
-  name it. This build trusts no key and has no address to ask: it works with the catalog built into it.
+  app. A catalog travels as the npm package `toolup-catalog`: the tool files, with the minute of the publication
+  as the version (`2026.1211.930`). The app asks npm's registry for the latest version and the SHA-512 of its
+  file, and takes the download when the hash is that one and the version is higher than the one in use. With the
+  npm mirror on, the file comes from the mirror first, and npm's registry still names the version and the hash.
+  The mirror's own answer counts while npm's registry gives none, and the app drops a catalog it took that way
+  when npm's registry later names another. It keeps the file and compares the hash again at every start. It
+  refuses a version older than one it took before. It asks at start and once a day, through the proxy. The
+  settings turn that off, have a button that asks now, and show the catalog's date, the registry it came from
+  and the last look. A tool file in the format of a later app gives way to the file the app was built with, and
+  the settings name it. The package is not on npm yet (`published = false` in `catalog/catalog.toml`): this
+  build asks no registry and works with the catalog built into it.
 - It installs nothing by a recipe the catalog took back (`withdrawn`, with the reason in both languages): no
   install, no switch to it, and no update of an installation it made. The tool's page shows the reason.
   Uninstalling stays, and so does updating an installation from another source.
@@ -91,8 +94,8 @@ What Toolup keeps is in `~/.local/share/toolup` (`%LOCALAPPDATA%\toolup` on Wind
 file per task, `update-rules.json` has the pins and the skips, `tools/` has the official binaries with a
 `receipt.json` per tool, and `settings.json` has the proxy, the mirrors, the answer about PATH and whether the app
 looks for a newer catalog. The proxy is there as typed, with its password when it has one. On macOS and Linux
-only the user can read the file. `catalog/` has the package of a newer catalog, the record of the last look, and
-the highest version and the revocations the app has seen.
+only the user can read the file. `catalog/` has the file of a newer catalog as npm publishes it, the record of
+the last look, and the highest version the app has taken on the word of npm's registry.
 
 The tests install official binaries from release files they make themselves, with a network that answers from a
 table. The core has also installed from GitHub once, through a small driver program in a Debian 12 container on
@@ -111,17 +114,22 @@ The Diagnostics view has run on one Mac, in a window and in a terminal, and list
 than once. CI's Windows runner has Git three times, and the view opens on that one finding there, headless and
 in the terminal app. A command that runs an older version has shown up only on the machines the tests build.
 
-The tests of the catalog's delivery sign packages with keys they make, and the address is a table in memory. One
-test fetches from a listener on its own machine with the app's HTTPS client. One rehearsal ran the app with its
-real core on a Mac (2026-12-10): a build that trusted a test root key and asked an address on the same machine
-took catalog 2 at its first start and listed the tool only catalog 2 had, read the kept package at the next
-start, and went on with it when the address stopped answering. The data directory was a temporary one, and the
-build went back to trusting no key. No catalog has been published: the project has no root key and no address.
+The tests of the catalog's delivery publish packages on two registries that are tables in memory, npm's and a
+mirror. One test fetches from a listener on its own machine with the app's HTTPS client. `npm pack` made the
+file of a package the publish tool wrote, and the app's code read its 14 tool files (2026-12-11). One rehearsal
+ran the app with its real core on a Mac that day: a build with `published = true`, and `catalog.url` naming a
+registry on the same machine. At its first start the app asked once for the version and once for the file, and
+listed a tool only that catalog had. At the next start it read the kept file and asked for the version alone.
+It went on with the kept catalog when the registry stopped answering, and went back to the built-in one when
+the kept file was changed. The data directory was a temporary one, and `published` is `false` again.
+No catalog has been published: `toolup-catalog` is not on npm, the publish workflow has not run, and nobody has
+sent npmmirror the request to copy a package.
 
 CI has run the checks on GitHub's runners since 2026-12-10 (see [CI](#ci)). The core's 104 tests pass on Linux
 (x64 and arm64) as on macOS. On Windows (Server 2025, x64) cargo runs 49 of them, the unit tests and the tests
 of the catalog's delivery: the others build a machine out of shell scripts. The app's 39 headless tests pass on
-the three systems. On Linux and Windows the terminal app also scans the runner and shows a tool's installations,
+the three systems. Those counts are from before the catalog moved to npm (2026-12-11). The core has 115 tests
+now, 60 of them for Windows, and the app has 40: they have passed on one Mac, and CI has not run them. On Linux and Windows the terminal app also scans the runner and shows a tool's installations,
 the settings and the Diagnostics view. The scan of the Windows runner finds Git, the GitHub CLI, jq, Node.js and
 rustup and names no source for any of them, where the Linux scan credits rustup to its official script. The
 first scan on a Windows runner takes 13 to 15 s and later ones 1 to 2.4 s, and the `scan` example, a first scan,
@@ -131,7 +139,7 @@ tabs and read its text.
 
 Not built yet: tasks through WinGet and Scoop, archives other than `.tar.gz` for official binaries, the PATH
 setting on Windows, the other settings of the design (the sources to scan, language and theme), and the run of
-every recipe on three platforms before a catalog is signed.
+every recipe on three platforms before a catalog is published.
 
 - [product-design.md](product-design.md): user needs, product design and the v1 scope (in Chinese)
 - [catalog](catalog): the tools and their install methods, one TOML file per tool, and how a catalog is published
@@ -167,8 +175,8 @@ nsh test machine.test.tsx --target tui     # the real scan on the terminal host 
 ```
 
 `App.test.tsx` puts stand-ins in place of the core: a fixed scan report, a fixed update check, tasks that only
-record what the app asked for, and a history, rules, settings and an address of a newer catalog that live in the
-test. NSH supports stand-ins in headless runs only. `machine.test.tsx` uses the real core to scan and to check
+record what the app asked for, and a history, rules, settings and a registry with a newer catalog that live in
+the test. NSH supports stand-ins in headless runs only. `machine.test.tsx` uses the real core to scan and to check
 for updates. It starts no task and sets no rule, so it is the file to run with `--target`.
 
 ## CI
@@ -185,3 +193,7 @@ changes the core, the catalog or the app:
 
 The workflow installs the Rust and the NSH named at its top (`RUST_TOOLCHAIN`, `NSH_VERSION`), the versions the
 checks ran with before the push. Raise them there by hand.
+
+[.github/workflows/catalog-publish.yml](.github/workflows/catalog-publish.yml) publishes the catalog to npm. It
+runs when a person starts it, and a push starts no run. [catalog/README.md](catalog/README.md#publishing) has
+what the run does and what the first publication needs.

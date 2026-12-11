@@ -1,9 +1,15 @@
 //! Embeds the catalog files of `catalog/tools` into the crate: the catalog the app starts with.
-//! With them go the catalog's version and the address a newer catalog comes from
-//! (`catalog/catalog.toml`), and the root keys the app trusts for one (`catalog/roots.txt`).
+//! With them go the catalog's version, which git gives, and the npm package a newer catalog
+//! comes from (`catalog/catalog.toml`).
 
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[allow(dead_code)]
+#[path = "src/stamp.rs"]
+mod stamp;
 
 fn main() {
     let dir =
@@ -29,43 +35,62 @@ fn main() {
     }
     code.push_str("];\n");
 
-    let catalog = dir.join("..");
-    for name in ["catalog.toml", "roots.txt"] {
-        println!("cargo:rerun-if-changed={}", catalog.join(name).display());
-    }
-    let read = |name: &str| {
-        let path = catalog.join(name);
-        std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
-    };
-    let lines = |text: &str| -> Vec<String> {
-        let kept = text.lines().map(str::trim);
-        kept.filter(|line| !line.is_empty() && !line.starts_with('#'))
-            .map(str::to_string)
-            .collect()
-    };
+    let manifest = dir.join("../catalog.toml");
+    println!("cargo:rerun-if-changed={}", manifest.display());
+    let text = std::fs::read_to_string(&manifest)
+        .unwrap_or_else(|error| panic!("{}: {error}", manifest.display()));
     // Two keys, one per line: the build script reads them without a TOML parser.
-    let manifest = lines(&read("catalog.toml"));
     let value = |key: &str| -> Option<&str> {
-        manifest
-            .iter()
+        let lines = text.lines().map(str::trim);
+        let mut lines = lines.filter(|line| !line.starts_with('#'));
+        lines
             .find_map(|line| line.strip_prefix(key)?.trim().strip_prefix('='))
             .map(str::trim)
     };
-    let version = value("version")
-        .and_then(|number| number.parse::<u64>().ok())
-        .expect("catalog/catalog.toml: `version` must be a whole number");
-    let url = value("url")
+    let package = value("package")
         .and_then(|text| text.strip_prefix('"')?.strip_suffix('"'))
-        .expect("catalog/catalog.toml: `url` must be a text in double quotes");
-    writeln!(code, "pub const VERSION: u64 = {version};").unwrap();
-    writeln!(code, "pub const URL: &str = {url:?};").unwrap();
-    writeln!(
-        code,
-        "pub static ROOTS: &[&str] = &{:?};",
-        lines(&read("roots.txt"))
-    )
-    .unwrap();
+        .filter(|name| !name.is_empty())
+        .expect("catalog/catalog.toml: `package` must be a name in double quotes");
+    let published = value("published")
+        .and_then(|word| word.parse::<bool>().ok())
+        .expect("catalog/catalog.toml: `published` must be true or false");
+    writeln!(code, "pub const VERSION: u64 = {};", version(&dir)).unwrap();
+    writeln!(code, "pub const PACKAGE: &str = {package:?};").unwrap();
+    writeln!(code, "pub const PUBLISHED: bool = {published};").unwrap();
 
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("catalog_files.rs");
     std::fs::write(out, code).unwrap();
+}
+
+/// The version of the built-in catalog, as a number of `stamp`: the minute of the last commit
+/// that changed a tool file. With a tool file changed since, the minute of this build: the
+/// catalog is newer than any commit. 0 without git or without its history.
+///
+/// A commit comes before the publication of its catalog, so this number is lower than the
+/// version the same tool files have on npm, and a registry that has them offers them once.
+fn version(tools: &Path) -> u64 {
+    let git = |args: &[&str]| -> Option<String> {
+        let ran = Command::new("git").arg("-C").arg(tools).args(args).output();
+        let output = ran.ok().filter(|output| output.status.success())?;
+        Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    };
+    // A commit, a checkout and a reset each add a line to this file.
+    if let Some(log) = git(&[
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-path",
+        "logs/HEAD",
+    ]) {
+        println!("cargo:rerun-if-changed={log}");
+    }
+    let Some(changed) = git(&["status", "--porcelain", "--", "."]) else {
+        return 0;
+    };
+    if !changed.is_empty() {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        return now.map_or(0, |now| stamp::number(now.as_secs()));
+    }
+    let committed = git(&["log", "-1", "--format=%ct", "--", "."]);
+    let seconds = committed.and_then(|seconds| seconds.parse::<u64>().ok());
+    seconds.map_or(0, stamp::number)
 }

@@ -482,11 +482,14 @@ settings:
     en: Catalog
     zh: 目录
   catalog_builtin:
-    en: "Version %{version}, built into this app."
-    zh: "版本 %{version}，随应用内置。"
-  catalog_signed:
-    en: "Version %{version}, signed %{published}."
-    zh: "版本 %{version}，签发于 %{published}。"
+    en: "The catalog of %{at}, built into this app."
+    zh: "%{at} 的目录，随应用内置。"
+  catalog_builtin_undated:
+    en: "The catalog built into this app."
+    zh: "应用内置的目录。"
+  catalog_fetched:
+    en: "The catalog of %{at}, from %{source}."
+    zh: "%{at} 的目录，来自 %{source}。"
   catalog_unread:
     en: "Files of this catalog that need a newer Toolup: %{files}. For these tools the app works with the data it was built with."
     zh: "这份目录里要新版 Toolup 才能读取的文件：%{files}。这些工具沿用应用内置的数据。"
@@ -511,9 +514,15 @@ settings:
   catalog_failed:
     en: "The check at %{at} gave no catalog: %{error}"
     zh: "%{at} 的检查没有拿到目录：%{error}"
+  catalog_mirror_hint:
+    en: "If this registry cannot be reached from here, turn on the npm mirror above: Toolup then asks the mirror for the catalog too."
+    zh: "这里连不上这个源时，可以打开上面的 npm 镜像：Toolup 会同时向镜像取目录。"
   catalog_why:
-    en: "Toolup takes a catalog only with the project's signature, and only one newer than it has. It asks %{address}, through the proxy above."
-    zh: "Toolup 只接受带项目签名、并且比当前更新的目录。检查的地址是 %{address}，经过上面的代理。"
+    en: "Toolup takes a catalog only when it is newer than the one it has, and compares the download with the hash the registry gives. It asks %{address}, through the proxy above."
+    zh: "Toolup 只接受比当前更新的目录，并把下载的文件和源给出的哈希比对。检查的地址是 %{address}，经过上面的代理。"
+  catalog_why_mirror:
+    en: "Toolup takes a catalog only when it is newer than the one it has, and compares the download with the hash the registry gives. It asks %{address} which catalog is the newest and downloads it from %{mirror} first, through the proxy above. While %{address} gives no answer, the answer of %{mirror} counts."
+    zh: "Toolup 只接受比当前更新的目录，并把下载的文件和源给出的哈希比对。最新的版本问 %{address}，文件先从 %{mirror} 下载，都经过上面的代理。%{address} 没有回答时，以 %{mirror} 的回答为准。"
   path:
     en: PATH
     zh: PATH

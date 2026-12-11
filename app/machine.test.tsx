@@ -26,8 +26,9 @@ test("shows the settings of this machine, and changes none", async () => {
   }
   expect(texts.some((text) => text.startsWith("These settings are in "))).toBe(true);
   expect(texts.some((text) => text.startsWith("PATH has ") || text.startsWith("PATH does not have ") || text.includes("has the line that puts"))).toBe(true);
-  // The project has no root key yet: this build works with its own catalog and asks no address.
-  expect(texts.some((text) => /^Version \d+, built into this app\.$/.test(text))).toBe(true);
+  // The catalog is not on npm yet: this build works with its own and asks no registry. A build from
+  // a source without its history does not know when its catalog last changed.
+  expect(texts.some((text) => /^The catalog (of \d{4}-\d\d-\d\d \d\d:\d\d, )?built into this app\.$/.test(text))).toBe(true);
   expect(texts).toContain("This build works with the catalog built into it: the project publishes no other yet.");
 });
 

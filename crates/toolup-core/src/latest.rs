@@ -17,7 +17,7 @@ use std::time::Duration;
 use crate::catalog::{Catalog, Latest, Method, Platform, SourceKind};
 use crate::machine::Machine;
 use crate::scan::{Instance, Report};
-use crate::settings::{Registries, Settings};
+use crate::settings::{NPM, Registries, Settings};
 use crate::sources::{self, Layout};
 use crate::{process, rules, version};
 
@@ -203,7 +203,7 @@ pub fn upstream(latest: &Latest, web: &dyn Web) -> Result<String, String> {
 
 /// The official registries.
 const OFFICIAL: Registries = Registries {
-    npm: "https://registry.npmjs.org",
+    npm: NPM,
     crates: "https://index.crates.io",
     pypi: "https://pypi.org",
 };

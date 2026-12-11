@@ -4,8 +4,8 @@ The tools Toolup knows, one TOML file per tool in `tools/`. Each file names the 
 (a recipe) per platform. `crates/toolup-core` builds these files into the app and checks them: `cargo test -p toolup-core`
 fails when a file breaks a rule below.
 
-Beside `tools/`: `catalog.toml` has the catalog's version and the address the apps ask for a newer catalog,
-`roots.txt` has the root keys an app trusts for one, and `CHANGELOG.md` says what each version changed.
+Beside `tools/`: `catalog.toml` names the npm package the apps take a newer catalog from, and says whether the
+package is on npm yet.
 
 The rules for choosing a recipe are in section 7.1 of [product-design.md](../product-design.md). In short: the method
 the tool's own documentation recommends, and among several the one that needs no administrator rights and the fewest
@@ -146,36 +146,87 @@ is missing in that app until the app is updated.
 
 ## Versions and publishing
 
-An app takes a catalog newer than its own from the address in `catalog.toml`. The catalog travels as a signed NSH
-package, `catalog.nshpkg`: the files of `tools/` are its assets, and `version` in `catalog.toml` is its build
-number. An app takes a package only when a root key of `roots.txt` certified the key that signed it, and only when
-its version is higher than the one the app has. So every change that is published raises `version` by one and
-gets an entry in `CHANGELOG.md`.
+An app takes a catalog newer than its own from the npm package that `catalog.toml` names, `toolup-catalog`. The
+package holds the files of `tools/`, a `CHANGELOG.md` with one line per commit that changed them, a README and
+the license. It has no script and no dependency: the app reads it, and nobody installs it.
 
-The keys are NSH's (`nsh keygen`, `nsh certify`, `nsh revoke`):
+A catalog's version is the minute of its publication in UTC, written `year.monthday.hourminute` without leading
+zeros: the catalog published on 2026-12-11 at 09:30 is `2026.1211.930`. The publish tool takes the time of its
+run, so nobody writes a version. The catalog built into an app has the time of the last commit that changed a
+tool file. A build with uncommitted changes to a tool file takes its build time, and a build from a source tree
+without git takes 0.
 
-- The root key stays offline. Its public key is a line in `roots.txt`, and apps built from then on trust it.
-  Several lines let a root key be replaced: add the new one, and drop the old one once no app in use needs it.
-- A release key signs the packages. The root certifies it for the catalog's id alone and for a limited time:
-  `nsh certify --root root.secret --key release.pub --apps com.example.toolup.catalog --days 90 --out release.cert`.
-  A key with that certificate cannot sign an app, and a key certified for the app cannot sign a catalog.
-- When a release key leaks, the root signs a revocation list that names it (`nsh revoke --key <id>`), and the list
-  goes to the address as `revocations.json`. An app that reads it refuses what the key signed, also the catalog it
-  took from that key before. Every list has a higher number than the last one (`--extend` keeps the entries).
+How an app takes a catalog:
 
-To publish:
+- It asks npm's registry (`registry.npmjs.org`) for the `latest` version of the package and the SHA-512 of its
+  file (`dist.integrity`).
+- It goes on only with a version higher than the catalog it has. It refuses a version older than one it took
+  before, and one dated more than a day after now.
+- It downloads the file and takes it when its SHA-512 is the one the registry gave. It keeps the file and
+  compares the hash again at every start.
+- With the npm mirror of the settings on, it downloads the file from the mirror first, and npm's registry still
+  names the version and the hash. While npm's registry gives no answer, the mirror's answer counts. The next
+  time npm's registry answers, the app keeps such a catalog when npm's registry names the same version and
+  hash, and drops it otherwise.
+- With `catalog.url` in `settings.json`, it asks that npm registry alone and trusts its answers.
+
+The project signs nothing and holds no key. Whoever can publish `toolup-catalog` decides which commands the apps
+show their users, so the npm account has two-factor authentication, the package takes no token, and the one
+workflow that publishes runs in a GitHub environment that takes `main` alone.
+
+### Publishing
+
+A person publishes: a merge to `main` publishes nothing. Start the workflow
+[catalog-publish.yml](../.github/workflows/catalog-publish.yml) on the repository's Actions page ("Run
+workflow"), or with:
 
 ```sh
-cargo run -p toolup-core --example publish_catalog -- release.secret release.cert <out dir>
+gh workflow run catalog-publish.yml                    # publish what main has
+gh workflow run catalog-publish.yml -f dry-run=true    # build the package and list the changes, publish nothing
 ```
 
-It writes `<out dir>/catalog.nshpkg`, and writes nothing unless every tool file passes the checks, `CHANGELOG.md`
-has an entry for the version, the version is higher than that of the package already in `<out dir>`, and an app
-that trusts `roots.txt` takes the package. `nsh verify <package> --root root.pub` reads a package the same way.
-Then put `catalog.nshpkg` (and `revocations.json`, when there is one) at the address.
+The run checks out `main`, fetches the package npm has, and runs the publish tool. The tool writes no package
+unless every tool file passes the checks and is committed, the version is higher than the published one, and
+the app's own code reads every tool file back from the package. With the tool files as npm has them, the run
+publishes nothing and succeeds. The run's summary lists the tool files that were added, changed and removed.
+After `npm publish`, the run asks npmmirror to copy the package: a refusal there is a warning, and npmmirror
+copies the package by itself later.
 
-Before that, a change goes through review, and its recipes run on the three platforms. The second step has no
-automation yet.
+The workflow holds no secret. npm takes the publication because the package's settings name this repository,
+the workflow's file and the environment `catalog` as its trusted publisher.
 
-The project has no root key and no address yet: `roots.txt` has no key and `url` is empty, so an app works with
-the catalog it was built with.
+The tool also runs on a developer's machine. It writes the package to a directory and publishes nothing:
+
+```sh
+cargo run -p toolup-core --example publish_catalog -- <out dir> [<published dir>]
+```
+
+`<published dir>` is the package npm has, unpacked (`npm pack toolup-catalog`, then `tar -xzf` of the file gives
+the directory `package`). Without it the tool makes a first publication.
+
+The package's `CHANGELOG.md` has the subject line of every commit that changed a file of `tools/`. The package
+is public, also while this repository is private: write those subjects for the users of the apps.
+
+Before a publication, a change goes through review, and its recipes run on the three platforms. The second step
+has no automation yet.
+
+### Before the first publication
+
+`toolup-catalog` is not on npm yet. `published = false` in `catalog.toml` says so: an app built now asks no
+registry and works with the catalog built into it. The steps below happen once, and the owner of the npm
+account takes them:
+
+1. On GitHub, make the environment `catalog` in the repository's settings, with `main` as its only deployment
+   branch. A private repository needs a paid plan for environments.
+2. Publish the first version by hand, because npm sets a trusted publisher on a package that exists: run the
+   publish tool with an `<out dir>`, then `npm publish <out dir>`.
+3. In the package's settings on npmjs.com, add the trusted publisher: GitHub Actions, this repository, the
+   workflow file `catalog-publish.yml`, the environment `catalog`, with `npm publish` allowed. npm does not
+   check these values when it saves them.
+4. In the same settings, choose "Require two-factor authentication and disallow tokens".
+5. Within 2 days, start the workflow with a change to a tool file on `main`. A new trusted publisher that
+   publishes nothing in that time expires, and this run shows that npm takes the workflow's publication.
+6. Set `published = true` in `catalog.toml`. Apps built from then on ask the registry.
+
+Keep the order of steps 2 and 6. An app that asks for a package name nobody owns takes the catalog of whoever
+publishes under that name first.

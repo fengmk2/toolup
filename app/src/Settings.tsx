@@ -96,10 +96,19 @@ export function Settings(props: { home: string; onChanged: () => void }) {
       </Text>
     </Checkbox>
   );
-  const catalogVersion = (info: CatalogStatus["info"]) =>
-    info.published === null
-      ? t("settings.catalog_builtin", { version: info.version })
-      : t("settings.catalog_signed", { version: info.version, published: when(info.published) });
+  // A catalog is known by the minute it was published. A build from a source without its history knows none.
+  const catalogVersion = (info: CatalogStatus["info"]) => {
+    const at = info.at === null ? String(info.version) : when(info.at);
+    if (info.source !== null) return t("settings.catalog_fetched", { at, source: info.source });
+    return info.at === null ? t("settings.catalog_builtin_undated") : t("settings.catalog_builtin", { at });
+  };
+  const catalogWhy = (catalog: CatalogStatus) =>
+    catalog.mirror === null
+      ? t("settings.catalog_why", { address: catalog.address! })
+      : t("settings.catalog_why_mirror", { address: catalog.address!, mirror: catalog.mirror });
+  // npm's own registry gave no catalog, and the app asks no other: the mirror is one switch away.
+  const mirrorWouldHelp = (now: Preferences) =>
+    now.catalog.checked.error !== null && now.catalog.mirror === null && now.settings.catalog.url === "";
   // The last look for a newer catalog. `null`: it failed, and `checked.error` says why.
   const lastLook = (checked: CatalogStatus["checked"]) => {
     if (looking()) return t("settings.catalog_checking");
@@ -197,7 +206,8 @@ export function Settings(props: { home: string; onChanged: () => void }) {
                     {t("settings.catalog_failed", { at: when(prefs()!.catalog.checked.at!), error: prefs()!.catalog.checked.error! })}
                   </Text>
                 ) : null}
-                {muted(t("settings.catalog_why", { address: prefs()!.catalog.address! }))}
+                {!looking() && mirrorWouldHelp(prefs()!) ? muted(t("settings.catalog_mirror_hint")) : null}
+                {muted(catalogWhy(prefs()!.catalog))}
               </View>
             )}
             {catalogFailure() ? <Text class="text-destructive" style={{ userSelect: "text" }}>{catalogFailure()!}</Text> : null}

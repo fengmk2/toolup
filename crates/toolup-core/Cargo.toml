@@ -3,6 +3,7 @@ name = "toolup-core"
 version = "0.0.0"
 edition = "2024"
 description = "The catalog of developer tools, the scan of what a machine has installed, and the tasks that change it"
+license = "MIT"
 publish = false
 
 [features]
@@ -12,8 +13,6 @@ http = ["dep:ureq"]
 
 [dependencies]
 flate2 = "1.1.11"
-# The signed package a newer catalog arrives in. The app links NSH's own copy: keep its version.
-nsh-package = "0.9.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"

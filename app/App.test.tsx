@@ -308,7 +308,17 @@ function past(number: number, tool: string, status: Status, ended: number): Past
   };
 }
 
-/** A catalog at the address the app asks. `tools`: what it has, when that differs from the catalog in use. */
+const NPM = "https://registry.npmjs.org";
+/** The catalog built into the app of a test, and one published later: the minutes 2026-12-01 00:00 and 2026-12-09 09:00 in UTC. */
+const BUILT = 202612010000;
+const NEWER = 202612090900;
+/** The moment a catalog's version names, in seconds since 1970. */
+function minute(version: number): number {
+  const part = (from: number, digits: number) => Math.floor(version / 10 ** from) % 10 ** digits;
+  return Date.UTC(part(8, 4), part(6, 2) - 1, part(4, 2), part(2, 2), part(0, 2)) / 1000;
+}
+
+/** A catalog at the registry the app asks. `tools`: what it has, when that differs from the catalog in use. */
 type Newer = { version: number; tools?: Tool[]; unread?: string[] };
 
 /** The app over stand-ins for the core, and what the app asked the core to do. */
@@ -322,7 +332,7 @@ function viewNamed(app: App, name: string): number {
 
 function launch(
   options: {
-    /** A build that takes a newer catalog. `auto`: the setting at the start. Without it, the build has no address to ask. */
+    /** A build that takes a newer catalog. `auto`: the setting at the start. Without it, the build has no registry to ask. */
     delivery?: { newer?: Newer; auto?: boolean };
     locale?: string;
     scan?: Stub;
@@ -343,12 +353,13 @@ function launch(
     mirrors: { ...noMirrors, ...options.mirrors },
     catalog: { auto: options.delivery?.auto ?? true, url: "" },
   };
-  // The catalog the app works with, what its address has, and why the address gives nothing.
+  // The catalog the app works with, what its registry has, and why the registry gives nothing.
   let tools = options.catalog ?? catalog;
   const address: { newer: Newer | null; error: string | null } = { newer: options.delivery?.newer ?? null, error: null };
   const delivered: CatalogStatus = {
-    info: { version: 1, builtin: 1, published: null, unread: [] },
-    address: options.delivery ? "https://catalog.test/toolup" : null,
+    info: { version: BUILT, builtin: BUILT, at: minute(BUILT), source: null, unread: [] },
+    address: options.delivery ? NPM : null,
+    mirror: null,
     checked: { at: null, error: null, fetched: null },
   };
   const looks: string[] = [];
@@ -363,7 +374,8 @@ function launch(
       mirrors,
       inherited_proxy: options.inheritedProxy ?? null,
       path: shell,
-      catalog: delivered,
+      // Like the core: with the npm mirror on, the app downloads from it first.
+      catalog: { ...delivered, mirror: delivered.address !== null && settings.mirrors.on && settings.mirrors.npm ? "https://registry.npmmirror.com" : null },
     };
     return JSON.stringify(answer);
   };
@@ -398,7 +410,7 @@ function launch(
   });
   const core = {
     "Toolup.catalog": () => JSON.stringify(tools),
-    // Like the core: a build without an address asks nobody, the app's own looks follow the
+    // Like the core: a build without a registry asks nobody, the app's own looks follow the
     // setting, and a look takes a catalog that is newer than the one in use.
     "Toolup.refresh": (ask: string) => {
       looks.push(ask);
@@ -407,7 +419,7 @@ function launch(
         const newer = address.error === null && address.newer && address.newer.version > delivered.info.version ? address.newer : null;
         delivered.checked = { at: NOW, error: address.error, fetched: newer ? NOW : delivered.checked.fetched };
         if (newer) {
-          delivered.info = { version: newer.version, builtin: 1, published: NOW - DAY, unread: newer.unread ?? [] };
+          delivered.info = { version: newer.version, builtin: BUILT, at: minute(newer.version), source: NPM, unread: newer.unread ?? [] };
           tools = newer.tools ?? tools;
           updated = true;
         }
@@ -1274,7 +1286,7 @@ test("the Diagnostics view shows Chinese to a user whose language is Chinese", a
   expect(app.texts()).toContain("其余几份占着磁盘，它们的渠道还会继续更新它们。不用的可以卸载。");
 });
 
-test("a build that trusts no key works with its own catalog, and says so", async () => {
+test("a build that asks no registry works with its own catalog, and says so", async () => {
   const { app: opening, looks } = launch();
   const app = await opening;
   await app.waitUntil(() => app.shows("Updates 3"));
@@ -1282,15 +1294,15 @@ test("a build that trusts no key works with its own catalog, and says so", async
   expect(looks).toEqual(["start"]);
   await app.press("Settings");
   await app.waitUntil(() => app.shows("id:catalog"));
-  expect(app.texts()).toContain("Version 1, built into this app.");
+  expect(app.texts()).toContain(`The catalog of ${when(minute(BUILT))}, built into this app.`);
   expect(app.texts()).toContain("This build works with the catalog built into it: the project publishes no other yet.");
   expect(app.shows("id:catalog-auto")).toBe(false);
   expect(app.shows("id:catalog-check")).toBe(false);
 });
 
 test("a start takes a newer catalog, and the app scans again with it", async () => {
-  // Catalog 2 adds a tool, and has one file in the format of a later app.
-  const newer: Newer = { version: 2, tools: [...catalog, homebrew("hyperfine", "hyperfine", "A command-line benchmarking tool.")], unread: ["ripgrep.toml"] };
+  // The newer catalog adds a tool, and has one file in the format of a later app.
+  const newer: Newer = { version: NEWER, tools: [...catalog, homebrew("hyperfine", "hyperfine", "A command-line benchmarking tool.")], unread: ["ripgrep.toml"] };
   const { app: opening, looks, scans } = launch({ delivery: { newer } });
   const app = await opening;
   await app.waitUntil(() => app.shows("Not installed 3"));
@@ -1302,24 +1314,50 @@ test("a start takes a newer catalog, and the app scans again with it", async () 
   await app.press("Settings");
   await app.waitUntil(() => app.shows("id:catalog-check"));
   const texts = app.texts();
-  expect(texts).toContain(`Version 2, signed ${when(NOW - DAY)}.`);
+  expect(texts).toContain(`The catalog of ${when(minute(NEWER))}, from https://registry.npmjs.org.`);
   expect(texts).toContain("Files of this catalog that need a newer Toolup: ripgrep.toml. For these tools the app works with the data it was built with.");
   expect(texts).toContain(`Last check ${when(NOW)}: no newer catalog.`);
   expect(texts).toContain(
-    "Toolup takes a catalog only with the project's signature, and only one newer than it has. It asks https://catalog.test/toolup, through the proxy above.",
+    "Toolup takes a catalog only when it is newer than the one it has, and compares the download with the hash the registry gives. It asks https://registry.npmjs.org, through the proxy above.",
   );
   expect(app.accessibility("id:catalog-auto")!.checked).toBe("true");
 });
 
-test("the user sets whether the app looks for a catalog by itself, and asks by hand", async () => {
-  // The user turned the looks off before: the start asks nobody, and catalog 2 waits at the address.
-  const { app: opening, looks, autoSet, kept, address, scans } = launch({ delivery: { newer: { version: 2 }, auto: false } });
+test("with the npm mirror on, the settings say which registry has the say", async () => {
+  const { app: opening, address } = launch({ delivery: {}, mirrors: { on: true } });
   const app = await opening;
   await app.waitUntil(() => app.shows("Updates 3"));
   await app.press("Settings");
   await app.waitUntil(() => app.shows("id:catalog-check"));
-  expect(app.texts()).toContain("Version 1, built into this app.");
+  const why =
+    "Toolup takes a catalog only when it is newer than the one it has, and compares the download with the hash the registry gives. It asks https://registry.npmjs.org which catalog is the newest and downloads it from https://registry.npmmirror.com first, through the proxy above. While https://registry.npmjs.org gives no answer, the answer of https://registry.npmmirror.com counts.";
+  expect(app.texts()).toContain(why);
+
+  // Both registries gave nothing: the mirror is on already, so the page does not point at it.
+  const failure = "https://registry.npmjs.org/toolup-catalog/latest: http status: 503; https://registry.npmmirror.com/toolup-catalog/latest: http status: 503";
+  address.error = failure;
+  await app.press("id:catalog-check");
+  await app.waitUntil(() => app.shows(`The check at ${when(NOW)} gave no catalog: ${failure}`));
+  expect(app.texts().some((text) => text.startsWith("If this registry cannot be reached"))).toBe(false);
+
+  // Without the npm mirror the app asks npm's registry alone, and the page says so.
+  await app.press("id:mirror-npm");
+  await app.waitUntil(() => app.shows("If this registry cannot be reached from here, turn on the npm mirror above: Toolup then asks the mirror for the catalog too."));
+  expect(app.texts()).not.toContain(why);
+});
+
+test("the user sets whether the app looks for a catalog by itself, and asks by hand", async () => {
+  // The user turned the looks off before: the start asks nobody, and the newer catalog waits at the registry.
+  const { app: opening, looks, autoSet, kept, address, scans } = launch({ delivery: { newer: { version: NEWER }, auto: false } });
+  const app = await opening;
+  await app.waitUntil(() => app.shows("Updates 3"));
+  await app.press("Settings");
+  await app.waitUntil(() => app.shows("id:catalog-check"));
+  const builtin = `The catalog of ${when(minute(BUILT))}, built into this app.`;
+  const hint = "If this registry cannot be reached from here, turn on the npm mirror above: Toolup then asks the mirror for the catalog too.";
+  expect(app.texts()).toContain(builtin);
   expect(app.texts()).toContain("Not checked yet.");
+  expect(app.shows(hint)).toBe(false);
   expect(app.accessibility("id:catalog-auto")!.checked).toBe("false");
 
   await app.press("id:catalog-auto");
@@ -1329,37 +1367,39 @@ test("the user sets whether the app looks for a catalog by itself, and asks by h
   expect(kept).toEqual([]);
   expect(scans()).toBe(1);
 
-  // A look that fails says why, and the catalog stays.
-  const failure = "https://catalog.test/toolup/catalog.nshpkg: the signature does not verify";
+  // A look that fails says why, and the catalog stays. The mirror is off, and the page points at it.
+  const failure = "https://registry.npmjs.org/toolup-catalog/latest: http status: 503";
   address.error = failure;
   await app.press("id:catalog-check");
   await app.waitUntil(() => app.shows(`The check at ${when(NOW)} gave no catalog: ${failure}`));
   expect(looks).toEqual(["start", "manual"]);
-  expect(app.texts()).toContain("Version 1, built into this app.");
+  expect(app.texts()).toContain(builtin);
   expect(app.shows(`Last check ${when(NOW)}: no newer catalog.`)).toBe(false);
+  expect(app.shows(hint)).toBe(true);
   expect(scans()).toBe(1);
 
-  // The next look brings catalog 2, and the app scans again with it.
+  // The next look brings the newer catalog, and the app scans again with it.
   address.error = null;
   await app.press("id:catalog-check");
-  await app.waitUntil(() => app.shows(`Version 2, signed ${when(NOW - DAY)}.`));
+  await app.waitUntil(() => app.shows(`The catalog of ${when(minute(NEWER))}, from https://registry.npmjs.org.`));
   expect(app.shows(`Last check ${when(NOW)}: no newer catalog.`)).toBe(true);
   expect(app.shows(`The check at ${when(NOW)} gave no catalog: ${failure}`)).toBe(false);
+  expect(app.shows(hint)).toBe(false);
   await app.waitUntil(() => scans() === 2);
 });
 
 test("the catalog's part of the settings in Chinese", async () => {
-  const app = await launch({ locale: "zh-Hans-CN", delivery: { newer: { version: 2, unread: ["ripgrep.toml"] } } }).app;
+  const app = await launch({ locale: "zh-Hans-CN", delivery: { newer: { version: NEWER, unread: ["ripgrep.toml"] } } }).app;
   await app.waitUntil(() => app.shows("可更新 3"));
   await app.press("设置");
   await app.waitUntil(() => app.shows("id:catalog-check"));
   const texts = app.texts();
-  expect(texts).toContain(`版本 2，签发于 ${when(NOW - DAY)}。`);
+  expect(texts).toContain(`${when(minute(NEWER))} 的目录，来自 https://registry.npmjs.org。`);
   expect(texts).toContain("这份目录里要新版 Toolup 才能读取的文件：ripgrep.toml。这些工具沿用应用内置的数据。");
   expect(texts).toContain("启动时和每天检查一次新目录");
   expect(texts).toContain("立即检查");
   expect(texts).toContain(`上次检查 ${when(NOW)}：没有更新的目录。`);
-  expect(texts).toContain("Toolup 只接受带项目签名、并且比当前更新的目录。检查的地址是 https://catalog.test/toolup，经过上面的代理。");
+  expect(texts).toContain("Toolup 只接受比当前更新的目录，并把下载的文件和源给出的哈希比对。检查的地址是 https://registry.npmjs.org，经过上面的代理。");
 });
 
 test("a method the catalog took back is not offered, and says why", async () => {
