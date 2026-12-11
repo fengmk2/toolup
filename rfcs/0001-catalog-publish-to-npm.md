@@ -67,7 +67,7 @@ Other conventions for the package:
 - `package.json` has only `name`, `version`, `description`, `license` and `files`: no `main`, `bin`, `scripts` or dependencies.
 - It includes a `README.md` saying that the package holds data the Toolup app reads, not a library for people to install or import.
 - If the format ever needs a large breaking change, it ships as a new package, `toolup-catalog-2`, and the old package keeps updating older apps.
-- The `repository` field waits until the repository is public. Adding it now would expose the private repository's address.
+- The `repository` field waited until the repository was public, so that it would not expose a private repository's address. The repository went public on 2026-12-11, and the publishing tool does not write the field yet.
 - The license is MIT, the same for the whole repository. The repository root has `LICENSE`, and the `Cargo.toml` files of the core library and the bridge module have a `license` field.
 
 ### What goes in the npm package
@@ -248,10 +248,10 @@ Constraints:
 | The trusted publisher | The package's settings on npm: repository, workflow file name, environment name | Let that workflow publish | Delete it in the package settings |
 | The registries the app asks | `registry.npmjs.org`, plus npmmirror when the user turns on the mirror switch | Tell the app the latest version and its `integrity`, serve files | If the mirror goes bad, the user turns off the mirror switch, and the app asks only the official registry. While the official registry is unreachable and the mirror is compromised, mirror users would receive a forged catalog |
 
-The repository is private for now, with two consequences:
+The repository was private until 2026-12-11, with two consequences:
 
-- The environment `catalog` exists from the start, and allows deployments only from `main`. According to GitHub's documentation, environments and branch limits in private repositories need a Pro or Team plan.
-- npm generates no provenance when publishing from a private repository. Once the repository is public, trusted publishing adds it, and anyone can see on npmjs.com which commit each version came from.
+- The environment `catalog` exists from the start, and allows deployments only from `main`. According to GitHub's documentation, environments and branch limits in private repositories need a Pro or Team plan. In a public repository the Free plan has them.
+- npm generates no provenance when publishing from a private repository, so `2026.1211.218` has none. From a public repository, trusted publishing adds it, and anyone can see on npmjs.com which commit each version came from. Nobody has published the catalog since the repository went public.
 
 ### Approval before publishing
 
@@ -323,7 +323,7 @@ The end of section 7.5 in `product-design.md` lists what has and has not been ve
 |---|---|
 | Sign ourselves (draft 1) | See "Why neither sign nor verify signatures" |
 | Verify npm's registry signatures (drafts 2 and 3) | See "Why neither sign nor verify signatures" |
-| The app verifies npm provenance | Private repositories get no provenance, and the app would have to carry Sigstore verification. Worth another look once the repository is public: it would bind "which workflow in which repository" into the check and cover the stolen npm account row |
+| The app verifies npm provenance | Private repositories get no provenance, and the app would have to carry Sigstore verification. Worth another look now that the repository is public: it would bind "which workflow in which repository" into the check and cover the stolen npm account row |
 | GitHub release assets | Access from mainland China is unreliable, and the workflow would need `contents: write` |
 | Publish on every merge into `main` (draft 2) | Every merge would publish a version, half-done work included, and no person would decide when to publish |
 | npm staged publishing: approve each publish on npm with 2FA | Protects against a stolen GitHub account. We chose not to use it, to keep publishing a single step |

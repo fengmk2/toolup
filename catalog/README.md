@@ -207,7 +207,7 @@ cargo run -p toolup-core --example publish_catalog -- <out dir> [<published dir>
 the directory `package`). Without it the tool makes a first publication.
 
 The package's `CHANGELOG.md` has the subject line of every commit that changed a file of `tools/`. The package
-is public, also while this repository is private: write those subjects for the users of the apps.
+is public: write those subjects for the users of the apps.
 
 Before a publication, a change goes through review, and its recipes run on the three platforms. The second step
 has no automation yet.

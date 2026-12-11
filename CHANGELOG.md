@@ -3,6 +3,12 @@
 Toolup's releases, newest first. Versions follow [Semantic Versioning](https://semver.org): before 1.0, a minor
 version may change what the one before it did. The Release workflow takes a version's notes from its section here.
 
+## Unreleased
+
+- The app has an icon: a shell prompt turned up, in the app's yellow. 0.1.0 shows the system's generic icon.
+- A tool from a Homebrew formula that wraps an npm package, such as `brew install gemini-cli`, is Homebrew's: the
+  app updates it with `brew upgrade`. 0.1.0 listed it twice and updated it with npm inside Homebrew's directory.
+
 ## 0.1.0 - 2026-12-11
 
 The first release: the windowed app only, unsigned, without self-update.

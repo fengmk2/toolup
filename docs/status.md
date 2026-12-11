@@ -145,6 +145,15 @@ virtual display. On Windows (Server 2025, x64) NSH also compiles an Inno Setup i
 and Windows runners' screens are 1024 wide, and the window fills that width. Before nsh.json set a size, the Linux
 window opened 390 wide.
 
+Toolup 0.1.0 is the first release (2026-12-11). Merging the release PR started the Release workflow, which packaged
+the app on the three systems and created a draft with five files, `SHA256SUMS` and a build attestation for each file.
+A maintainer published it. A later push that changed `app/nsh.json` but kept the version started the workflow too,
+and it packaged nothing.
+
+The app's icon came after 0.1.0, which shows the system's generic icon. On one Mac, a package shows the icon in
+Finder and the Dock: macOS cuts the full square of `app/icon-macos.png` to its own shape. The first try, a tile with
+a transparent margin, sat shrunk on a gray tile.
+
 ## Not built yet
 
 Tasks through WinGet and Scoop, archives other than `.tar.gz` for official binaries, the PATH setting on Windows,

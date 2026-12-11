@@ -9,8 +9,9 @@ tool and platform it keeps one official install method, so you don't choose betw
 install scripts yourself. It is built with [NSH](https://github.com/longbridge/nsh) and a Rust core.
 
 > [!NOTE]
-> Toolup is in development and has no release. It runs on macOS as a window and in a terminal. On Linux and
-> Windows the terminal app scans the machine in CI, and the app has not run an install task on either.
+> Toolup is in development. [0.1.0](https://github.com/fengmk2/toolup/releases/tag/v0.1.0), the first release, has
+> the desktop app, unsigned and without self-update. It runs on macOS as a window and in a terminal. On Linux and
+> Windows the app has not run an install task yet, and Linux and Windows are previews.
 > [docs/status.md](docs/status.md) lists what has been checked and where.
 
 ## Features
@@ -57,9 +58,29 @@ The catalog has 14 tools. Each row names the install method Toolup uses on each 
 
 To add a tool or change a recipe, see [catalog/README.md](catalog/README.md).
 
+## Install
+
+Download the desktop app for your system from the [latest release](https://github.com/fengmk2/toolup/releases/latest):
+
+| System                         | File                                                                                         |
+| ------------------------------ | -------------------------------------------------------------------------------------------- |
+| macOS, Apple silicon and Intel | `Toolup-<version>-macos-universal.zip`: unzip it and move `Toolup.app` to Applications       |
+| Linux x86_64 and aarch64       | `Toolup-<version>-linux-<arch>.tar.gz`: unpack it and run the `Toolup` executable inside      |
+| Windows x86_64                 | `Toolup-<version>-windows-x86_64-setup.exe`, which needs no administrator rights, or the zip |
+
+The Linux app needs GTK 4.14 or newer: Ubuntu 24.04, Debian 13, Fedora 40 or later.
+
+The files are not signed. macOS stops the app the first time you open it: open System Settings, Privacy & Security,
+and click "Open Anyway", or run `xattr -dr com.apple.quarantine /Applications/Toolup.app`. Windows SmartScreen stops
+the installer: click "More info", then "Run anyway". `SHA256SUMS` in the release holds each file's SHA-256, and
+`gh attestation verify <file> --repo fengmk2/toolup` checks that the Release workflow built a file.
+
+The app does not update itself yet: download a new release the same way. The terminal app has no release; build it
+from source.
+
 ## Build from source
 
-Toolup has no release yet. To run it, you need [Rust](https://rustup.rs) and NSH 0.9.0:
+To build and run Toolup yourself, you need [Rust](https://rustup.rs) and NSH 0.9.0:
 
 ```bash
 curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.9.0 sh
