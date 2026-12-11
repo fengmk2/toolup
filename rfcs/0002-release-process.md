@@ -1,205 +1,212 @@
-# RFC 0002：Toolup 的版本发布流程，从 0.1.0 开始
+# RFC 0002: Releasing Toolup, starting with 0.1.0
 
-- 状态：草稿，待讨论
-- 日期：2026-12-11
-- 关联：[product-design.md](../product-design.md) 的 8.8 节（TUI 的交付方式）、8.9 节、决策 D16，第 11 节里待定的仓库位置和 Windows 代码签名证书；[prototypes/README.md](../prototypes/README.md) 第 2 节（TUI 打包）；[RFC 0001](0001-catalog-publish-to-npm.md)（目录的发布）
+- Status: draft, under discussion
+- Date: 2026-12-11
+- Related: [product-design.md](../product-design.md) sections 8.8 (how the TUI ships) and 8.9, decision D16, and the open items in section 11 on the repository's location and a Windows code signing certificate; section 2 of [prototypes/README.md](../prototypes/README.md) (TUI packaging); [RFC 0001](0001-catalog-publish-to-npm.md) (publishing the catalog)
 
-## 结论
+## Summary
 
-发布和目录一样由人触发。维护者在 GitHub 上运行 `release` 工作流，填入版本号。工作流先核对版本号，然后在三个平台上打包，签名并公证 macOS 的包，生成校验文件和签过名的更新清单，建一个草稿 Release，再在干净的机器上把它装一遍。维护者看过草稿后手动点"发布"，这一步之后用户才看得到新版本。发布之后，另一个工作流把新版本写进本仓库里的 Homebrew formula、cask 和 Scoop manifest。
+Merging the release PR starts a release: the PR changes the version, and a push to `main` that changes the version starts the `release` workflow. The workflow checks the version, packages on all three platforms, signs and notarizes the macOS packages, writes checksums and signed update manifests, creates a draft release, and installs the draft on clean machines. The maintainer reviews the draft and clicks Publish by hand; users see the new version only after that. Once the release is out, another workflow writes the new version into the Homebrew formula, the cask and the Scoop manifests in this repository.
 
-已定（2026-12-11）：
+Decided (2026-12-11):
 
-- 0.1.0 发全部平台：macOS、Linux、Windows，窗口版和终端版都发。
-- Homebrew tap 放在本仓库，不提交到 homebrew-core。
-- 0.1.0 带自更新，窗口版和终端版都带。
+- 0.1.0 ships on every platform: macOS, Linux and Windows, both the windowed app and the terminal app.
+- The Homebrew tap lives in this repository. Nothing goes to homebrew-core. It arrives in the release after 0.1.0, with the terminal app's packages and signing: 0.1.0 has no terminal app for the formula, and Gatekeeper blocks an unsigned app from the cask the first time it opens.
+- 0.1.0 includes self-update, in both the windowed app and the terminal app.
+- The repository is public, since 2026-12-11. Before that, gitleaks scanned 44 commits and found no secrets.
+- The app id is `com.fengmk2.toolup`. Once released, self-update, the settings directory and the operating system all identify the app by it, so it stays fixed.
+- Merging the release PR starts the `release` workflow. It builds only a draft, and a person still publishes it.
+- The first release is 0.1.0, as this RFC's title says. 0.0.1 never shipped.
+- No Apple Developer Program for now: the macOS packages carry only an ad hoc signature and are not notarized. Users download from GitHub, not the App Store. "Signing and notarization" covers the consequences.
 
-还要你定的事，前三件不定就发不了：
+Still for you to decide:
 
-1. **仓库公开。** 私有仓库的 Release 文件要登录才能下载，安装脚本、Homebrew、Scoop 和自更新都用不了。
-2. **苹果开发者账号。** 没有 Developer ID 签名和公证，从浏览器下载的 `.app` 会被 Gatekeeper 拦下，Homebrew 也不再接受过不了 Gatekeeper 的 cask。
-3. **应用 id。** `app/nsh.json` 里现在是 `com.example.toolup`。发布之后，自更新、设置目录和系统都按它认这个应用，改不了。
-4. **Windows 签不签名。** 建议 0.1.0 不签，理由见"签名和公证"。
-5. **Scoop bucket 也放在本仓库**，和 tap 一样。建议放，见"发布之后"。
+1. **Whether to sign on Windows.** I suggest leaving 0.1.0 unsigned, for the reasons in "Signing and notarization".
+2. **Whether the Scoop bucket also lives in this repository**, like the tap. I suggest it does; see "After publishing".
+3. **Whether to publish PR 3's draft as 0.1.0.** It lacks the rest of 0.1.0's scope: the terminal app, signing, self-update and the install scripts. A release without self-update leaves its users to download the next version by hand (see "Self-update"). Keeping the draft unpublished until self-update lands avoids that. Publishing it gets the windowed app to users now and moves the rest of this scope to 0.2.0.
 
-"全平台的阻碍"一节列出了发布前要补的功能，其中 Windows 和 Linux 的几项是开发工作，不只是发布流程的事。
+PR 3 runs the process for the first time, as 0.1.0: `scripts/version.sh` sets every version number at once, and merging the PR starts `release.yml`, which calls `package.yml` to package and then creates a draft release. That draft has only the windowed app, unsigned, with no self-update and no install scripts.
 
-## 现状
+"Blockers for all platforms" lists the features to add before the release. Several of its Windows and Linux items are development work, beyond the release process itself.
 
-和发布有关的事实，都在 2026-12-11 核对过：
+## Where things stand
 
-- 版本号在三处，都是 `0.0.0`：`app/nsh.json`（还有 `"build": 1`）、`crates/toolup-core/Cargo.toml`、`app/ext/toolup-native/Cargo.toml`。crates.io 上的 `toolup` 是 0.0.1 占位包。
-- 应用 id 是 `com.example.toolup`，没有应用图标，仓库里没有 CHANGELOG。应用界面里不显示自己的版本号。终端宿主不处理命令行参数，`toolup --version` 不存在。
-- 打包：终端版的打包原型在三个平台跑过，Linux 上验证了 zig 对着 glibc 2.17 链接和 musl 静态构建，14 个发行版的镜像都能启动（`prototypes/README.md` 第 2 节）。窗口版只在本机（macOS）用 `nsh run` 跑过，没有在 CI 里打过包，没有签过名，在 Linux 和 Windows 上没有打开过窗口。
-- 功能：macOS 上窗口版和终端版都能扫描、检查更新、执行任务。Linux 和 Windows 上，CI 用真实的核心扫描过运行器，应用没有在这两个平台上执行过安装、更新、卸载任务。
-- Windows 上目录的 14 个工具里：bat、fd、gh、jq、ripgrep 走 WinGet，核心没有实现 WinGet，任务规划会拒绝（`Refusal::SourceNotReady`）；git、node、rustup 没有不需要管理员权限的装法；剩下 6 个走脚本、cargo、npm 或 uv。
-- 自更新没有实现，`app/nsh.json` 里没有 `updater`。
-- 仓库是私有的，账号是 GitHub Free（设置分支保护时 API 返回 403，提示升级到 Pro）。
+Facts that bear on releasing, all checked on 2026-12-11:
 
-## 全平台的阻碍
+- Six files hold the version: `app/nsh.json` (next to `"build"`), `app/nsh.lock`, both `Cargo.toml` and both `Cargo.lock`. `scripts/version.sh` keeps them equal, and CI checks that they agree. Before PR 3 they held 0.0.0 with build 1; PR 3 sets 0.1.0 with build 2. On crates.io, `toolup` is a 0.0.1 placeholder.
+- The app id was `com.example.toolup` and is now `com.fengmk2.toolup`. The app has no icon. `CHANGELOG.md` arrives with PR 3. The app does not show its own version anywhere. The terminal host ignores command-line arguments, so `toolup --version` does not exist.
+- Packaging: the terminal app's packaging prototype ran on all three platforms. On Linux it proved that zig can link against glibc 2.17 and that a static musl build works, and the package started in images of 14 distributions (section 2 of `prototypes/README.md`). `package.yml` packages the windowed app in CI, and the window opened on all three platforms (PR 3). The Linux window is 1200×800; before `nsh.json` set a size it was 390 wide. On Windows, the job first runs the Inno Setup installer that NSH compiles, which installs into `%LOCALAPPDATA%\Programs\Toolup`, then starts the installed app.
+- Features: on macOS, both the windowed app and the terminal app scan, check for updates and run tasks. On Linux and Windows, CI scanned the runners with the real core, but the app has not run an install, update or uninstall task on either platform.
+- Of the catalog's 14 tools on Windows: bat, fd, gh, jq and ripgrep install through WinGet, which the core does not implement, so task planning refuses them (`Refusal::SourceNotReady`); git, node and rustup have no install method that works without admin rights; the remaining 6 use a script, cargo, npm or uv.
+- Self-update does not exist yet: `app/nsh.json` has no `updater`.
+- The repository has been public since 2026-12-11, on a GitHub Free account. While it was private, this month's runs used up the 2000 free minutes, and GitHub stopped starting jobs. Public repositories run on standard runners without counting minutes, and they get environment protection rules and build attestations.
 
-**不解决就发不了：**
+## Blockers for all platforms
 
-| 阻碍 | 平台 | 要做的事 |
+**Must fix before the release:**
+
+| Blocker | Platform | Work |
 |---|---|---|
-| 仓库私有 | 全部 | 公开前用 gitleaks 一类工具扫一遍提交历史 |
-| 没有 Developer ID 证书 | macOS | 加入 Apple Developer Program |
-| 应用 id 是占位的 | 全部 | 定下 id，再生成更新清单的密钥 |
-| 自更新没做 | 全部 | 见"自更新" |
-| 窗口版没打过包，没打开过窗口 | Linux、Windows | CI 里打包，在运行器上启动一次窗口（Linux 用 xvfb），截图看界面 |
-| WinGet 没实现，5 个工具装不了 | Windows | 在核心里实现 WinGet 的安装、更新、卸载 |
-| 应用没在 Linux、Windows 上执行过任务 | Linux、Windows | 在运行器上用临时的用户目录，真实执行每种渠道的安装、更新、卸载 |
+| No self-update | All | Generate the update manifest key; see "Self-update" |
+| No WinGet support, so 5 tools cannot install | Windows | Implement WinGet install, update and uninstall in the core |
+| The app has never run a task on Linux or Windows | Linux, Windows | On the runners, with a temporary home directory, run a real install, update and uninstall through each source |
 
-**能发，但有代价：**
+**Can ship, at a cost:**
 
-- Windows 的程序和安装包不签名，从浏览器下载后运行时，SmartScreen 会拦下，要点"更多信息"再点"仍要运行"。安装脚本和 Scoop 下载的文件会不会被拦，要在演练时看。
-- Linux 窗口版要求 GTK 4.14 以上：Ubuntu 24.04 起、Debian 13、Fedora 40 起能用；Ubuntu 22.04（GTK 4.6）、Debian 12（GTK 4.8）用不了，那里的用户只能用终端版。NSH 的 AppImage 会不会把 GTK 一起打包进去，没查到，要在第一次打包时看。
-- Windows 控制台里终端版的画面没有看过，CI 只确认了程序能启动并保持运行。Windows arm64 上什么都没跑过。
-- macOS 终端版的 x86_64 包要在 `macos-15-intel` 运行器上构建。GitHub 说这是最后一个 x86_64 的 macOS 运行器，2027 年秋天随 macOS 15 镜像退役，之后要换成交叉编译。
+- The Windows program and installer are unsigned. When a user downloads one in a browser and runs it, SmartScreen blocks it until the user clicks "More info" and then "Run anyway". The rehearsal will show whether SmartScreen also blocks files that the install script or Scoop downloads.
+- The Linux windowed app needs GTK 4.14 or later: Ubuntu 24.04 and later, Debian 13, and Fedora 40 and later work; Ubuntu 22.04 (GTK 4.6) and Debian 12 (GTK 4.8) do not, and users there can only use the terminal app. I found nothing on whether NSH's AppImage bundles GTK; the first packaging run will show.
+- Nobody has looked at the terminal app's screen in a Windows console; CI only confirmed that the program starts and keeps running. Nothing has run on Windows arm64.
+- The macOS terminal app's x86_64 package builds on the `macos-15-intel` runner. GitHub says it is the last x86_64 macOS runner and retires with the macOS 15 image in fall 2027; after that, the build has to cross-compile.
 
-## 0.1.0 的范围
+## Scope of 0.1.0
 
-| 平台 | 窗口版 | 终端版 |
+| Platform | Windowed app | Terminal app |
 |---|---|---|
-| macOS | 一个 universal 包（Apple 芯片和 Intel） | arm64、x86_64 |
-| Linux | x86_64、aarch64，要求 GTK 4.14 和 glibc 2.39 | x86_64、aarch64，各有 glibc 2.17 版和 musl 版 |
-| Windows | x86_64、aarch64 | x86_64、aarch64 |
+| macOS | One universal package (Apple silicon and Intel) | arm64, x86_64 |
+| Linux | x86_64, aarch64; needs GTK 4.14 and glibc 2.39 | x86_64, aarch64, each as a glibc 2.17 build and a musl build |
+| Windows | x86_64, aarch64 | x86_64, aarch64 |
 
-Linux 窗口版在 `ubuntu-24.04` 上构建，跟着它要求 glibc 2.39。`ubuntu-latest` 现在是 26.04，在它上面构建会要求 glibc 2.43。窗口版链接系统的 GTK，原型里给终端版用的 zig 链接办法没有在窗口版上试过。
+The Linux windowed app builds on `ubuntu-24.04` and so needs glibc 2.39. `ubuntu-latest` is now 26.04, and a build there would need glibc 2.43. The windowed app links the system's GTK, and nobody has tried the prototype's zig linking, used for the terminal app, on the windowed app.
 
-建议在发布说明里把 Linux 和 Windows 标成"预览"，直到这两个平台上的任务在真实用户机器上跑过一轮。
+I suggest marking Linux and Windows as "preview" in the release notes until tasks on those platforms have run on real users' machines for a round.
 
-## 版本号
+## Version numbers
 
-- 用 SemVer，标签写成 `v0.1.0`。1.0 之前，次版本号的升级可以带不兼容的改动。
-- 三处版本号保持一致，`app/nsh.json` 的 `build` 每次发布加一。NSH 用 `build` 判断签名包的新旧。加一个脚本一次改三处，CI 检查三处一致。
-- 目录的版本照旧，用发布时刻（RFC 0001）。应用和目录各自发布，两者的兼容靠工具文件里的 `format` 字段：格式更新的文件，旧应用会退回它自带的那份。
-- crates.io 上的 `toolup` 保持 0.0.1 占位，不随应用发布。
+- SemVer, with tags written `v0.1.0`. Before 1.0, a minor version bump may carry breaking changes.
+- The six files keep the same version, and each release raises `build` in `app/nsh.json` by one. NSH uses `build` to tell which signed package is newer. `scripts/version.sh` changes all six at once, and CI checks that they agree.
+- The catalog keeps its own versions, taken from the time of publishing (RFC 0001). The app and the catalog release separately, and the `format` field in tool files keeps them compatible: when a file has a newer format, an older app falls back to its own built-in copy.
+- `toolup` on crates.io stays the 0.0.1 placeholder and does not follow app releases.
 
-## 发布文件
+## Release files
 
-文件名按 `nsh update-manifest` 要求的 `<名字>-<版本>-<系统>-<架构>.<扩展名>`。窗口版叫 `Toolup`，终端版叫 `toolup-tui`，musl 版叫 `toolup-tui-musl`。不用 `Toolup` 和 `toolup` 区分两者：Windows 和 macOS 的文件系统默认不分大小写，两个文件下到同一个目录会互相覆盖。
+File names follow `<name>-<version>-<system>-<arch>.<extension>`, the pattern `nsh update-manifest` requires. The windowed app is `Toolup`, the terminal app is `toolup-tui`, and the musl build is `toolup-tui-musl`. Case alone (`Toolup` and `toolup`) cannot tell the two apps apart: the Windows and macOS file systems ignore case by default, so two files downloaded into the same directory would overwrite each other.
 
-| 文件 | 内容 |
+| File | Contents |
 |---|---|
-| `Toolup-0.1.0-macos-universal.zip` | 签过名、公证过、钉上公证票据的 `.app` |
-| `Toolup-0.1.0-linux-{x86_64,aarch64}.tar.gz` | Linux 窗口版：可执行文件、包、`.desktop` 文件 |
-| `Toolup-0.1.0-windows-{x86_64,aarch64}.zip` | Windows 窗口版：`Toolup.exe` 和包 |
-| `Toolup-0.1.0-windows-{x86_64,aarch64}-setup.exe` | Windows 窗口版的安装包：Inno Setup 编译，装到 `%LOCALAPPDATA%\Programs\`，不要管理员权限 |
-| `toolup-tui-0.1.0-macos-{aarch64,x86_64}.tar.gz` | macOS 终端版，签过名、公证过 |
-| `toolup-tui-0.1.0-linux-{x86_64,aarch64}.tar.gz` | Linux 终端版，glibc 2.17 |
-| `toolup-tui-musl-0.1.0-linux-{x86_64,aarch64}.tar.gz` | Linux 终端版，musl 静态链接 |
-| `toolup-tui-0.1.0-windows-{x86_64,aarch64}.zip` | Windows 终端版。NSH 产出的是 `tar.gz`，工作流重新压成 zip |
-| `latest.json`、`latest-tui.json`、`latest-tui-musl.json`，各带一个 `.sig` | 三份更新清单和它们的签名 |
-| `notes.md`、`notes.zh.md` | 更新提示里显示的说明 |
-| `SHA256SUMS` | 上面每个文件的 SHA-256 |
-| `install.sh`、`install.ps1` | 安装脚本 |
+| `Toolup-0.1.0-macos-universal.zip` | The `.app`, signed and notarized, with the notarization ticket stapled |
+| `Toolup-0.1.0-linux-{x86_64,aarch64}.tar.gz` | Linux windowed app: the executable, the package and the `.desktop` file |
+| `Toolup-0.1.0-windows-{x86_64,aarch64}.zip` | Windows windowed app: `Toolup.exe` and the package |
+| `Toolup-0.1.0-windows-{x86_64,aarch64}-setup.exe` | Installer for the Windows windowed app: compiled by Inno Setup, installs into `%LOCALAPPDATA%\Programs\`, needs no admin rights |
+| `toolup-tui-0.1.0-macos-{aarch64,x86_64}.tar.gz` | macOS terminal app, signed and notarized |
+| `toolup-tui-0.1.0-linux-{x86_64,aarch64}.tar.gz` | Linux terminal app, glibc 2.17 |
+| `toolup-tui-musl-0.1.0-linux-{x86_64,aarch64}.tar.gz` | Linux terminal app, statically linked with musl |
+| `toolup-tui-0.1.0-windows-{x86_64,aarch64}.zip` | Windows terminal app. NSH produces a `tar.gz`, and the workflow repacks it as a zip |
+| `latest.json`, `latest-tui.json`, `latest-tui-musl.json`, each with a `.sig` | The three update manifests and their signatures |
+| `notes.md`, `notes.zh.md` | Text shown in the update prompt |
+| `SHA256SUMS` | The SHA-256 of each file above |
+| `install.sh`, `install.ps1` | Install scripts |
 
-三份清单分开，是因为 NSH 的更新清单按 `<系统>-<架构>` 给每台机器挑文件（比如 `linux-x86_64`），一个键只能对应一个文件。窗口版、glibc 终端版、musl 终端版放进同一份清单会撞键。
+There are three manifests because NSH's update manifest picks a file for each machine by `<system>-<arch>` (for example `linux-x86_64`), and one key maps to one file. The windowed app, the glibc terminal app and the musl terminal app in one manifest would collide on keys.
 
-`universal` 的 zip 能不能同时对应 `macos-aarch64` 和 `macos-x86_64` 两个键，要在第一次生成清单时验证。不能的话，把同一个 zip 以两个架构的名字各上传一份。
+The first manifest run has to show whether the `universal` zip can serve both the `macos-aarch64` and `macos-x86_64` keys. If it cannot, upload the same zip twice, once under each architecture's name.
 
-## 签名和公证
+## Signing and notarization
 
-**macOS。** 加入 Apple Developer Program（每年 99 美元），拿到 Developer ID Application 证书。工作流做四步：
+**macOS, for now: unsigned.** The package carries only the ad hoc signature that NSH adds. Apple silicon requires at least an ad hoc signature, so the app runs. Whether Gatekeeper blocks it depends on whether the file has the quarantine attribute:
 
-1. `nsh package --target macos --arch universal --sign "Developer ID Application: …"`。
-2. 用 `xcrun notarytool submit --wait` 提交公证，凭据是 App Store Connect 的 API 密钥。
-3. 用 `xcrun stapler staple` 把公证票据钉到 `.app` 上，没有网络的机器也能离线验证。
-4. 用 `codesign --verify --deep --strict` 和 `spctl --assess` 检查结果。
+- A zip downloaded in a browser has the quarantine attribute, and Gatekeeper blocks the extracted `.app` the first time it opens. From macOS 15, the user clicks "Open Anyway" in System Settings > Privacy & Security, or runs `xattr -dr com.apple.quarantine /Applications/Toolup.app`. The release notes spell out this step.
+- Files downloaded with `curl` have no quarantine attribute. Gatekeeper does not block the terminal app that `install.sh` installs, the windowed app that `install.sh --app` installs, or a new version that self-update downloads.
+- Homebrew adds the quarantine attribute to apps that casks download, and Homebrew 5.0 removed `--no-quarantine`, so a windowed app installed from the cask gets blocked on first open too. While the app is unsigned, the windowed app ships without a cask, and users install it with `install.sh --app`. This does not affect the terminal app from the formula.
 
-公证要求签名开启 hardened runtime 并带时间戳。NSH 的签名代码在 `nsh` 命令里，没有看到它的参数，要在第一次打包时验证；不满足时，工作流自己用 `codesign` 重签。终端版的可执行文件也用同一张证书签名，打成 zip 提交公证。
+**macOS, once we sign.** Join the Apple Developer Program (99 US dollars a year) and get a Developer ID Application certificate. The workflow takes four steps:
 
-不签名的后果：macOS 15 起，被拦下的应用不能再按住 Control 键打开，用户要去"系统设置 → 隐私与安全性"里放行。Homebrew 5.0 去掉了 `--no-quarantine`，并宣布从 2026-09-01 起停用过不了 Gatekeeper 检查的 cask（见参考）。这一条对本仓库里的 tap 同样适用。
+1. `nsh package --target macos --arch universal --sign "Developer ID Application: …"`.
+2. Submit for notarization with `xcrun notarytool submit --wait`, using an App Store Connect API key as the credential.
+3. Staple the notarization ticket to the `.app` with `xcrun stapler staple`, so machines without a network can verify it offline.
+4. Check the result with `codesign --verify --deep --strict` and `spctl --assess`.
 
-**Windows。** 建议 0.1.0 不签。可选的做法：
+Notarization requires a signature with the hardened runtime and a timestamp. NSH's signing code lives in the `nsh` command, and I have not seen the arguments it passes, so the first packaging run has to check this. If the signature falls short, the workflow re-signs with `codesign` itself. The terminal app's executables get signed with the same certificate and go to notarization in a zip.
 
-- Azure Artifact Signing：每月 9.99 美元，但个人开发者只限美国和加拿大，组织的范围大一些。
-- OV 证书：个人能买，私钥要放在硬件令牌或 CA 的云签名服务里，CI 里签名只能用后者。
+What staying unsigned costs: from macOS 15, users can no longer open a blocked app by Control-clicking it; they have to allow it in System Settings > Privacy & Security. Homebrew 5.0 removed `--no-quarantine` and announced that from 2026-09-01 it disables casks that fail the Gatekeeper check (see References). That rule covers the tap in this repository too.
 
-不签的代价见"全平台的阻碍"。以后签了，`app/nsh.json` 的 `build` 照常加一，已装的用户经自更新拿到签过名的版本。
+**Windows.** I suggest leaving 0.1.0 unsigned. The options:
 
-**Linux。** 系统没有统一的签名机制。用户可以用 `SHA256SUMS` 校验下载的文件。仓库公开后，工作流用 `actions/attest-build-provenance` 生成构建证明，用户可以用 `gh attestation verify` 核对文件出自这个仓库的这次构建。GitHub Free 计划只在公开仓库上提供构建证明。
+- Azure Artifact Signing: 9.99 US dollars a month, but individual developers must be in the US or Canada; organizations from more countries qualify.
+- An OV certificate: individuals can buy one. The private key has to live on a hardware token or in the CA's cloud signing service, and CI can only sign with the latter.
 
-**更新清单的密钥。** 用 `nsh keygen toolup-updater` 生成 Ed25519 密钥对。公钥写进 `app/nsh.json` 的 `updater.publicKey`，私钥放进 GitHub 环境的 secret，另外离线备份一份。私钥丢了，已装的应用就认不出新清单，用户只能手动重装。
+"Blockers for all platforms" covers what leaving Windows unsigned costs. If we sign later, `build` in `app/nsh.json` goes up by one as usual, and existing installs get the signed version through self-update.
 
-工作流用到的 secret 都放在只允许 `main` 的 GitHub 环境 `release` 里：
+**Linux.** Linux has no common signing mechanism. Users can check downloads against `SHA256SUMS`. With the repository public, the workflow generates build attestations with `actions/attest-build-provenance`, and users can run `gh attestation verify` to confirm that a file came from this build of this repository. On the GitHub Free plan, build attestations work only in public repositories.
 
-- Developer ID 证书（`.p12`）和它的密码
-- App Store Connect API 密钥（`.p8`）、密钥 id、issuer id
-- 更新清单的私钥
+**The update manifest key.** `nsh keygen toolup-updater` generates an Ed25519 key pair. The public key goes into `updater.publicKey` in `app/nsh.json`. The private key goes into a GitHub environment secret, with an offline backup. If we lose the private key, installed apps cannot recognize new manifests, and users have to reinstall by hand.
 
-更新 tap 和 bucket 不需要额外的令牌，它们在本仓库里，工作流用自己的 `GITHUB_TOKEN` 提交。
+The workflow's secrets all live in the GitHub environment `release`, which allows only `main`:
 
-## 发布流程
+- The Developer ID certificate (`.p12`) and its password
+- The App Store Connect API key (`.p8`), its key id and its issuer id
+- The update manifest's private key
 
-### 1. 发布 PR
+Updating the tap and the bucket needs no extra token: both live in this repository, and the workflow commits with its own `GITHUB_TOKEN`.
 
-- 用脚本把三处版本号改成 `0.1.0`，`build` 加一。
-- `CHANGELOG.md` 加上 `## 0.1.0 - 2026-12-xx` 一节，用英文写。中文的更新说明写在 `release-notes/0.1.0.zh.md`。更新提示按系统语言显示其中一份。
-- CI 通过后合并到 `main`。
+## Release steps
 
-### 2. 构建（人触发 `release.yml`，填版本号）
+### 1. The release PR
 
-工作流在环境 `release` 里运行，只接受 `main`。先检查：
+- `scripts/version.sh 0.1.0` sets the version and raises `build` by one.
+- `CHANGELOG.md` gets a `## 0.1.0 - 2026-12-xx` section, in English. The Chinese notes go in `release-notes/0.1.0.zh.md`. The update prompt shows one of the two, by system language.
+- Merge into `main` once CI passes.
 
-- 三处版本号都是填入的版本；
-- `CHANGELOG.md` 有这一节；
-- 标签 `v0.1.0` 还不存在。
+### 2. Build (merging the release PR starts `release.yml`)
 
-任何一项不过，就什么都不建。然后并行打包：
+The workflow runs in the environment `release` and accepts only `main`. A push to `main` starts it when the push changes the version in `app/nsh.json`. A person can also start it by hand with the version, to build the draft again after a failed run. It first checks that:
 
-| 作业 | 运行器 | 做什么 |
+- the six files agree on the version, and a run started by hand names that version;
+- `CHANGELOG.md` has a section for it;
+- the tag `v0.1.0` does not exist yet.
+
+If any check fails, it creates nothing. Then it packages in parallel:
+
+| Job | Runner | What it does |
 |---|---|---|
-| macOS 窗口版 | `macos-latest`（arm64） | `--arch universal` 打包，签名，公证，钉票据，压成 zip |
-| macOS 终端版 arm64 | `macos-latest` | `nsh package --target tui`，签名，公证 |
-| macOS 终端版 x86_64 | `macos-15-intel` | 同上。`nsh package --target tui` 只为本机构建 |
-| Linux 窗口版 | `ubuntu-24.04`、`ubuntu-24.04-arm` | 装 `libgtk-4-dev`，`nsh package --target linux` |
-| Linux 终端版 | `ubuntu-latest`、`ubuntu-24.04-arm` | 原型的 `relink.sh`（glibc 2.17）和 `musl.sh` |
-| Windows 窗口版和终端版 | `windows-latest`、`windows-11-arm` | `nsh package --target windows` 和 `--target tui`。机器上有 Inno Setup 6 时，`nsh package` 还写出 `Toolup.iss` 并编译成 `Toolup-setup.exe`（`PrivilegesRequired=lowest`）。`windows-latest` 预装了 Inno Setup，`windows-11-arm` 有没有要看 |
+| macOS windowed app | `macos-latest` (arm64) | Package with `--arch universal`, sign, notarize, staple, zip |
+| macOS terminal app, arm64 | `macos-latest` | `nsh package --target tui`, sign, notarize |
+| macOS terminal app, x86_64 | `macos-15-intel` | The same. `nsh package --target tui` builds only for the host |
+| Linux windowed app | `ubuntu-24.04`, `ubuntu-24.04-arm` | Install `libgtk-4-dev`, then `nsh package --target linux` |
+| Linux terminal app | `ubuntu-latest`, `ubuntu-24.04-arm` | The prototype's `relink.sh` (glibc 2.17) and `musl.sh` |
+| Windows windowed app and terminal app | `windows-latest`, `windows-11-arm` | `nsh package --target windows` and `--target tui`. When Inno Setup 6 is on the machine, `nsh package` also writes `Toolup.iss` and compiles it into `Toolup-setup.exe` (`PrivilegesRequired=lowest`). `windows-latest` comes with Inno Setup; `windows-11-arm` needs checking |
 
-原型里，首次构建在 Linux 上 12 到 18 分钟，在 Windows 上 21 到 35 分钟；恢复缓存后，Linux 1.5 到 3.5 分钟，Windows 3 分钟。每个平台的构建目录压缩后约 1 GB，GitHub 每个仓库的缓存上限是 10 GB，作业多了要挑着缓存。
+In the prototype, a first build took 12 to 18 minutes on Linux and 21 to 35 minutes on Windows; with a restored cache, it took 1.5 to 3.5 minutes on Linux and 3 minutes on Windows. Each platform's build directory compresses to about 1 GB, and GitHub caps each repository's cache at 10 GB, so with more jobs we have to choose what to cache.
 
-### 3. 草稿和冒烟测试
+### 3. Draft and smoke tests
 
-- 汇总所有文件，写出 `SHA256SUMS`。
-- 运行三次 `nsh update-manifest --key … --notes notes.md --notes zh=notes.zh.md --base-url https://github.com/<仓库>/releases/download/v0.1.0 --out <清单>`，每次传入一组文件，生成三份清单和签名。`--base-url` 指向这次发布自己的地址，以后的发布挪不动它。
-- 仓库公开时生成构建证明。
-- 用 `gh release create v0.1.0 --draft --target <提交>` 建草稿，上传全部文件。正文取自 CHANGELOG 的这一节。
-- 冒烟测试，从草稿下载：
-  - 每个平台用安装脚本装终端版，启动后在 tmux（Windows 上是控制台）里看首屏、按键、退出。Linux 在几个发行版容器里各装一遍，用原型的 `ci-run.sh`。
-  - 每个平台启动一次窗口版，确认进程活着，截一张图存进作业的产物。Linux 用 xvfb。
-  - macOS 上对窗口版跑 `spctl --assess` 和 `xcrun stapler validate`。
+- Gather every file and write `SHA256SUMS`.
+- Run `nsh update-manifest --key … --notes notes.md --notes zh=notes.zh.md --base-url https://github.com/<repo>/releases/download/v0.1.0 --out <manifest>` three times, each with one set of files, to produce the three manifests and their signatures. `--base-url` points at this release's own address, which later releases cannot move.
+- Generate build attestations while the repository is public.
+- Create the draft with `gh release create v0.1.0 --draft --target <commit>` and upload every file. The body comes from this version's CHANGELOG section.
+- Smoke-test, downloading from the draft:
+  - On each platform, install the terminal app with the install script, start it in tmux (a console on Windows), and check the first screen, key presses and quitting. On Linux, install it in several distribution containers with the prototype's `ci-run.sh`.
+  - On each platform, start the windowed app once, confirm the process stays alive, and save a screenshot to the job's artifacts. Linux uses xvfb.
+  - On macOS, run `spctl --assess` and `xcrun stapler validate` on the windowed app.
 
-草稿对用户不可见，`releases/latest` 也不指向草稿。到这里出了问题，删掉草稿和标签，修好再跑，什么都没有发出去。
+Users cannot see a draft, and `releases/latest` does not point at one. If something goes wrong up to here, delete the draft, fix the problem and start `release.yml` by hand; nothing has gone out.
 
-### 4. 发布（人）
+### 4. Publish (a person)
 
-维护者在 GitHub 上看过草稿，点"Publish release"。从这一刻起：
+A maintainer reviews the draft on GitHub and clicks "Publish release". From then on:
 
-- `releases/latest/download/…` 指向新版本；
-- 安装脚本装的是它；
-- 已装的应用经自更新看得到它。
+- `releases/latest/download/…` points at the new version;
+- the install scripts install it;
+- installed apps find it through self-update.
 
-发出去的版本不删。有问题就发 0.1.1，因为安装脚本、Homebrew、Scoop 和已装的应用都可能已经指向它。
+We never delete a published version. If it has a problem, release 0.1.1, because the install scripts, Homebrew, Scoop and installed apps may already point at it.
 
-### 5. 发布之后（`release-published.yml`，由发布事件触发）
+### 5. After publishing (`release-published.yml`, started by the release event)
 
-工作流用发布里的 `SHA256SUMS` 生成下面几个文件，提交到本仓库的 `main`：
+From the release's `SHA256SUMS`, the workflow generates these files and commits them to `main` in this repository:
 
-| 文件 | 内容 |
+| File | Contents |
 |---|---|
-| `Formula/toolup.rb` | 终端版：macOS 两个架构，Linux 两个架构的 glibc 版 |
-| `Casks/toolup.rb` | macOS 窗口版，写上 `auto_updates true`，应用会自己更新 |
-| `bucket/toolup.json` | Windows 终端版，命令 `toolup` |
-| `bucket/toolup-app.json` | Windows 窗口版，在开始菜单建快捷方式，不放进 PATH |
+| `Formula/toolup.rb` | Terminal app: macOS on both architectures, the glibc build on both Linux architectures |
+| `Casks/toolup.rb` | macOS windowed app, with `auto_updates true` since the app updates itself |
+| `bucket/toolup.json` | Windows terminal app, command `toolup` |
+| `bucket/toolup-app.json` | Windows windowed app: creates a Start menu shortcut and stays off PATH |
 
-提交前用 `brew style` 检查生成的 Ruby 文件。工作流的 `permissions` 给 `contents: write`。用 `GITHUB_TOKEN` 推的提交不会触发 CI。以后给 `main` 加了必须走 PR 的保护，这一步改成开 PR。
+Before committing, the workflow checks the generated Ruby files with `brew style`. The workflow's `permissions` grant `contents: write`. Commits pushed with `GITHUB_TOKEN` do not start CI. If `main` later requires PRs, this step opens a PR instead.
 
-用户这样装：
+Users install like this:
 
 ```bash
-brew tap <所有者>/toolup https://github.com/<所有者>/toolup
+brew tap <owner>/toolup https://github.com/<owner>/toolup
 ```
 
 ```bash
@@ -210,122 +217,122 @@ brew install toolup
 brew install --cask toolup
 ```
 
-仓库名不是 `homebrew-` 开头，`brew tap` 要带上仓库地址。同名时，`brew install toolup` 装的是 formula，窗口版要加 `--cask`。Homebrew 会克隆整个仓库，现在的仓库打包后不到 500 KB。
+The repository name does not start with `homebrew-`, so `brew tap` needs the repository URL. With both packages named `toolup`, `brew install toolup` installs the formula, and the windowed app needs `--cask`. Homebrew clones the whole repository, which packs to under 500 KB today.
 
-Windows 上：
+On Windows:
 
 ```powershell
-scoop bucket add toolup https://github.com/<所有者>/toolup
+scoop bucket add toolup https://github.com/<owner>/toolup
 scoop install toolup
 ```
 
-Scoop 在仓库的 `bucket/` 目录里找 manifest。
+Scoop looks for manifests in the repository's `bucket/` directory.
 
-## 安装脚本
+## Install scripts
 
-macOS 和 Linux：
+macOS and Linux:
 
 ```bash
-curl -fsSL https://github.com/<所有者>/toolup/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/<owner>/toolup/releases/latest/download/install.sh | sh
 ```
 
-1. 判断系统、架构和 C 库（musl 看 `/lib/ld-musl-*`），选包。
-2. 下载这个包和 `SHA256SUMS`，核对 SHA-256，对不上就停。
-3. 终端版解压到 `~/.local/share/toolup/self/`，把 `~/.local/bin/toolup` 链接过去。目录不带版本号，自更新整个替换它。
-4. 加 `--app` 时，Linux 上把窗口版解压到 `~/.local/share/toolup/app/`，把 `.desktop` 文件放进 `~/.local/share/applications/`；macOS 上把 `Toolup.app` 放进 `~/Applications/`。
-5. PATH 里没有 `~/.local/bin` 时，打印要加的那一行，不改用户的文件。
+1. Detect the system, the architecture and the C library (musl when `/lib/ld-musl-*` exists), and pick a package.
+2. Download that package and `SHA256SUMS`, check the SHA-256, and stop on a mismatch.
+3. Extract the terminal app into `~/.local/share/toolup/self/` and link `~/.local/bin/toolup` to it. The directory name carries no version; self-update replaces the whole directory.
+4. With `--app`: on Linux, extract the windowed app into `~/.local/share/toolup/app/` and put the `.desktop` file in `~/.local/share/applications/`; on macOS, put `Toolup.app` in `~/Applications/`.
+5. When `~/.local/bin` is not on PATH, print the line to add, and leave the user's files alone.
 
-Windows：
+Windows:
 
 ```powershell
-irm https://github.com/<所有者>/toolup/releases/latest/download/install.ps1 | iex
+irm https://github.com/<owner>/toolup/releases/latest/download/install.ps1 | iex
 ```
 
-它只装终端版：解压到 `%LOCALAPPDATA%\toolup\self\`，把这个目录加进用户的 PATH 并说明改了什么。窗口版用 Release 里的 `-setup.exe` 装，安装包自己建开始菜单的快捷方式和卸载项。
+This script installs only the terminal app: it extracts into `%LOCALAPPDATA%\toolup\self\`, adds that directory to the user's PATH, and says what it changed. The windowed app installs from the release's `-setup.exe`, which creates its own Start menu shortcut and uninstall entry.
 
-两个脚本都不需要管理员权限，都接受 `TOOLUP_VERSION=0.1.0` 指定版本，再运行一次就是重装。
+Neither script needs admin rights. Both accept `TOOLUP_VERSION=0.1.0` to pick a version, and running one again reinstalls.
 
-国内访问 GitHub 下载慢，0.1.0 不处理。以后可以让脚本接受一个下载地址前缀。
+Downloads from GitHub are slow in mainland China, and 0.1.0 does not address that. Later, the scripts could accept a download URL prefix.
 
-## 自更新
+## Self-update
 
-0.1.0 里没有的更新能力，0.1.0 的用户拿不到，所以全部在 0.1.0 里做。
+0.1.0 users can only get the update abilities that 0.1.0 itself has, so all of them go into 0.1.0.
 
-**配置。** `app/nsh.json` 加：
+**Configuration.** Add to `app/nsh.json`:
 
 ```json
 "updater": {
-  "github": "<所有者>/toolup",
+  "github": "<owner>/toolup",
   "publicKey": "…",
   "channels": {
-    "tui": "https://github.com/<所有者>/toolup/releases/latest/download/latest-tui.json",
-    "tui-musl": "https://github.com/<所有者>/toolup/releases/latest/download/latest-tui-musl.json"
+    "tui": "https://github.com/<owner>/toolup/releases/latest/download/latest-tui.json",
+    "tui-musl": "https://github.com/<owner>/toolup/releases/latest/download/latest-tui-musl.json"
   }
 }
 ```
 
-窗口版读默认的 `latest.json`。终端版在代码里按自己是不是 musl 构建选 `tui` 或 `tui-musl`。NSH 的清单名字只能由代码选，不能由清单里的地址决定，这正合适。`github` 和 `channels` 能否同时配置，要在实现时验证；不能的话，三份清单都放进 `channels`。
+The windowed app reads the default `latest.json`. The terminal app's code picks `tui` or `tui-musl` depending on whether it is a musl build. In NSH, only code can pick a manifest name; an address inside a manifest cannot, which suits us. Implementation has to check whether `github` and `channels` can coexist; if they cannot, all three manifests go into `channels`.
 
-**什么时候查。** 启动时和每天一次，与目录的检查一起。设置页显示应用自己的版本号、上次检查的时间，以及"检查更新"按钮。
+**When to check.** At startup and once a day, together with the catalog check. The settings page shows the app's own version, the time of the last check and a "Check for updates" button.
 
-**怎么更新。** 有新版本时用 NSH 的更新提示问用户，用户同意后下载、核对签名和 SHA-256，再替换：
+**How to update.** When a new version exists, NSH's update prompt asks the user. Once they agree, the app downloads it, checks the signature and the SHA-256, and replaces itself:
 
-| 怎么装的 | 怎么更新 |
+| Installed with | Update |
 |---|---|
-| 安装脚本、Release 里的 zip 或安装包 | 应用自己替换：macOS 替换整个 `.app`，Linux 替换整个目录，Windows 逐个替换目录里的文件（NSH 的做法，因为 Windows 不让改名正在运行的程序所在的目录） |
-| Inno Setup 安装包装的（Windows 窗口版） | 同上。系统"已安装的应用"里卸载项显示的版本号不会跟着变，要等下一次用安装包安装 |
-| Homebrew cask（窗口版） | 应用自己替换。cask 写了 `auto_updates true`，Homebrew 不会和它抢 |
-| Homebrew formula（终端版） | 不替换，提示 `brew upgrade toolup` |
-| Scoop | 不替换，提示 `scoop update toolup` 或 `scoop update toolup-app` |
-| 装在用户不能写的位置 | 不替换，给出下载页的链接。NSH 自己会这样处理 |
+| The install script, or a zip or installer from a release | The app replaces itself: the whole `.app` on macOS, the whole directory on Linux, and the directory's files one by one on Windows (NSH's approach, since Windows does not allow renaming the directory of a running program) |
+| The Inno Setup installer (Windows windowed app) | The same. The version that the uninstall entry shows under the system's "Installed apps" stays the same until the next install from an installer |
+| Homebrew cask (windowed app) | The app replaces itself. The cask declares `auto_updates true`, so Homebrew does not compete with it |
+| Homebrew formula (terminal app) | No replacement; the app suggests `brew upgrade toolup` |
+| Scoop | No replacement; the app suggests `scoop update toolup` or `scoop update toolup-app` |
+| A location the user cannot write to | No replacement; the app links to the download page. NSH handles this case itself |
 
-安装方式看可执行文件的路径：在 Homebrew 的 `Cellar/` 下是 formula，在 `scoop\apps\` 下是 Scoop。
+The executable's path tells the install method: under Homebrew's `Cellar/` means the formula, and under `scoop\apps\` means Scoop.
 
-**要验证的。** NSH 0.9.0 的终端宿主编译时带上了更新代码（`nsh-tui-host` 打开 `nsh-platform-tui` 的 `dev` 特性，它包含 `updater`），但终端里的更新提示我们没有用过。发 0.1.0 之前要真实更新一次，做法见"第一次发布前要做的事"。
+**To verify.** NSH 0.9.0's terminal host compiles in the update code (`nsh-tui-host` enables the `dev` feature of `nsh-platform-tui`, which includes `updater`), but we have never used the update prompt in a terminal. Before shipping 0.1.0, run one real update; "Before the first release" describes how.
 
-## 出错时
+## When something fails
 
-| 情况 | 处理 |
+| Case | What to do |
 |---|---|
-| 打包或签名失败 | 修好再触发。还没有建草稿 |
-| 公证被拒 | `xcrun notarytool log <id>` 看原因，常见的是没开 hardened runtime，或里面的某个可执行文件没签 |
-| 草稿的冒烟测试失败 | 删草稿和标签，修好再跑 |
-| 发出去的版本有问题 | 发 0.1.1。不删已发布的版本 |
-| 发布后更新 tap 的提交失败 | 重跑 `release-published.yml`，它只改那四个文件 |
-| Developer ID 证书泄露 | 到苹果后台吊销，换新证书。已发布的版本会被 Gatekeeper 拦下，要用新证书重新发 |
-| 更新清单的私钥泄露 | 发一个换了公钥的新版本。已装的旧应用还信任旧公钥，泄露期间别人可以给它们推更新，这套机制挡不住 |
+| Packaging or signing fails | Fix it and start `release.yml` by hand: the fix keeps the version, so merging it starts nothing. No draft exists yet |
+| Notarization rejects the package | `xcrun notarytool log <id>` shows why. The usual causes are a missing hardened runtime or an unsigned executable inside the package |
+| The draft's smoke tests fail | Delete the draft, fix the problem, and start `release.yml` by hand |
+| A published version has a problem | Release 0.1.1. Do not delete published versions |
+| The commit that updates the tap fails after publishing | Rerun `release-published.yml`, which touches only those four files |
+| The Developer ID certificate leaks | Revoke it in Apple's developer portal and get a new one. Gatekeeper will block the published versions, so release them again with the new certificate |
+| The update manifest's private key leaks | Release a new version with a new public key. Installed older apps still trust the old key, and while the key is out, someone else can push updates to them; this scheme cannot stop that |
 
-## 第一次发布前要做的事
+## Before the first release
 
-1. 定下结论里还没定的事。
-2. 仓库公开前，用 gitleaks 一类工具扫一遍提交历史。公开后，所有提交的作者名和邮箱都看得见。
-3. 换掉应用 id，加上应用图标，设置页显示版本号。
-4. 在核心里实现 WinGet。在 Linux 和 Windows 的运行器上真实执行每种渠道的任务。
-5. CI 里给三个平台的窗口版打包，启动一次，截图：工作流是 [package.yml](../.github/workflows/package.yml)。`release.yml` 的打包作业照它写，再加上签名。
-6. 版本号脚本和 CI 检查，`CHANGELOG.md`。
-7. 生成更新清单的密钥，接上窗口版和终端版的自更新。
-8. 写 `release.yml`、`release-published.yml`、`install.sh`、`install.ps1`，把原型的 Linux 打包脚本搬进正式目录。配好环境 `release` 和它的 secret。
-9. 演练：先发 `0.1.0-rc.1` 和 `0.1.0-rc.2` 两个预发布。预发布不会成为 `latest`，安装脚本和已装的应用都看不到它们。rc.1 打包时把三份清单的地址临时指向 rc.2 的固定地址（`releases/download/v0.1.0-rc.2/…`），每个平台装上 rc.1，看它能不能更新到 rc.2。演练过了再发 0.1.0。
+1. Settle what the summary leaves open.
+2. ~~Before making the repository public, scan the commit history with a tool such as gitleaks.~~ Scanned and made public on 2026-12-11. Every commit's author name and email are now visible.
+3. ~~Replace the app id~~ (now `com.fengmk2.toolup`), add an app icon, and show the version on the settings page.
+4. Implement WinGet in the core. Run real tasks through each source on Linux and Windows runners.
+5. Package the windowed app for all three platforms in CI, start it once and take a screenshot: the workflow is [package.yml](../.github/workflows/package.yml). The packaging jobs in `release.yml` follow it and add signing.
+6. ~~A version script, a CI check and `CHANGELOG.md`.~~ Added in PR 3.
+7. Generate the update manifest key and wire up self-update in the windowed app and the terminal app.
+8. Write `release.yml` (PR 3 added an unsigned, windowed-only version, started by merging a release PR), `release-published.yml`, `install.sh` and `install.ps1`, and move the prototype's Linux packaging scripts into their permanent place. Set up the environment `release` and its secrets.
+9. Rehearse with two prereleases first: `0.1.0-rc.1` and `0.1.0-rc.2`. A prerelease never becomes `latest`, so neither the install scripts nor installed apps can see it. When packaging rc.1, point its three manifest addresses at rc.2's fixed address (`releases/download/v0.1.0-rc.2/…`), install rc.1 on each platform, and see whether it updates to rc.2. Release 0.1.0 once the rehearsal passes.
 
-## 顺带发现的一件事
+## Found along the way
 
-GitHub 的文档说，Free 计划的私有仓库不能用环境的保护规则（必选审批人、部署分支限制）。目录发布用的环境 `catalog` 在 2026-12-11 设了"只允许 `main`"，API 读回来也有这条规则，但在这个计划下它是否生效没有验证。工作流自己还有一道 `if: github.ref == 'refs/heads/main'`，而 npm 那边只核对工作流文件名和环境名。仓库公开后，这条规则肯定生效，还能加必选审批人，这是建议公开的又一个理由。
+GitHub's documentation says private repositories on the Free plan cannot use environment protection rules (required reviewers, deployment branch limits). On 2026-12-11 the catalog's environment `catalog` got an "only `main`" rule, and the API reads the rule back, but nobody verified that it takes effect on this plan. The workflow has its own `if: github.ref == 'refs/heads/main'`, and npm checks only the workflow file name and the environment name. Once the repository is public, the rule takes effect and can add required reviewers, one more reason to make the repository public.
 
-## 不在范围
+## Out of scope
 
-- Mac App Store、Microsoft Store、Flathub、homebrew-core、winget-pkgs。
-- deb、rpm、AppImage：装 deb 和 rpm 要管理员权限，和 Toolup 不要管理员权限的做法不一致；AppImage 等第一次打包看过再说。
-- 命令行模式（`toolup list --json`），它在 v1.1。
-- 增量更新：`nsh update-manifest --previous` 可以生成补丁，等有了第二个版本再考虑。
-- Toolup 把自己列进目录、由自己管理，以后再说。
+- Mac App Store, Microsoft Store, Flathub, homebrew-core, winget-pkgs.
+- deb, rpm and AppImage: installing a deb or rpm needs admin rights, unlike everything else Toolup installs. AppImage waits until we have seen the first packaging run.
+- Command-line mode (`toolup list --json`), planned for v1.1.
+- Delta updates: `nsh update-manifest --previous` can generate patches. Revisit once a second version exists.
+- Toolup listing itself in the catalog and managing its own installs: later.
 
-## 参考
+## References
 
-- `nsh package --help`、`nsh update-manifest --help`（NSH 0.9.0），以及 crate `nsh-updater` 0.9.0 的源码（`lib.rs`、`install.rs`）
-- [Removing support for `--no-quarantine` for casks（Homebrew/brew#20755）](https://github.com/Homebrew/brew/issues/20755)
-- [Why casks gets deprecated because of gatekeeper check（Homebrew 讨论 #6482）](https://github.com/orgs/Homebrew/discussions/6482)
+- `nsh package --help` and `nsh update-manifest --help` (NSH 0.9.0), and the source of the `nsh-updater` 0.9.0 crate (`lib.rs`, `install.rs`)
+- [Removing support for `--no-quarantine` for casks (Homebrew/brew#20755)](https://github.com/Homebrew/brew/issues/20755)
+- [Why casks gets deprecated because of gatekeeper check (Homebrew discussion #6482)](https://github.com/orgs/Homebrew/discussions/6482)
 - [What Homebrew 5.0.0 means for your Mac fleet](https://workbrew.com/blog/homebrew-5-0-0)
-- [Code signing options for Windows app developers（Microsoft）](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/code-signing-options)
-- [Using artifact attestations to establish provenance for builds（GitHub）](https://docs.github.com/actions/security-guides/using-artifact-attestations-to-establish-provenance-for-builds)
+- [Code signing options for Windows app developers (Microsoft)](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/code-signing-options)
+- [Using artifact attestations to establish provenance for builds (GitHub)](https://docs.github.com/actions/security-guides/using-artifact-attestations-to-establish-provenance-for-builds)
 - [GitHub Actions: macOS 13 runner image is closing down](https://github.blog/changelog/2025-09-19-github-actions-macos-13-runner-image-is-closing-down/)
-- [Deployments and environments（GitHub）](https://docs.github.com/actions/reference/deployments-and-environments)
+- [Deployments and environments (GitHub)](https://docs.github.com/actions/reference/deployments-and-environments)

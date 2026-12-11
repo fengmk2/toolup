@@ -119,7 +119,7 @@ against the SHA-512 npm's registry gives, and never takes a version older than o
 
 A maintainer publishes the catalog by starting a GitHub Actions workflow. [catalog/README.md](catalog/README.md)
 describes the file format, the rules for choosing a recipe, and how publishing works.
-[RFC 0001](rfcs/0001-catalog-publish-to-npm.md) has the design of the delivery (in Chinese).
+[RFC 0001](rfcs/0001-catalog-publish-to-npm.md) has the design of the delivery.
 
 ## Development
 
@@ -162,11 +162,31 @@ file to run with `--target`. It writes the catalog it takes to your data directo
 - [package.yml](.github/workflows/package.yml) packages the windowed app when `app/`, the workflow or
   `.github/scripts` changes: macOS (one universal app), Linux (x64 and arm64, built on Ubuntu 24.04 for GTK 4.14) and
   Windows (x64). On Windows NSH also writes an Inno Setup installer, and the job installs the app with it. Each job
-  starts the app, waits for its window, fails when the window is narrower than 900, and keeps the archive, a
-  screenshot and the app's output as the run's artifacts for five days. The packages are not signed.
+  starts the app, waits for its window, fails when the window is narrower than 900, and keeps the files under their
+  release names (`Toolup-<version>-<platform>`), a screenshot and the app's output as the run's artifacts for five
+  days. The packages are not signed.
+- [release.yml](.github/workflows/release.yml) builds a release as a draft when a push to `main` changes the
+  version: see Releasing below.
 - [workflows.yml](.github/workflows/workflows.yml) runs actionlint, with shellcheck, when a workflow file changes.
   Run `actionlint` in the repository to do the same locally.
 - [catalog-publish.yml](.github/workflows/catalog-publish.yml) publishes the catalog to npm. Only a person starts it.
+
+### Releasing
+
+[RFC 0002](rfcs/0002-release-process.md) describes the process. For now it covers the windowed app, unsigned.
+
+1. On a branch, run `scripts/version.sh 0.1.0`. It sets the version in `app/nsh.json`, `app/nsh.lock`, both
+   `Cargo.toml` and both `Cargo.lock`, and raises `build` in `app/nsh.json` by one. CI fails when these disagree.
+2. Add a `## 0.1.0 - <date>` section to [CHANGELOG.md](CHANGELOG.md). The release's notes come from it.
+3. Open a PR, and merge it when CI passes.
+4. The merge changes the version on `main`, and that starts the Release workflow. It packages the app on every
+   platform, opens each package's window once, and creates a draft release with the files, `SHA256SUMS` and build
+   attestations. After a failed run, delete any draft it left and start the workflow again by hand:
+
+   ```bash
+   gh workflow run release.yml -f version=0.1.0
+   ```
+5. Read the draft on GitHub and publish it. Publishing creates the tag `v0.1.0`.
 
 ## Project layout
 
@@ -176,7 +196,7 @@ file to run with `--target`. It writes the catalog it takes to your data directo
 | [catalog](catalog)                       | The tools and their install methods, one TOML file per tool                                      |
 | [crates/toolup-core](crates/toolup-core) | The core: catalog, scan, update check, tasks, official binaries, history, update rules, settings |
 | [docs](docs)                             | [What works and what has been checked](docs/status.md)                                           |
-| [rfcs](rfcs)                             | Design proposals (in Chinese)                                                                    |
+| [rfcs](rfcs)                             | Design proposals                                                                                 |
 | [prototypes](prototypes)                 | Direct install of official binaries, terminal app packaging, reading WinGet                      |
 | [placeholder/crate](placeholder/crate)   | The `toolup` 0.0.1 crate that holds the name on crates.io                                        |
 | [product-design.md](product-design.md)   | User needs, product design and the v1 scope (in Chinese)                                         |

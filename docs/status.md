@@ -133,9 +133,17 @@ on the three systems (pull request 2, 2026-12-11). On Linux and Windows the term
 shows a tool's installations, the settings and the Diagnostics view. The scan of the Windows runner finds Git, the
 GitHub CLI, jq, Node.js and rustup and names no source for any of them, where the Linux scan credits rustup to its
 official script. The first scan on a Windows runner takes 13 to 15 s and later ones 1 to 2.4 s, and the `scan`
-example, a first scan, did not read the GitHub CLI's version. Nobody has looked into why. No window has opened on
-Linux or Windows, no task has run on Windows, and nobody has looked at the terminal app's screen on either system:
-tests pressed its tabs and read its text.
+example, a first scan, did not read the GitHub CLI's version. Nobody has looked into why. No task has run on
+Windows, and nobody has looked at the terminal app's screen on either system: tests pressed its tabs and read its
+text.
+
+The Package workflow packages the windowed app on the three systems and opens each package once (pull request 3,
+2026-12-11). macOS gets one universal app, x86_64 and arm64, 22 MB as a zip, with an ad hoc signature and nothing
+more. Built on Ubuntu 24.04 with GTK 4.14.5, the Linux app opens a 1200 by 800 window on x64 and on arm64, on a
+virtual display. On Windows (Server 2025, x64) NSH also compiles an Inno Setup installer: it puts the app in
+`%LOCALAPPDATA%\Programs\Toolup` without administrator rights, and the installed app opens its window. The macOS
+and Windows runners' screens are 1024 wide, and the window fills that width. Before nsh.json set a size, the Linux
+window opened 390 wide.
 
 ## Not built yet
 

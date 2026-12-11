@@ -1,8 +1,10 @@
 name: Package
 
 # Packages the windowed app on macOS, Linux and Windows the way a release will (rfcs/0002),
-# starts each package once, waits for its window and keeps a screenshot. The packages are not
-# signed: the macOS one has an ad hoc signature.
+# starts each package once, waits for its window and keeps a screenshot. The files get their
+# release names, such as Toolup-0.1.0-linux-x86_64.tar.gz, with the version in app/nsh.json.
+# The Release workflow runs this one and puts the files on a draft release. The packages are
+# not signed: the macOS one has an ad hoc signature.
 
 # Changes to the core or the catalog alone do not start it: CI's App jobs build and test them
 # in the app. A packaging run costs about 200 of the account's Actions minutes, macOS's
@@ -14,18 +16,23 @@ on:
       - "app/**"
       - ".github/workflows/package.yml"
       - ".github/scripts/**"
+      - "scripts/version.sh"
   pull_request:
     paths:
       - "app/**"
       - ".github/workflows/package.yml"
       - ".github/scripts/**"
+      - "scripts/version.sh"
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
+# Run by the Release workflow, `github.workflow` is "Release": a push to main does not cancel a
+# release's packages.
 concurrency:
-  group: package-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -48,19 +55,23 @@ jobs:
       matrix:
         include:
           - name: macOS (universal)
+            platform: macos-universal
             os: macos-latest
             target: macos
             arch: universal
           # The Linux app links the GTK of the system it is built on: GTK 4.14 and glibc 2.39
           # on Ubuntu 24.04. `ubuntu-latest` would ask for a newer glibc.
           - name: Linux (x86_64)
+            platform: linux-x86_64
             os: ubuntu-24.04
             target: linux
           - name: Linux (aarch64)
+            platform: linux-aarch64
             os: ubuntu-24.04-arm
             target: linux
           # Windows on arm64 waits for the decision the design leaves open about it.
           - name: Windows (x86_64)
+            platform: windows-x86_64
             os: windows-latest
             target: windows
     defaults:
@@ -130,6 +141,24 @@ jobs:
           find out -maxdepth 3 | sort | head -50
           du -sh out/* 2>/dev/null
 
+      # The names `nsh update-manifest` asks for: <name>-<version>-<system>-<arch>.<extension>.
+      - name: Name the files for a release
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          base="Toolup-$(../scripts/version.sh)-$PLATFORM"
+          mkdir -p dist
+          case "$RUNNER_OS" in
+            # An upload loses the bundle's links and modes: ditto keeps them.
+            macOS) ditto -c -k --keepParent out/Toolup.app "dist/$base.zip" ;;
+            Linux) cp out/Toolup.tar.gz "dist/$base.tar.gz" ;;
+            Windows)
+              cp out/Toolup.zip "dist/$base.zip"
+              cp out/Toolup-setup.exe "dist/$base-setup.exe"
+              ;;
+          esac
+          ls -l dist
+
       - name: Start it (macOS)
         if: runner.os == 'macOS'
         run: |
@@ -137,8 +166,6 @@ jobs:
           exe="$app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
           lipo -archs "$exe"
           codesign --display --verbose=2 "$app" 2>&1 | grep -E '^(Identifier|Signature|Format)' || true
-          # An upload loses the bundle's links and modes: ditto keeps them.
-          ditto -c -k --keepParent "$app" "out/$(basename "$app" .app)-macos-universal.zip"
 
           swiftc -O ../.github/scripts/macos-windows-of.swift -o "$RUNNER_TEMP/windows-of"
           "$exe" > out/launch.log 2>&1 &
@@ -256,18 +283,16 @@ jobs:
           Get-Content out\launch.log, out\launch.err.log -ErrorAction SilentlyContinue
           if ($width -lt [int]$env:MIN_WIDTH) { throw "The window is $width wide, less than $env:MIN_WIDTH" }
 
-      # The archives NSH wrote (Linux: .tar.gz; Windows: .zip, and the installer with its script;
-      # macOS: the ditto zip above), the screenshot and the app's output. Kept a few days, to try
-      # a package on a machine.
+      # The release files (Linux: .tar.gz; Windows: .zip and the installer; macOS: the ditto
+      # zip), the installer's script, the screenshot and the app's output. Kept a few days, to
+      # try a package on a machine.
       - name: Upload
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: app-${{ matrix.target }}-${{ runner.arch }}
+          name: app-${{ matrix.platform }}
           path: |
-            app/out/*.zip
-            app/out/*.tar.gz
-            app/out/*-setup.exe
+            app/dist/*
             app/out/*.iss
             app/out/screenshot.png
             app/out/*.log

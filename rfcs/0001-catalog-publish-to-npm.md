@@ -1,181 +1,181 @@
-# RFC 0001：用 GitHub Actions 人工触发，把目录发布到 npm
+# RFC 0001: Publishing the catalog to npm from a manually started GitHub Actions workflow
 
-- 状态：已接受，已实现，已上线（2026-12-11）。第一个目录是 `2026.1211.218`，`catalog/catalog.toml` 里 `published = true`
-- 日期：2026-12-11
-- 关联：[product-design.md](../product-design.md) 的 7.5 节、决策 D13，以及第 11 节里待定的下发地址、根密钥和目录包标识
+- Status: accepted, implemented, live (2026-12-11). The first catalog is `2026.1211.218`, and `catalog/catalog.toml` has `published = true`
+- Date: 2026-12-11
+- Related: [product-design.md](../product-design.md) section 7.5, decision D13, and the open items in section 11 on the delivery address, the root key and the catalog package id
 
-## 结论
+## Summary
 
-可行，我们不需要持有任何密钥。目录的发布由人在 GitHub 上手动触发一个 Actions 工作流，工作流用 npm trusted publishing 把 `catalog/tools/` 发布成一个 npm 包。合并到 `main` 不触发发布。应用从 npm 官方源或 npmmirror 取包，核对下载的文件和源给出的 `integrity` 一致。
+It works, and we hold no keys. A person starts a GitHub Actions workflow by hand, and the workflow publishes `catalog/tools/` as an npm package through npm trusted publishing. Merging into `main` does not publish. The app fetches the package from the official npm registry or from npmmirror and checks that the downloaded file matches the `integrity` the registry reports.
 
-动手前要对齐三件事：
+Three things to agree on before starting:
 
-1. 信任根从"我们的根密钥"换成"npm 上的这个包，加上应用所问的源"。能往这个包发版本的人，就能改用户看到的安装命令。包名相当于以前的根公钥：包丢了，只能发新版应用换包名。
-2. 什么时候发、发哪一批改动由人定。有仓库写权限的人都能触发，GitHub 账号被盗时它拦不住，见"发布前的批准"。
-3. 设计文档 7.5 节的两级密钥、证书、吊销列表和 `catalog.nshpkg` 都去掉，已实现的验签代码也去掉。
+1. The root of trust moves from "our root key" to "this package on npm, plus the registry the app asks". Whoever can publish versions of this package can change the install commands users see. The package name takes the place of the old root public key: if we lose the package, the only way out is a new app release with a new package name.
+2. A person decides when to publish and which batch of changes goes out. Anyone with write access to the repository can start a publish, and that gate does not help when a GitHub account gets stolen; see "Approval before publishing".
+3. Drop the two levels of keys, the certificates, the revocation list and `catalog.nshpkg` from section 7.5 of the design document, along with the signature verification code already written.
 
-## 为什么不签名，也不验签
+## Why neither sign nor verify signatures
 
-目录里是要在用户机器上执行的命令，所以要说清楚应用信任谁。比较过三种做法：
+The catalog holds commands that run on users' machines, so we have to say whom the app trusts. We compared three approaches:
 
-| 威胁 | 自己签名 | 验 npm 的 registry 签名 | 只核对 `integrity`（选定） |
+| Threat | Sign ourselves | Verify npm's registry signatures | Check only `integrity` (chosen) |
 |---|---|---|---|
-| 官方源到应用的路上被改 | 防得住 | 防得住 | 防得住，靠 HTTPS |
-| 镜像改内容 | 防得住 | 防得住 | 官方源答了就防得住，官方源连不上时防不住 |
-| GitHub 仓库或工作流被攻破 | 防不住，发布密钥就在工作流里 | 防不住 | 防不住 |
-| npm 账号被盗，或 npm 自己出事 | 防得住 | 防不住 | 防不住 |
+| Tampering between the official registry and the app | Stops it | Stops it | Stops it, through HTTPS |
+| A mirror changes the content | Stops it | Stops it | Stops it when the official registry answers; not when the official registry is unreachable |
+| The GitHub repository or workflow is compromised | Does not stop it: the publishing key lives in the workflow | Does not stop it | Does not stop it |
+| The npm account is stolen, or npm itself fails | Stops it | Does not stop it | Does not stop it |
 
-自己签名的代价：一把长期密钥放在 CI 里（trusted publishing 要消灭的正是这种密钥）、根密钥的离线保管、证书的定期续签、一套吊销机制，以及对 `nsh-package` 格式的依赖。
+Signing ourselves costs a long-lived key in CI (the kind of key trusted publishing exists to remove), offline custody of a root key, regular certificate renewal, a revocation mechanism, and a dependency on the `nsh-package` format.
 
-验 npm 签名的代价：应用内置 npm 的公钥，npm 换公钥后旧版应用收不到新目录，不透传签名的自建镜像会被拒收。
+Verifying npm's signatures means the app embeds npm's public keys. After npm rotates them, older apps stop receiving new catalogs, and the app would reject self-hosted mirrors that do not pass the signatures through.
 
-选第三种的理由：
+Why the third:
 
-- 直接问官方源时，HTTPS 已经证明对面是 npm。
-- 会从镜像取目录的，只有打开了镜像开关的用户。他们本来就让镜像给自己装 npm 包，已经信任镜像能在自己的机器上执行代码。
-- `npm install` 自己也不验这个签名，只核对 tarball 的 `integrity`。npm 的文档把验签写成装完之后单独运行的 `npm audit signatures`。本机的 npm 11.21.3 里，打开验签选项的只有这条命令的代码。
-- 镜像开关开着时应用先问官方源。官方源答了，就以它给的版本和 `integrity` 为准，镜像只提供文件。官方源没有回答时才用镜像的回答。
+- When the app asks the official registry directly, HTTPS already proves the other end is npm.
+- Only users who turned on the mirror switch fetch the catalog from a mirror. They already let that mirror install npm packages for them, so they already trust it to run code on their machines.
+- `npm install` does not verify these signatures either; it only checks the tarball's `integrity`. npm's documentation describes verification as a separate command, `npm audit signatures`, run after installing. In the local npm 11.21.3, only that command's code turns the verification option on.
+- With the mirror switch on, the app asks the official registry first. If it answers, its version and `integrity` win, and the mirror only serves the file. The app uses the mirror's answer only when the official registry gives none.
 
-放弃的是一种情况：官方源连不上，同时镜像被攻破。这时镜像用户会拿到伪造的目录。确认框仍然显示将要执行的完整命令。官方源恢复回答后，应用把镜像给的那份和官方的版本、`integrity` 对一次，不一致就丢掉。
+We give up one case: the official registry is unreachable while the mirror is compromised. Mirror users would then receive a forged catalog. The confirmation dialog still shows the full command about to run. Once the official registry answers again, the app compares the mirror's copy with the official version and `integrity`, and discards the copy if they differ.
 
-npm 账号这一行由 npm 账号的 2FA 和禁用 token 来守。
+2FA on the npm account and a ban on tokens guard the npm account row.
 
-## 设计
+## Design
 
-### 包名
+### Package name
 
-包名定为 `toolup-catalog`，不带 scope（2026-12-11 确认）。
+The package name is `toolup-catalog`, without a scope (confirmed 2026-12-11).
 
-2026-12-11 在 npm 官方源上查到的情况：
+What the official npm registry showed on 2026-12-11:
 
-| 名字 | 状态 |
+| Name | Status |
 |---|---|
-| `toolup-catalog` | 没有人用 |
-| `@toolup/catalog` | 包不存在，但 `@toolup` 这个 scope 已经有主：`@toolup/cli` 0.0.0，2026-07-06 由账号 `ax-at` 发布，是个空包 |
-| `toolup` | 2016 年有人发过 6 个版本，2019 年全部撤下。记录还在，没有可安装的版本 |
+| `toolup-catalog` | Unused |
+| `@toolup/catalog` | The package does not exist, but someone owns the `@toolup` scope: `@toolup/cli` 0.0.0, an empty package that the account `ax-at` published on 2026-07-06 |
+| `toolup` | Someone published 6 versions in 2016 and unpublished all of them in 2019. The record remains, with no installable version |
 
-理由：
+Reasons:
 
-- 包名是信任根，内置在应用里，改名要发新版应用。要选一个现在就能拿到、以后不用动的名字。
-- `@toolup/catalog` 读起来最顺，但 scope 在别人手里。
-- 自建一个 scope 要先定组织名，而项目的 GitHub 组织和域名都还没定。组织定下来后，新的包可以放进它的 scope，目录包不用跟着搬。
-- 应用只认内置的包名，旁边出现相似的名字骗不到应用。带不带 scope 在这一点上没有差别。
+- The package name is the root of trust and is built into the app; renaming it takes a new app release. We need a name we can get today and never have to touch again.
+- `@toolup/catalog` reads best, but someone else holds the scope.
+- Creating our own scope means choosing an organization name first, and the project has no GitHub organization or domain yet. Once it has one, new packages can go in its scope, and the catalog package does not have to move.
+- The app trusts only its built-in package name, so a look-alike name nearby cannot fool it. A scope makes no difference here.
 
-包的其余约定：
+Other conventions for the package:
 
-- 只用 `latest` 这一个 dist-tag。
-- `package.json` 只有 `name`、`version`、`description`、`license`、`files`，没有 `main`、`bin`、`scripts` 和依赖。
-- 带一个 `README.md`，说明这是 Toolup 应用读取的数据，不是给人安装或引用的库。
-- 以后格式有不兼容的大改，发成新包 `toolup-catalog-2`，旧包继续给旧版应用更新。
-- `repository` 字段等仓库公开时再加。现在加会把私有仓库的地址公开出去。
-- 许可证用 MIT，整个仓库相同。仓库根目录有 `LICENSE`，核心库和桥接模块的 `Cargo.toml` 有 `license` 字段。
+- Only the `latest` dist-tag.
+- `package.json` has only `name`, `version`, `description`, `license` and `files`: no `main`, `bin`, `scripts` or dependencies.
+- It includes a `README.md` saying that the package holds data the Toolup app reads, not a library for people to install or import.
+- If the format ever needs a large breaking change, it ships as a new package, `toolup-catalog-2`, and the old package keeps updating older apps.
+- The `repository` field waits until the repository is public. Adding it now would expose the private repository's address.
+- The license is MIT, the same for the whole repository. The repository root has `LICENSE`, and the `Cargo.toml` files of the core library and the bridge module have a `license` field.
 
-### npm 包里放什么
+### What goes in the npm package
 
-| 文件 | 内容 |
+| File | Contents |
 |---|---|
-| `package.json` | 包名、版本、许可证。没有脚本，没有依赖 |
-| `README.md` | 一段说明：这是 Toolup 应用读取的数据 |
-| `tools/*.toml` | 工具文件，和 `catalog/tools/` 里的相同 |
-| `CHANGELOG.md` | 目录的变更记录，发布时由提交记录生成 |
-| `LICENSE` | MIT 许可证，和仓库根目录的相同 |
+| `package.json` | Name, version, license. No scripts, no dependencies |
+| `README.md` | One paragraph: this is data the Toolup app reads |
+| `tools/*.toml` | The tool files, the same as in `catalog/tools/` |
+| `CHANGELOG.md` | The catalog's change log, generated from the commit log at publish time |
+| `LICENSE` | The MIT license, the same as in the repository root |
 
-npm 版本号是发布那一刻的时间，见"版本号"。
+The npm version is the moment of publishing; see "Version numbers".
 
-### 应用怎么取和验
+### How the app fetches and checks
 
-1. 请求 `{registry}/{包名}/latest`，得到 `name`、`version` 和 `dist.integrity`。`name` 必须是应用内置的包名。
-2. 版本必须是 `年.月日.时分` 的形式，换算出的 N 比手上的目录高。否则结束，每天一次的检查只有这一个小请求。两种版本算检查失败：日期晚于当前时间一天以上的，和低于官方源确认过的最高版本的。前一种不拦的话，一个写着未来日期的版本会把之后真正的目录都挡在外面。
-3. 下载 `{registry}/{包名}/-/{包名}-{版本}.tgz`。地址由应用自己拼，文件上限 8 MiB，解开后上限 32 MiB。算出 sha512，和 `integrity` 比对，只认 `sha512-` 开头的值。
-4. 解包读 `package/tools/*.toml`。读不懂的文件用内置的同名文件，一个都读不了就拒收。
-5. 保存 tarball、版本和 `integrity`，记录已接受的最高 N。每次启动重新核对保存的 tarball，不通过就用内置目录。
+1. Request `{registry}/{name}/latest` to get `name`, `version` and `dist.integrity`. `name` must equal the app's built-in package name.
+2. The version must have the form `year.monthday.hourminute`, and the N it converts to must be higher than that of the catalog on hand. Otherwise stop: the daily check costs only this one small request. Two kinds of version count as a failed check: one dated more than a day after the current time, and one lower than the highest version the official registry has confirmed. Without the first rule, a version with a future date would block every real catalog after it.
+3. Download `{registry}/{name}/-/{name}-{version}.tgz`. The app builds this URL itself and caps the file at 8 MiB and the unpacked contents at 32 MiB. It computes the sha512 and compares it with `integrity`, accepting only values that start with `sha512-`.
+4. Unpack and read `package/tools/*.toml`. For a file the app cannot read, it uses the built-in file of the same name; if it can read none, it rejects the package.
+5. Save the tarball, the version and the `integrity`, and record the highest accepted N. At each startup, check the saved tarball again; if it fails, use the built-in catalog.
 
-`catalog/catalog.toml` 里有两项：`package` 是包名，`published` 说这个包是否已经在 npm 上。`published = false` 的构建不发任何请求。这个开关在第一次发布之后才打开：应用去问一个没有主人的包名，谁先注册谁就能给它发目录。
+`catalog/catalog.toml` has two entries: `package` is the package name, and `published` says whether the package is on npm yet. A build with `published = false` sends no requests. The switch turned on only after the first publish: an app that asks about an unclaimed package name would accept a catalog from whoever registers the name first.
 
-问哪个源，跟着设置里已有的 npm 镜像开关：
+Which registry to ask follows the existing npm mirror switch in settings:
 
-- 开关关着：只问 `registry.npmjs.org`。连不上时不改问镜像，设置页显示原因，并提示可以打开镜像。
-- 开关开着：先问官方源的 `latest`。官方源答了，版本和 `integrity` 都以它的为准，镜像只提供文件：包先从 npmmirror 下，镜像上还没有这个版本或文件对不上时从官方源下。官方源没有回答时再问 npmmirror 的 `latest`，用它的回答。
+- Switch off: ask only `registry.npmjs.org`. When it is unreachable, do not fall back to the mirror; the settings page shows the reason and suggests turning on the mirror.
+- Switch on: ask the official registry's `latest` first. If it answers, its version and `integrity` win, and the mirror only serves the file: download from npmmirror first, and from the official registry when the mirror lacks this version or its file does not match. When the official registry gives no answer, ask npmmirror's `latest` and use that answer.
 
-这样有两个用处：镜像停在旧版本上时应用照样拿到新目录，镜像给的文件有官方的 `integrity` 管着。
+This order does two things: the app gets new catalogs even while the mirror lags on an old version, and the official `integrity` covers the files the mirror serves.
 
-靠镜像的回答收下的目录记为“未确认”，不计入防回滚的最高版本。官方源下一次回答时分三种情况：
+A catalog accepted on the mirror's answer counts as "unconfirmed" and does not raise the highest version used for rollback protection. The next time the official registry answers, one of three cases applies:
 
-| 官方源的 `latest` 和手上这份相比 | 结果 |
+| The official `latest` compared with the copy on hand | Result |
 |---|---|
-| 版本和 `integrity` 都相同 | 转为确认，来源记为官方源 |
-| 不同，手上这份的版本不低于官方的 | 丢掉手上这份。镜像是官方源的拷贝，不该有官方源没有的版本 |
-| 官方的版本更高 | 手上这份接着用，照常换成官方的新版本 |
+| Same version and `integrity` | The copy becomes confirmed, with the official registry as its source |
+| Different, and the copy on hand is not older than the official version | Discard the copy on hand. A mirror copies the official registry and should have no version the official registry lacks |
+| The official version is higher | Keep using the copy on hand, then switch to the new official version as usual |
 
-设置里的 `catalog.url` 含义改为“一个 npm 源的地址”，给内网自建镜像的人用。填了它，应用只问这一个源，并信任它返回的数据。
+The setting `catalog.url` now means "the address of an npm registry", for people with a self-hosted mirror on an internal network. When it is set, the app asks only that registry and trusts what it returns.
 
-2026-12-11 的实测：
+Measured on 2026-12-11:
 
-- 两个源对 `@babel/core/latest` 返回相同的 `integrity`。
-- 自己拼的 tarball 地址在官方源直接返回 200，在 npmmirror 跳转一次到它的 CDN。
-- renovate 在 npmmirror 上的 `latest` 是 45.20.7，官方源是 45.28.0，后者已发布 3 小时。
+- Both registries return the same `integrity` for `@babel/core/latest`.
+- The tarball URL the app builds returns 200 on the official registry and redirects once to the CDN on npmmirror.
+- renovate's `latest` on npmmirror was 45.20.7, while the official registry had 45.28.0, published 3 hours earlier.
 
-### 应用端代码改动
+### Changes to the app's code
 
-- 去掉：`delivery.rs` 里基于 `nsh-package` 的验证和吊销列表，`catalog/roots.txt`，`toolup-core` 对 `nsh-package` 的依赖。两个锁文件里跟着去掉了它带来的签名库（`ed25519-dalek`、`curve25519-dalek` 等）。
-- 保留：内置目录兜底、只收更高版本、读不懂的文件回退、`withdrawn`、启动时和每天一次的检查、设置里的开关和手动检查。
-- 新增：sha512（`sha2` 已有）、解 tarball（`tar` 和 `flate2` 已有）、新文件 `stamp.rs` 做版本号和时间的换算。读 `latest` 和 `latest.rs` 的 `npm_latest` 是同一个请求。`integrity` 用的 base64 编码是 `delivery.rs` 里的十几行，没有新的依赖。
-- `delivery.rs` 的 `pack` 和 `inspect` 留着，改成组装 npm 包和按应用的方式把它读回来，发布工具用。
-- `build.rs` 读 `catalog.toml` 的 `package` 和 `published`，按“版本号”一节的规则算出内置目录的 N。
-- 设置页显示目录的日期（由版本号换算）、源、上次检查和失败原因。“签名时间”一栏去掉。镜像开着时说明哪个源说了算。
-- `tests/delivery.rs` 重写：官方源和镜像是内存里的两张表，覆盖两个源的回答不一致、镜像落后、镜像给的文件对不上、官方源不通这几种情况。
+- Removed: the `nsh-package` verification and the revocation list in `delivery.rs`, `catalog/roots.txt`, and `toolup-core`'s dependency on `nsh-package`. The signing libraries it pulled in (`ed25519-dalek`, `curve25519-dalek` and others) left both lock files with it.
+- Kept: the built-in catalog as a fallback, accepting only higher versions, the fallback for unreadable files, `withdrawn`, the checks at startup and once a day, and the switch and the manual check in settings.
+- Added: sha512 (`sha2` was already a dependency), tarball unpacking (`tar` and `flate2` were too), and a new file, `stamp.rs`, that converts between version numbers and times. Reading `latest` is the same request as `npm_latest` in `latest.rs`. The base64 encoding that `integrity` uses takes a dozen lines in `delivery.rs`, with no new dependency.
+- `pack` and `inspect` in `delivery.rs` stay. They now assemble the npm package and read it back the way the app does, for the publishing tool.
+- `build.rs` reads `package` and `published` from `catalog.toml` and computes the built-in catalog's N by the rules in "Version numbers".
+- The settings page shows the catalog's date (converted from the version), the registry, the last check and any failure reason. The "signed at" field is gone. With the mirror on, the page says which registry has the final say.
+- `tests/delivery.rs` is rewritten: the official registry and the mirror are two in-memory tables, and the tests cover the two registries disagreeing, the mirror lagging, the mirror's file not matching, and the official registry being unreachable.
 
-### 版本号
+### Version numbers
 
-版本号不用人写。发布任务在发布的那一刻取 UTC 时间，写成 `年.月日.时分`。举例：
+Nobody writes the version by hand. At the moment of publishing, the publish job takes the UTC time and writes it as `year.monthday.hourminute`. For example:
 
 ```text
-发布时间  2026-12-11 09:30 UTC
-npm 版本  2026.1211.930
-N         202612110930
+Published at  2026-12-11 09:30 UTC
+npm version   2026.1211.930
+N             202612110930
 ```
 
-semver 不允许前导零，所以 1 月 5 日写成 `105`，09:30 写成 `930`，00:05 写成 `5`。应用把三段换算成 N（年×10^8 + 月日×10^4 + 时分）再比大小，设置页把 N 显示成日期和时间。
+SemVer forbids leading zeros, so January 5 becomes `105`, 09:30 becomes `930` and 00:05 becomes `5`. The app converts the three parts into N (year×10^8 + monthday×10^4 + hourminute) to compare them, and the settings page shows N as a date and time.
 
-发布任务的规则：
+The publish job's rules:
 
-| 情况 | 结果 |
+| Case | Result |
 |---|---|
-| 工具文件和 npm 上 `latest` 的一致 | 不发布，运行成功 |
-| 不一致 | 以当前时间为版本发布 |
-| 当前时间算出的版本不比 `latest` 高 | 运行失败。一分钟里发了两次，或运行器的时钟有问题。再触发一次即可 |
+| The tool files match `latest` on npm | No publish; the run succeeds |
+| They differ | Publish, with the current time as the version |
+| The version from the current time is not higher than `latest` | The run fails: two publishes happened within one minute, or the runner's clock is off. Start it again |
 
-发布任务总是检出 `main` 的最新提交。在 Actions 页上重跑一次旧的运行，发出去的也是最新的目录，旧内容不会顶着新的版本号出现。
+The publish job always checks out the latest commit on `main`. Rerunning an old run from the Actions page still publishes the latest catalog, so old content never goes out under a new version number.
 
-应用内置的目录没有"发布的那一刻"可取，它的 N 在构建时从 git 得到：
+The app's built-in catalog has no moment of publishing to take, so it gets its N from git at build time:
 
-| 情况 | 内置目录的 N |
+| Case | The built-in catalog's N |
 |---|---|
-| 正常构建 | 最后一次改动工具文件的提交时间：`git log -1 --format=%ct -- catalog/tools` |
-| 工具文件有未提交的改动 | 构建时间 |
-| 没有 git 的源码包 | 0：源上有什么就收什么 |
+| Normal build | The commit time of the last change to the tool files: `git log -1 --format=%ct -- catalog/tools` |
+| Uncommitted changes to the tool files | The build time |
+| Source archive without git | 0: accept whatever the registry has |
 
-同一份目录，提交在前，发布在后，所以内置的 N 略小于这份目录发布时的版本。由此：
+For the same catalog, the commit comes before the publish, so the built-in N is a little lower than the version this catalog gets when published. As a result:
 
-- 源上的目录比内置的新，或者一样，应用都会收。一样的时候多下载一次，几十 KB。
-- 源或镜像停在比内置更旧的目录上，应用不收，不会退到出厂之前。
-- 本地改了工具文件还没提交，构建出的应用认自己的目录最新，不会被源上的旧目录盖掉。
+- When the registry's catalog is newer than the built-in one, or the same, the app accepts it. When it is the same, the app downloads it once more, a few dozen KB.
+- When a registry or mirror is stuck on a catalog older than the built-in one, the app rejects it and never falls back past its factory state.
+- A local build with uncommitted tool file changes treats its own catalog as the newest, so an older catalog on the registry cannot replace it.
 
-应用收下一个包之后，再比较的两边都是发布时间。
+Once the app has accepted a package, both sides of each comparison are publish times.
 
-三点说明：
+Three notes:
 
-- 浅克隆里这条 git 命令返回 HEAD 的提交时间，比真实值晚。在主干上它仍然排在下一次目录改动之前，测试构建可以接受。发版构建要用完整历史。
-- 人工触发后，`main` 上常有还没发布的目录改动。带着这些改动构建的应用，内置的 N 比已发布的版本大，用自己的目录。只有一种情况会反过来：某个目录改动的提交时间早于上一次发布，却在那之后才推到 `main`。这时应用先用源上的旧目录，直到下一次发布。发应用新版本前先触发一次发布，就避开了。
-- 内置的 N 依赖提交者的时钟，时钟错了只影响这一个构建和源上目录的比较。发布出去的版本先后由运行器的时钟决定，不受它影响。
+- In a shallow clone, this git command returns HEAD's commit time, which is later than the real value. On the main branch it still sorts before the next catalog change, which is fine for test builds. Release builds need the full history.
+- Since a person starts each publish, `main` often has catalog changes that are not published yet. An app built with those changes has a built-in N higher than the published version, and uses its own catalog. Only one case goes the other way: a catalog change committed before the last publish but pushed to `main` after it. The app then uses the older catalog from the registry until the next publish. Publishing the catalog before each new app release avoids that.
+- The built-in N depends on the committer's clock. A wrong clock affects only how this one build compares with the registry's catalog. The runner's clock sets the order of published versions, and the committer's clock does not touch it.
 
-`catalog/catalog.toml` 的 `version` 字段和手写的 `catalog/CHANGELOG.md` 都去掉。包里的 `CHANGELOG.md` 由 `git log -- catalog/tools` 生成，一行一个提交：日期和提交的标题。包是公开的，这些标题跟着公开。
+The `version` field in `catalog/catalog.toml` and the handwritten `catalog/CHANGELOG.md` both go away. The package's `CHANGELOG.md` comes from `git log -- catalog/tools`, one commit per line: the date and the commit title. The package is public, so those titles become public too.
 
-2026-12-11 的实测：npm 自带的 semver 7.8.6 接受这种版本号，拒绝带前导零的写法。从 2026-12-01 起连续 400 天的每一分钟按这个格式排，版本的先后和时间一致，跨年也一样。本仓库的内置目录现在算出 N 为 202612091705，深度为 1 的克隆算出 202612101617（HEAD 的时间）。
+Measured on 2026-12-11: npm's own semver 7.8.6 accepts these versions and rejects forms with leading zeros. Sorting every minute of the 400 days from 2026-12-01 in this format, version order matches time order, across the year boundary too. This repository's built-in catalog computes N as 202612091705 today, and a clone with depth 1 computes 202612101617 (HEAD's time).
 
-### 工作流
+### Workflow
 
-新文件 `.github/workflows/catalog-publish.yml`。它只有人工触发这一种启动方式：在仓库的 Actions 页上点 Run workflow，或运行 `gh workflow run catalog-publish.yml`。骨架如下：
+A new file, `.github/workflows/catalog-publish.yml`. A person has to start it: click Run workflow on the repository's Actions page, or run `gh workflow run catalog-publish.yml`. The skeleton:
 
 ```yaml
 name: Publish catalog
@@ -213,167 +213,167 @@ jobs:
           node-version: 24
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
-      # 取已发布的包，检查，组装，发布
+      # Fetch the published package, check, assemble, publish
 ```
 
-`publish` 任务的步骤：
+The `publish` job's steps:
 
-1. 用 `npm view` 问 npm 上有没有这个包。有就用 `npm pack` 取 `latest` 并解开，用来比内容。包还不存在时只有 `dry-run` 能往下走：第一个版本由人发布。
-2. 运行 `publish_catalog`。它做目录校验，确认工具文件都已提交，按“版本号”里的表和已发布的内容比较，以当前时间为版本，生成 `CHANGELOG.md`，写出 npm 包目录，再用应用的代码把包读回来检查一遍。和已发布版本相比增、改、删了哪些工具文件，列在运行的摘要里。
-3. 没有勾 `dry-run` 时运行 `npm publish`。npm CLI 用 GitHub 的 OIDC 令牌换一次性凭证。勾了 `dry-run` 时运行 `npm pack --dry-run`，列出包里的文件。
-4. 等 npm 放出这个版本：每 20 秒问一次 `latest`，直到它是刚发布的版本，最多 30 分钟。
-5. 请 npmmirror 同步这个包：`PUT https://registry-direct.npmmirror.com/-/package/toolup-catalog/syncs`，不带请求头和请求体。第 4 步等满 30 分钟还没放出时照样请求，并记一条警告。请求失败也只记警告，不算发布失败。
+1. Ask npm with `npm view` whether the package exists. If it does, fetch `latest` with `npm pack` and unpack it to compare contents. While the package does not exist, only `dry-run` can go on: a person publishes the first version.
+2. Run `publish_catalog`. It validates the catalog, confirms that the tool files are committed, compares them with the published content by the table in "Version numbers", takes the current time as the version, generates `CHANGELOG.md`, writes the npm package directory, and reads the package back with the app's code to check it. The run's summary lists which tool files were added, changed or removed since the published version.
+3. Without `dry-run`, run `npm publish`. The npm CLI exchanges GitHub's OIDC token for a one-time credential. With `dry-run`, run `npm pack --dry-run` to list the files in the package.
+4. Wait for npm to release the version: ask for `latest` every 20 seconds until it is the version just published, for at most 30 minutes.
+5. Ask npmmirror to sync the package: `PUT https://registry-direct.npmmirror.com/-/package/toolup-catalog/syncs`, with no headers and no body. If step 4 waits the full 30 minutes without seeing the version, send the request anyway and log a warning. A failed request also only logs a warning and does not fail the publish.
 
-同步这一步的依据：2026-12-11 抽样，renovate 的最新版本发布 3 小时后 npmmirror 上还没有，`@types/node` 发布 6 小时的版本已经有。接口读自 npmmirror 网页上同步按钮的源码（cnpmweb）：它匿名发这个请求，成功时返回 201 和任务的 id。cnpmcore 用配置项 `syncMode` 决定收不收这种请求，npmmirror 线上的取值没有读到。
+Why the sync step: in a sample on 2026-12-11, npmmirror still lacked renovate's newest version 3 hours after its release, while it already had a version of `@types/node` published 6 hours earlier. The endpoint comes from the source of the sync button on npmmirror's web page (cnpmweb): the button sends this request anonymously and gets back 201 and a task id on success. cnpmcore's `syncMode` setting decides whether it accepts such requests; I could not find npmmirror's live value.
 
-2026-12-11 第一次由工作流发布时，npmmirror 收下了请求（返回 `{"ok":true,...,"state":"waiting"}`），几秒后同步成功，但拷到的是前一个版本：npm 收下新版本后过了大约 2 分钟才放出来，这之前 `latest` 还是旧的。第 4 步就是为这个加的。
+On 2026-12-11, at the first publish from the workflow, npmmirror accepted the request (it returned `{"ok":true,...,"state":"waiting"}`) and finished syncing within seconds, but it copied the previous version: npm released the new version about 2 minutes after accepting it, and until then `latest` still pointed at the old one. Step 4 exists for this.
 
-约束：
+Constraints:
 
-- 工作流里没有任何 secret。
-- 合并到 `main` 不触发发布。`ci.yml` 照常在每次推送和 PR 上跑核心库的测试，其中一条检查内置目录没有问题。
-- 触发需要仓库的写权限。触发时可以选分支，所以任务只在 `main` 上运行，选了别的分支就跳过。
-- 检出 `main` 的最新提交，带完整历史（`fetch-depth: 0`），变更记录靠它生成。
-- Trusted publishing 要求 npm 11.5.1 以上、Node 22.14.0 以上，只支持 GitHub 托管的运行器。
-- 发布任务不用缓存（npm 文档的建议），用到的 action 按提交哈希固定，cargo 带 `--locked`。
-- Trusted publisher 的配置项是仓库、工作流文件名和环境名，没有分支。按文档推断，不配环境时任何分支上同名的工作流都能发布。环境 `catalog` 限定 `main` 之后，发布才绑在 `main` 上。
-- 同一时间只跑一个发布任务。
-- 三个平台的配方实跑是设计文档要求的发布前检查。它是独立的工作，本 RFC 只留位置：做好后 `publish` 任务 `needs` 它。
+- The workflow has no secrets.
+- Merging into `main` does not publish. `ci.yml` still runs the core library's tests on every push and PR, and one of them checks the built-in catalog.
+- Starting the workflow requires write access to the repository. The person starting it can pick a branch, so the job runs only on `main` and skips any other branch.
+- It checks out the latest commit on `main` with the full history (`fetch-depth: 0`), which the change log needs.
+- Trusted publishing requires npm 11.5.1 or later and Node 22.14.0 or later, and supports only GitHub-hosted runners.
+- The publish job uses no cache (npm's documentation recommends this), pins actions by commit hash, and passes `--locked` to cargo.
+- A trusted publisher's configuration names the repository, the workflow file name and the environment name, with no branch. Going by the documentation, without an environment a workflow of the same name on any branch could publish. Limiting the environment `catalog` to `main` ties publishing to `main`.
+- Only one publish job runs at a time.
+- The design document requires real runs of the recipes on all three platforms before publishing. That is separate work, and this RFC only leaves room for it: once it exists, the `publish` job `needs` it.
 
-### 身份和信任
+### Identity and trust
 
-| | 在哪 | 能做什么 | 出事后 |
+| | Where | What it can do | If it goes wrong |
 |---|---|---|---|
-| npm 上的包 | 你的 npm 账号，开 2FA | 发版本，改 trusted publisher | 找 npm 恢复账号。恢复不了就换包名，发新版应用 |
-| Trusted publisher | npm 的包设置：仓库、工作流文件名、环境名 | 让那个工作流发布 | 在包设置里删掉 |
-| 应用所问的源 | `registry.npmjs.org`，用户打开镜像开关时加上 npmmirror | 告诉应用最新的版本和 `integrity`，提供文件 | 镜像出事时，用户关掉镜像开关，应用就只问官方源。官方源连不上、镜像又被攻破的那段时间里，镜像用户会拿到伪造的目录 |
+| The package on npm | Your npm account, with 2FA | Publish versions, change the trusted publisher | Ask npm to recover the account. If that fails, change the package name and release a new app |
+| The trusted publisher | The package's settings on npm: repository, workflow file name, environment name | Let that workflow publish | Delete it in the package settings |
+| The registries the app asks | `registry.npmjs.org`, plus npmmirror when the user turns on the mirror switch | Tell the app the latest version and its `integrity`, serve files | If the mirror goes bad, the user turns off the mirror switch, and the app asks only the official registry. While the official registry is unreachable and the mirror is compromised, mirror users would receive a forged catalog |
 
-仓库现在是私有的，有两个后果：
+The repository is private for now, with two consequences:
 
-- 环境 `catalog` 从一开始就配上，部署分支只允许 `main`。按 GitHub 文档，私有仓库用环境和分支限制需要 Pro 或 Team 套餐。
-- 私有仓库发布时 npm 不生成 provenance。仓库公开后 trusted publishing 会自动带上它，任何人能在 npmjs.com 上看到每个版本来自哪个提交。
+- The environment `catalog` exists from the start, and allows deployments only from `main`. According to GitHub's documentation, environments and branch limits in private repositories need a Pro or Team plan.
+- npm generates no provenance when publishing from a private repository. Once the repository is public, trusted publishing adds it, and anyone can see on npmjs.com which commit each version came from.
 
-### 发布前的批准
+### Approval before publishing
 
-定为：人工触发工作流后直接 `npm publish`，不用 npm 的分阶段发布（2026-12-11）。npm 对新建的 trusted publisher 默认只允许 `npm stage publish`，所以配置时要勾选允许 `npm publish`。
+Decided: once a person starts the workflow, it runs `npm publish` directly, without npm's staged publishing (2026-12-11). npm limits a new trusted publisher to `npm stage publish` by default, so the configuration has to tick the option that allows `npm publish`.
 
-关口都在 GitHub 上：有仓库写权限的账号被盗，或工作流被攻破，就能把目录发给用户。守住它靠三样：GitHub 账号的 2FA，环境 `catalog` 对分支的限制，npm 账号的 2FA 加禁用 token。
+All the gates are on GitHub: a stolen account with write access to the repository, or a compromised workflow, can ship a catalog to users. Three things guard it: 2FA on the GitHub account, the branch limit on the environment `catalog`, and 2FA on the npm account with tokens disallowed.
 
-以后想加一道不在 GitHub 上的关，改两处：工作流里的命令换成 `npm stage publish`，trusted publisher 去掉允许 `npm publish`。之后每次发布要在 npm 上用 2FA 批准。
+To add a gate outside GitHub later, change two places: replace the workflow's command with `npm stage publish`, and take away the trusted publisher's permission to run `npm publish`. After that, someone has to approve each publish on npm with 2FA.
 
-应用这边有两条不变：安装、更新、卸载都由用户发起，确认框显示将要执行的完整命令。
+Two rules on the app side stay fixed: the user starts every install, update and uninstall, and the confirmation dialog shows the full command about to run.
 
-### 第一次上线要做的事
+### First launch
 
-这些步骤只做一次，2026-12-11 全部做完：
+These steps run once. All of them were done on 2026-12-11:
 
-1. 在 GitHub 的仓库设置里建环境 `catalog`，部署分支只允许 `main`。
-2. 手工发布一个占位版本：只有 `package.json`、`README.md` 和 `LICENSE`，没有工具文件。它只用来占住包名。
-3. `main` 上有了工作流之后，添加 trusted publisher：`npm trust github toolup-catalog --file catalog-publish.yml --repo fengmk2/toolup --env catalog --allow-publish`。npm 保存时不校验这些值。
-4. `npm access set mfa=publish toolup-catalog`，对应网页上的 "Require two-factor authentication and disallow tokens"。trusted publishing 不受影响。
-5. 第 3 步之后 2 天之内触发一次工作流。它发布 `main` 上的目录，这一次也验证 npm 收工作流发的版本。
-6. 把 `catalog/catalog.toml` 的 `published` 改成 `true`。之后构建的应用才会去取目录。
+1. In the repository's GitHub settings, create the environment `catalog`, with deployments allowed only from `main`.
+2. Publish a placeholder version by hand: only `package.json`, `README.md` and `LICENSE`, no tool files. It exists only to claim the package name.
+3. Once the workflow is on `main`, add the trusted publisher: `npm trust github toolup-catalog --file catalog-publish.yml --repo fengmk2/toolup --env catalog --allow-publish`. npm does not validate these values when saving them.
+4. `npm access set mfa=publish toolup-catalog`, the same as "Require two-factor authentication and disallow tokens" on the web page. Trusted publishing keeps working.
+5. Within 2 days of step 3, start the workflow. It publishes the catalog on `main`, and this run also proves that npm accepts versions from the workflow.
+6. Set `published` in `catalog/catalog.toml` to `true`. Only apps built after that fetch the catalog.
 
-依据：npm 的 `npm trust` 说明写着包必须已经存在；npm 文档写着新配置要在 2 天内完成第一次成功发布，否则过期，不能再用也不能再改。
+Basis: the help for `npm trust` says the package must already exist, and npm's documentation says a new configuration must see its first successful publish within 2 days, or it expires and can be neither used nor changed.
 
-第 2 步发占位版本而不是当前目录：工作流在工具文件和 npm 上一致时不发布。第一版就是当前目录的话，工作流 2 天内没有东西可发，配置会过期。占位版本里没有工具文件，应用不会收它，工作流第一次运行就把 14 个工具文件全部发出去。
+Step 2 publishes a placeholder instead of the current catalog because the workflow does not publish when the tool files match npm. If the first version were the current catalog, the workflow would have nothing to publish within the 2 days, and the configuration would expire. The placeholder has no tool files, so the app will not accept it, and the workflow's first run publishes all 14 tool files.
 
-第 2 步和第 6 步的先后不能反：`published = true` 的应用会去问这个包名，名字要先在自己手里。
+Steps 2 and 6 cannot swap places: an app with `published = true` asks about this package name, so the name has to be ours first.
 
-2026-12-11 实际发生的：
+What happened on 2026-12-11:
 
-- 第 2 步的 `npm publish` 之后，npm 先把一个 `0.0.0-stage` 版本挂成 `latest`，说明是“分阶段发布的临时占位”。约 1 分半后放出占位版本 `2026.1211.209`，没有人批准什么。`0.0.0-stage` 留在版本列表里。
-- 第 5 步的工作流发布了 `2026.1211.218`，14 个工具文件。npm 记下的发布者是 "GitHub Actions"，带着 trusted publisher 的配置 id，配置因此生效。
+- After step 2's `npm publish`, npm first set a `0.0.0-stage` version as `latest`, described as a temporary placeholder for a staged publish. About a minute and a half later it released the placeholder version `2026.1211.209`, without anyone approving anything. `0.0.0-stage` stays in the version list.
+- Step 5's workflow published `2026.1211.218`, with 14 tool files. npm recorded the publisher as "GitHub Actions", with the trusted publisher's configuration id, which shows the configuration took effect.
 
-### 出错时
+### When something fails
 
-| 情况 | 处理 |
+| Case | What to do |
 |---|---|
-| 发布任务中途失败 | 再触发一次。npm 上已经有同样内容时不会再发一份 |
-| 目录改了却没有触发发布 | 应用继续用旧目录。撤回一条有问题的配方时，合并之后要接着触发发布 |
-| 发出去的目录有问题 | 发一个新版本修正，或把配方标为 `withdrawn`。npm 上的旧版本留着，应用只取更高的版本 |
-| 镜像给的文件和 `integrity` 对不上 | 改从官方源下。官方源也不通就拒收，设置页显示原因，继续用手上的目录 |
-| 官方源不通时收下了镜像给的目录 | 记为未确认。官方源恢复后对一次，不一致就丢掉，应用退回内置目录或换成官方的版本 |
-| 包还不在 npm 上就触发了工作流 | 运行失败并说明原因。勾了 `dry-run` 时照常生成包、列出内容 |
-| 镜像停在旧版本 | 镜像开关开着时官方源答了就以它为准，应用照样拿到新目录。官方源不通时发现不了 |
-| npm 或镜像不可用 | 应用继续用手上的目录，没有就用内置的 |
+| The publish job fails midway | Start it again. If npm already has the same content, it does not publish a second copy |
+| The catalog changed, but nobody started a publish | The app keeps the old catalog. After merging the withdrawal of a broken recipe, start a publish right away |
+| A published catalog has a problem | Publish a new version with the fix, or mark the recipe `withdrawn`. Old versions stay on npm, and the app only takes higher versions |
+| The mirror's file does not match `integrity` | Download from the official registry instead. If that is unreachable too, reject the package, show the reason on the settings page, and keep the catalog on hand |
+| The app accepted a mirror's catalog while the official registry was unreachable | It counts as unconfirmed. Once the official registry answers, the app compares once and discards it on a mismatch, then falls back to the built-in catalog or switches to the official version |
+| Someone starts the workflow before the package exists on npm | The run fails and says why. With `dry-run` ticked, it builds the package and lists its contents as usual |
+| The mirror lags on an old version | With the mirror switch on, the official registry's answer wins when there is one, so the app still gets the new catalog. When the official registry is unreachable, the app cannot tell |
+| npm or the mirror is unavailable | The app keeps the catalog on hand, or the built-in one if it has none |
 
-## 接受后改了什么
+## What changed after acceptance
 
-2026-12-11 改完，都还没有提交：
+Finished on 2026-12-11, none of it committed yet:
 
-- `product-design.md`：7.5 节按本 RFC 重写，D13 更新，第 11 节去掉“下发地址”“根密钥”“目录包标识”三个待定项，换成“目录的第一次发布”，风险表里两行改成 npm 账号的 2FA、trusted publishing 和镜像。
-- `catalog/README.md` 的版本和发布一节，`README.md` 里讲目录下发的几段。
-- 代码：见“应用端代码改动”。
-- 工作流：`.github/workflows/catalog-publish.yml`。
-- 仓库根目录的 `LICENSE`。
+- `product-design.md`: section 7.5 rewritten to match this RFC, D13 updated, section 11's three open items ("delivery address", "root key", "catalog package id") replaced by "the catalog's first publish", and two rows of the risk table changed to npm account 2FA, trusted publishing and the mirror.
+- The versioning and publishing section of `catalog/README.md`, and the paragraphs on catalog delivery in `README.md`.
+- Code: see "Changes to the app's code".
+- Workflow: `.github/workflows/catalog-publish.yml`.
+- `LICENSE` in the repository root.
 
-验证过的和没验证的，见 `product-design.md` 7.5 节末尾。
+The end of section 7.5 in `product-design.md` lists what has and has not been verified.
 
-## 不在范围
+## Out of scope
 
-- 三个平台的配方实跑。
-- 图标随目录下发。
-- 定时重发，用来证明目录仍是最新的。
-- 应用验证 npm provenance。
+- Real runs of the recipes on all three platforms.
+- Shipping icons with the catalog.
+- Republishing on a schedule to prove the catalog is still current.
+- The app verifying npm provenance.
 
-## 考虑过的其他做法
+## Other approaches considered
 
-| 做法 | 没选的原因 |
+| Approach | Why not |
 |---|---|
-| 自己签名（第 1 稿） | 见"为什么不签名，也不验签" |
-| 验 npm 的 registry 签名（第 2、3 稿） | 见"为什么不签名，也不验签" |
-| 应用验 npm provenance | 私有仓库不生成 provenance，应用要带 Sigstore 验证。仓库公开后可以再评估：它能把"出自哪个仓库的哪个工作流"也绑进验证，补上 npm 账号被盗这一行 |
-| GitHub Release 的附件 | 国内访问不稳，工作流还需要 `contents: write` |
-| 合并到 `main` 后自动发布（第 2 稿） | 每次合并都发一版，半成品也会发出去，发布的时机不由人定 |
-| npm 分阶段发布：每次发布在 npm 上用 2FA 批准 | 能防 GitHub 账号被盗。决定不用，发布保持一步 |
-| GitHub 环境的审批人 | Free、Pro、Team 套餐下只对公开仓库开放，关口仍在 GitHub |
-| 版本号手写（第 2 稿） | 多一步人工，漏了要补提交 |
-| 版本号取提交时间 | 同一份目录在应用里和 npm 上数字相等，重跑天然不重复。但版本读出来是提交的日期，PR 用合并提交时可能比发布早很多天，发布的先后还依赖提交者的时钟 |
-| CI 算出版本号后提交回 `main` | 工作流要有仓库的写权限，本地每次推送前都要先拉 |
+| Sign ourselves (draft 1) | See "Why neither sign nor verify signatures" |
+| Verify npm's registry signatures (drafts 2 and 3) | See "Why neither sign nor verify signatures" |
+| The app verifies npm provenance | Private repositories get no provenance, and the app would have to carry Sigstore verification. Worth another look once the repository is public: it would bind "which workflow in which repository" into the check and cover the stolen npm account row |
+| GitHub release assets | Access from mainland China is unreliable, and the workflow would need `contents: write` |
+| Publish on every merge into `main` (draft 2) | Every merge would publish a version, half-done work included, and no person would decide when to publish |
+| npm staged publishing: approve each publish on npm with 2FA | Protects against a stolen GitHub account. We chose not to use it, to keep publishing a single step |
+| Reviewers on a GitHub environment | On the Free, Pro and Team plans, only public repositories get them, and the gate stays on GitHub |
+| Version numbers written by hand (draft 2) | One more manual step, and a forgotten bump needs a follow-up commit |
+| Version from the commit time | The same catalog would get the same number in the app and on npm, and a rerun could never repeat a version. But the version would read as the commit date, which for a PR merged with a merge commit can be days before the publish, and publish order would depend on committers' clocks |
+| CI computes the version and commits it back to `main` | The workflow would need write access to the repository, and every local push would need a pull first |
 
-## 已定
+## Decided
 
-2026-12-11 确认：
+Confirmed on 2026-12-11:
 
-- 不自己签名，也不验 npm 的 registry 签名。应用信任所问的 npm 源，核对 `integrity`，官方源答了就以它的为准。
-- 包名 `toolup-catalog`。
-- 版本号自动生成：取发布那一刻的 UTC 时间，格式 `年.月日.时分`。
-- 发布由人手动触发工作流，合并到 `main` 不自动发布。
-- 触发后直接 `npm publish`，不用 npm 的分阶段发布。
-- 环境 `catalog` 从一开始就配上，只允许 `main`。
-- 发布后通知 npmmirror 同步，失败不算发布失败。
-- 镜像开关关着、官方源连不上时，应用不改问 npmmirror。
-- 许可证 MIT。
+- No signing of our own, and no verification of npm's registry signatures. The app trusts the npm registry it asks, checks `integrity`, and lets the official registry's answer win when there is one.
+- The package name is `toolup-catalog`.
+- Version numbers come from the UTC time at the moment of publishing, in the form `year.monthday.hourminute`.
+- A person starts the workflow by hand; merging into `main` does not publish.
+- The workflow runs `npm publish` directly, without npm's staged publishing.
+- The environment `catalog` exists from the start and allows only `main`.
+- After publishing, the workflow asks npmmirror to sync; a failed sync does not fail the publish.
+- With the mirror switch off and the official registry unreachable, the app does not fall back to npmmirror.
+- MIT license.
 
-实现时定下的（2026-12-11），第 4 稿里没有或写法不同：
+Decided during implementation (2026-12-11), missing from draft 4 or worded differently there:
 
-- `catalog/catalog.toml` 用 `published` 这个开关决定应用问不问源。第 4 稿写的是第一次发布后再把包名写进去。包名现在一直在文件里，发布工具要用它。
-- 镜像开着时先问官方源，官方源没有回答才问镜像。第 4 稿写的是两个源都问。少一个请求，结果相同。
-- 靠镜像的回答收下的目录记为未确认，官方源恢复后对一次。
-- 日期晚于当前时间一天以上的版本拒收。
-- 解包上限 32 MiB。
-- 包里带 `LICENSE`。
-- 包还不在 npm 上时，工作流只允许 `dry-run`。
-- npm 上的第一版是不含工具文件的占位版本，真正的目录由工作流第一次发布。发布工具把没有 `tools/` 的已发布包当作没有工具文件。
+- `catalog/catalog.toml` uses the `published` switch to decide whether the app asks a registry. Draft 4 said to write the package name into the file after the first publish. The package name now stays in the file all along, because the publishing tool needs it.
+- With the mirror on, the app asks the official registry first, and the mirror only when the official registry gives no answer. Draft 4 said to ask both. This saves a request and gives the same result.
+- A catalog accepted on the mirror's answer counts as unconfirmed, and the app checks it once the official registry answers again.
+- The app rejects versions dated more than a day after the current time.
+- Unpacking stops at 32 MiB.
+- The package includes `LICENSE`.
+- While the package is not on npm, the workflow allows only `dry-run`.
+- The first version on npm is a placeholder without tool files, and the workflow publishes the real catalog first. The publishing tool treats a published package without `tools/` as having no tool files.
 
-## 留给你的事
+## Left for you
 
-- `LICENSE` 里版权人一行写的是 "Toolup contributors"，是实现时填的，要你确认。
-- 包里的 `CHANGELOG.md` 公开改动过工具文件的提交标题。`2026.1211.218` 里已经有两条。
+- The copyright line in `LICENSE` reads "Toolup contributors", filled in during implementation. Please confirm it.
+- The package's `CHANGELOG.md` makes public the titles of commits that changed tool files. `2026.1211.218` already has two.
 
-## 参考
+## References
 
-以下页面读于 2026-12-11，本文关于 npm 和 GitHub 的说法以它们为准：
+Read on 2026-12-11. This document's claims about npm and GitHub rest on these pages:
 
-- npm trusted publishing：https://docs.npmjs.com/trusted-publishers
-- npm 分阶段发布：https://docs.npmjs.com/staged-publishing
-- npm registry 签名：https://docs.npmjs.com/about-registry-signatures
-- npm 验证 registry 签名：https://docs.npmjs.com/verifying-registry-signatures
-- npm provenance：https://docs.npmjs.com/generating-provenance-statements
-- GitHub 环境：https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments
-- GitHub 工作流语法（`permissions`）：https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax
-- GitHub 手动运行工作流：https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow
-- cnpmcore 的同步接口：https://github.com/cnpm/cnpmcore/blob/master/docs/internal-api.md
-- npmmirror 网页的源码（同步按钮）：https://github.com/cnpm/cnpmweb
-- GitHub 并发控制：https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency
+- npm trusted publishing: https://docs.npmjs.com/trusted-publishers
+- npm staged publishing: https://docs.npmjs.com/staged-publishing
+- npm registry signatures: https://docs.npmjs.com/about-registry-signatures
+- Verifying npm registry signatures: https://docs.npmjs.com/verifying-registry-signatures
+- npm provenance: https://docs.npmjs.com/generating-provenance-statements
+- GitHub environments: https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments
+- GitHub workflow syntax (`permissions`): https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax
+- Running a GitHub workflow by hand: https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow
+- cnpmcore's sync API: https://github.com/cnpm/cnpmcore/blob/master/docs/internal-api.md
+- Source of npmmirror's web page (the sync button): https://github.com/cnpm/cnpmweb
+- GitHub concurrency control: https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency

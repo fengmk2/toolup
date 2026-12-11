@@ -1,0 +1,175 @@
+name: Release
+
+# Builds a release as a draft (rfcs/0002). Merging the release PR starts it: the PR changes the
+# version in app/nsh.json, and a push to main that changes the version starts a release. A run
+# started by hand, on the Actions page with "Run workflow" or with
+# `gh workflow run release.yml -f version=0.1.0`, builds the draft again after a failed run.
+# It checks the version, packages the windowed app with the Package workflow, and puts the
+# files, their SHA-256 sums and the CHANGELOG section on a draft release. Nobody else sees the
+# draft. A maintainer reads it and publishes it by hand, and that creates the tag.
+#
+# The files are not signed: the macOS app has an ad hoc signature, and nothing signs the
+# Windows ones. GitHub attests where each file was built: `gh attestation verify <file>
+# --repo fengmk2/toolup` checks one.
+
+on:
+  push:
+    branches: [main]
+    # scripts/version.sh changes app/nsh.json with every other place that holds the version.
+    paths: [app/nsh.json]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version on main, such as 0.1.0
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check the version
+    # The menu that starts a run offers every branch. Only main is released.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      release: ${{ steps.version.outputs.release }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: The version to release
+        id: version
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT: ${{ inputs.version }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          version=$(scripts/version.sh)
+          if [ "$EVENT" = workflow_dispatch ]; then
+            if [ "$version" != "$INPUT" ]; then
+              echo "::error::main holds version $version, not $INPUT. Merge the release PR first."
+              exit 1
+            fi
+          else
+            # Other changes to app/nsh.json keep the version: they release nothing.
+            if ! git fetch --quiet --no-tags --depth=1 origin "$BEFORE"; then
+              echo "::error::Cannot fetch $BEFORE, the commit main pointed to before the push. Start a run by hand to release $version."
+              exit 1
+            fi
+            before=$(git show "$BEFORE:app/nsh.json" | tr -d '\r' | sed -n 's/^  "version": "\(.*\)",$/\1/p')
+            if [ "$version" = "$before" ]; then
+              echo "The push keeps version $version: nothing to release."
+              echo "release=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "The push changes the version from $before to $version."
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "release=true" >> "$GITHUB_OUTPUT"
+
+      - name: CHANGELOG.md has a section for it
+        if: steps.version.outputs.release == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if ! grep -q "^## $(printf '%s' "$VERSION" | sed 's/\./\\./g') - " CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no '## $VERSION - <date>' section"
+            exit 1
+          fi
+
+      - name: The tag does not exist
+        if: steps.version.outputs.release == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" > /dev/null; then
+            echo "::error::The tag v$VERSION exists: $VERSION was released"
+            exit 1
+          fi
+
+  package:
+    name: Package
+    needs: check
+    if: needs.check.outputs.release == 'true'
+    uses: ./.github/workflows/package.yml
+
+  draft:
+    name: Draft the release
+    needs: [check, package]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      # The draft release and its files.
+      contents: write
+      # The attestations.
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: app-*
+          path: artifacts
+
+      - name: Collect the files
+        run: |
+          mkdir dist
+          for file in \
+            "Toolup-$VERSION-macos-universal.zip" \
+            "Toolup-$VERSION-linux-x86_64.tar.gz" \
+            "Toolup-$VERSION-linux-aarch64.tar.gz" \
+            "Toolup-$VERSION-windows-x86_64.zip" \
+            "Toolup-$VERSION-windows-x86_64-setup.exe"; do
+            found=$(find artifacts -type f -name "$file")
+            if [ "$(printf '%s\n' "$found" | grep -c .)" -ne 1 ]; then
+              echo "::error::Expected one $file in the packages, found: ${found:-none}"
+              exit 1
+            fi
+            cp "$found" dist/
+          done
+          (cd dist && sha256sum -- * > SHA256SUMS)
+          ls -l dist
+          cat dist/SHA256SUMS
+
+      - name: Notes from CHANGELOG.md
+        run: |
+          awk -v head="## $VERSION - " '
+            index($0, head) == 1 { inside = 1; next }
+            inside && /^## / { exit }
+            inside { print }
+          ' CHANGELOG.md > notes.md
+          cat notes.md
+
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/Toolup-*
+
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # `gh release view` finds a draft too.
+          if gh release view "v$VERSION" > /dev/null 2>&1; then
+            echo "::error::A release for v$VERSION exists, perhaps as a draft. Delete the draft to build it again."
+            exit 1
+          fi
+          # A version such as 0.1.0-rc.1 is a pre-release: releases/latest never points to it.
+          prerelease=
+          case "$VERSION" in *-*) prerelease=--prerelease ;; esac
+          gh release create "v$VERSION" dist/* \
+            --draft \
+            --target "$GITHUB_SHA" \
+            --title "Toolup $VERSION" \
+            --notes-file notes.md \
+            ${prerelease:+"$prerelease"}
+          gh release view "v$VERSION" --json url,isDraft,assets --jq '{url, isDraft, assets: [.assets[].name]}'
