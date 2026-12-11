@@ -1413,4 +1413,30 @@ mod tests {
         };
         assert!(!removable(&homeless, Path::new("/.local/bin/uv")));
     }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_command_a_task_runs_opens_no_window() {
+        use crate::process::console;
+        const NAME: &str = "tasks::tests::a_command_a_task_runs_opens_no_window";
+        match std::env::var(console::PART).as_deref() {
+            Ok("tool") => print!("{}", console::window()),
+            Ok("app") => {
+                let tool = std::env::current_exe().unwrap();
+                let env = [(console::PART.to_string(), "tool".to_string())];
+                let mut said = String::new();
+                let ended = execute(
+                    &tool.to_string_lossy(),
+                    &console::args(NAME),
+                    &env,
+                    &Machine::current(),
+                    &AtomicBool::new(false),
+                    &mut |line| said.push_str(&line),
+                );
+                assert!(matches!(ended, Ok(Ended::Succeeded)), "{said}");
+                print!("{said}");
+            }
+            _ => assert_eq!(console::as_the_app(NAME), "[no window]"),
+        }
+    }
 }

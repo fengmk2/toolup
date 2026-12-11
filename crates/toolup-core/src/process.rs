@@ -60,3 +60,93 @@ pub fn run_with(
         stderr: stderr.join().ok()?,
     })
 }
+
+/// Windows gives each console program a console. A program started from a window has none to
+/// share, so Windows opens a new console window for each tool it runs, unless asked not to. These
+/// tests run the test binary itself in three parts: the test, the app it starts without a console
+/// (as Toolup's window has none), and the tool the app runs, which says what Windows gave it.
+#[cfg(all(test, windows))]
+pub(crate) mod console {
+    use std::ffi::c_void;
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetConsoleWindow() -> *mut c_void;
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn IsWindowVisible(window: *mut c_void) -> i32;
+    }
+
+    /// The part of the test this process plays.
+    pub const PART: &str = "TOOLUP_TEST_PART";
+    /// The process starts with no console, as a program with a window does.
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+
+    /// What the tool says: whether its console has a window on the screen.
+    pub fn window() -> &'static str {
+        // SAFETY: both take and return plain values; a null window is not visible.
+        let visible = unsafe {
+            let window = GetConsoleWindow();
+            !window.is_null() && IsWindowVisible(window) != 0
+        };
+        if visible { "[window]" } else { "[no window]" }
+    }
+
+    /// The arguments that run only the test `name`, as the part `part`.
+    pub fn args(name: &str) -> Vec<String> {
+        [
+            name,
+            "--exact",
+            "--nocapture",
+            "--quiet",
+            "--test-threads=1",
+        ]
+        .map(String::from)
+        .to_vec()
+    }
+
+    /// Runs the test `name` as the app, and returns what its tool said.
+    pub fn as_the_app(name: &str) -> String {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(args(name))
+            .env(PART, "app")
+            .creation_flags(DETACHED_PROCESS)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        for said in ["[no window]", "[window]"] {
+            if stdout.contains(said) {
+                return said.to_string();
+            }
+        }
+        panic!(
+            "the app did not say what its tool got: {stdout}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tool_the_scan_runs_opens_no_window() {
+        const NAME: &str = "process::tests::a_tool_the_scan_runs_opens_no_window";
+        match std::env::var(console::PART).as_deref() {
+            Ok("tool") => print!("{}", console::window()),
+            Ok("app") => {
+                let tool = std::env::current_exe().unwrap();
+                let env = [(console::PART.to_string(), "tool".to_string())];
+                let output = run_with(&tool, &console::args(NAME), &env, Duration::from_secs(60))
+                    .expect("the tool ran");
+                print!("{}", output.stdout);
+            }
+            _ => assert_eq!(console::as_the_app(NAME), "[no window]"),
+        }
+    }
+}
