@@ -1,8 +1,8 @@
 {
   "name": "Toolup",
   "id": "com.fengmk2.toolup",
-  "version": "0.0.0",
-  "build": 1,
+  "version": "0.0.1",
+  "build": 2,
   "dependencies": {
     "toolup-native": {
       "path": "ext/toolup-native"

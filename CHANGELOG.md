@@ -2,3 +2,23 @@
 
 Toolup's releases, newest first. Versions follow [Semantic Versioning](https://semver.org): before 1.0, a minor
 version may change what the one before it did. The Release workflow takes a version's notes from its section here.
+
+## 0.0.1 - 2026-12-11
+
+The first run of the release process: the windowed app only, unsigned, without self-update.
+
+- macOS: one universal app for Apple silicon and Intel.
+- Linux: x86_64 and aarch64. The app needs GTK 4.14 or newer: Ubuntu 24.04, Debian 13, Fedora 40 or later.
+- Windows: x86_64, as a zip and as an installer that needs no administrator rights.
+
+Linux and Windows are previews. The app has not run an install, an update or a removal on them, and on Windows it
+cannot install the five tools that come from WinGet (bat, fd, GitHub CLI, jq, ripgrep).
+
+Nothing is signed:
+
+- macOS stops the app the first time you open it after a download in a browser. Open System Settings, Privacy &
+  Security, and click "Open Anyway", or run `xattr -dr com.apple.quarantine /Applications/Toolup.app`.
+- Windows SmartScreen stops the installer and the app. Click "More info", then "Run anyway".
+
+`SHA256SUMS` holds each file's SHA-256. `gh attestation verify <file> --repo fengmk2/toolup` checks that a file was
+built by this repository's Release workflow.
