@@ -10,10 +10,31 @@ en = "Distributed version control system"
 zh = "分布式版本控制系统"
 
 [[recipe]]
-platforms = ["macos", "linux", "windows"]
-source = "unsupported"
-docs = "https://git-scm.com/downloads"
+platforms = ["macos"]
+source = "homebrew"
+package = "git"
+docs = "https://git-scm.com/install/mac"
+requires = ["homebrew"]
 
 [recipe.reason]
-en = "Git has several official install methods. The recipe is not decided yet."
-zh = "Git 的官方装法有多种，配方还没有定。"
+en = "Git's download page lists Homebrew first for macOS. The Git that comes with Xcode's Command Line Tools is Apple's build, and it trails Git's releases."
+zh = "Git 官网的 macOS 下载页把 Homebrew 列在第一位。Xcode 命令行工具自带的 Git 是苹果的构建，版本落后于 Git 的发布。"
+
+[[recipe]]
+platforms = ["linux"]
+source = "unsupported"
+docs = "https://git-scm.com/install/linux"
+
+[recipe.reason]
+en = "Git's download page lists only the distribution's package manager, which needs root. Install Git with it."
+zh = "Git 官网只列出各发行版的包管理器，都需要 root 权限。请用它安装。"
+
+[[recipe]]
+platforms = ["windows"]
+source = "winget"
+package = "Git.Git"
+docs = "https://git-scm.com/install/windows"
+
+[recipe.reason]
+en = "Git's download page lists the Git for Windows installer, then WinGet. The WinGet package runs that installer, downloaded from Git for Windows' GitHub release, and offers an install for the current user. WinGet ships with Windows."
+zh = "Git 官网先列 Git for Windows 安装程序，其次是 WinGet。WinGet 里的包运行的就是这个安装程序，从 Git for Windows 的 GitHub 发布下载，并提供只为当前用户安装的方式。WinGet 随 Windows 提供。"

@@ -167,3 +167,9 @@ size of the system's own apps, with no gray tile, and the Dock of `nsh run` matc
 Tasks through WinGet and Scoop, archives other than `.tar.gz` for official binaries, the PATH setting on Windows,
 the other settings of the design (the sources to scan, language and theme), and the run of every recipe on three
 platforms before a catalog is published.
+
+When WinGet tasks come, Git needs a run on a Windows account without administrator rights. Its WinGet manifest
+(`Git.Git`) offers an install for the current user, and the Git for Windows installer asks for no elevation
+(`PrivilegesRequired=none`) and falls back to `%LOCALAPPDATA%\Programs\Git` when it cannot write to Program Files.
+WinGet's documentation warns that an installer in the user scope may still ask for elevation, and a silent install
+may keep the Program Files default. GitHub's Windows runners run as an administrator, so CI cannot check this.

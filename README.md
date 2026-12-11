@@ -45,7 +45,7 @@ The catalog has 16 tools. Each row names the install method Toolup uses on each 
 | fd          | Homebrew       | release binary | WinGet ¹       |
 | Gemini CLI  | npm            | npm            | npm            |
 | GitHub CLI  | Homebrew       | release binary | WinGet ¹       |
-| Git         | not managed ²  | not managed ²  | not managed ²  |
+| Git         | Homebrew       | not managed ²  | WinGet ¹       |
 | Homebrew    | update only ³  | update only ³  | not managed ²  |
 | jq          | Homebrew       | release binary | WinGet ¹       |
 | Node.js     | not managed ²  | not managed ²  | not managed ²  |

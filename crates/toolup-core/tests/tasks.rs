@@ -216,7 +216,13 @@ fn a_plan_lists_the_commands_before_anything_runs() {
         planned(Install, "ripgrep", None),
         Err(Refusal::AlreadyInstalled)
     );
-    assert_eq!(planned(Install, "git", None), Err(Refusal::NoRecipe));
+    // Git's download page lists Homebrew first for macOS.
+    let git = planned(Install, "git", None).unwrap();
+    assert_eq!(
+        (git.source, lines(&git)),
+        (SourceKind::Homebrew, vec!["brew install git".to_string()])
+    );
+    assert_eq!(planned(Install, "node", None), Err(Refusal::NoRecipe));
     let gemini = planned(Install, "gemini-cli", None).unwrap();
     assert_eq!(
         (gemini.source, lines(&gemini)),
@@ -308,23 +314,34 @@ fn installing_needs_the_tools_the_recipe_requires() {
         })
     );
 
-    // On Windows the catalog installs ripgrep through WinGet, which this version leaves out.
-    let windows = Machine {
-        platform: Platform::Windows,
+    // On Windows the catalog installs ripgrep and Git through WinGet, which this version leaves out.
+    let on = |platform| Machine {
+        platform,
         ..fixture.machine.clone()
     };
+    for tool in ["ripgrep", "git"] {
+        let planned = plan(
+            Catalog::builtin(),
+            &on(Platform::Windows),
+            &report,
+            &request(Action::Install, tool, None),
+        );
+        assert_eq!(
+            planned,
+            Err(Refusal::SourceNotReady {
+                source: SourceKind::Winget
+            }),
+            "{tool}"
+        );
+    }
+    // Git on Linux comes from the distribution, through a package manager that needs root.
     let planned = plan(
         Catalog::builtin(),
-        &windows,
+        &on(Platform::Linux),
         &report,
-        &request(Action::Install, "ripgrep", None),
+        &request(Action::Install, "git", None),
     );
-    assert_eq!(
-        planned,
-        Err(Refusal::SourceNotReady {
-            source: SourceKind::Winget
-        })
-    );
+    assert_eq!(planned, Err(Refusal::NoRecipe));
 }
 
 #[test]
@@ -333,7 +350,7 @@ fn installing_through_homebrew_needs_homebrew() {
     let fixture = fixture(|_, _| {});
     std::fs::remove_file(fixture.brew.join("bin/brew")).unwrap();
     let report = fixture.scan();
-    for tool in ["bat", "fd", "gh", "jq", "ripgrep"] {
+    for tool in ["bat", "fd", "gh", "git", "jq", "ripgrep"] {
         assert_eq!(
             plan(
                 Catalog::builtin(),

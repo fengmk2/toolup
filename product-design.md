@@ -389,7 +389,7 @@ Homebrew、Scoop、npm、cargo、uv 报告的顶层包即使不在目录里也�
 - 占住名字：crates.io 上的 `toolup` 已在 2026-12-09 发布 0.0.1 占位。npm 不占名（见第 12 节）。GitHub 上的仓库名和域名还没有占，商标还没有查。
 - 仓库位置。开源许可已定为 MIT（2026-12-11），`LICENSE` 里版权人一行暂写 Toolup contributors，待确认。
 - Windows 代码签名证书。
-- Node.js、Python、Go、Java、Git、Docker 的配方，在目录初稿里确认。
+- Node.js、Python、Go、Java、Docker 的配方，在目录初稿里确认。Git 已定（2026-12-12）：macOS 走 Homebrew，是 Git 官网 macOS 下载页的第一种方式；Windows 走 WinGet 的 `Git.Git`，它运行官方安装程序，清单声明了只为当前用户安装；Linux 只有要 root 的发行版包管理器，暂不支持安装。
 - 直装的 SHA-256 以谁为准：上游随发布包提供的校验文件（和发布包同源），还是我们在目录里按版本写入的值（更安全，但上游每次发版目录都要先更新）。直装原型提出的问题。
 
 ## 12. 风险
