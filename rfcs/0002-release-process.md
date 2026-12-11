@@ -11,7 +11,7 @@ Merging the release PR starts a release: the PR changes the version, and a push 
 Decided (2026-12-11):
 
 - 0.1.0 ships on every platform: macOS, Linux and Windows, both the windowed app and the terminal app.
-- The Homebrew tap lives in this repository. Nothing goes to homebrew-core.
+- The Homebrew tap lives in this repository. Nothing goes to homebrew-core. It arrives in the release after 0.1.0, with the terminal app's packages and signing: 0.1.0 has no terminal app for the formula, and Gatekeeper blocks an unsigned app from the cask the first time it opens.
 - 0.1.0 includes self-update, in both the windowed app and the terminal app.
 - The repository is public, since 2026-12-11. Before that, gitleaks scanned 44 commits and found no secrets.
 - The app id is `com.fengmk2.toolup`. Once released, self-update, the settings directory and the operating system all identify the app by it, so it stays fixed.
