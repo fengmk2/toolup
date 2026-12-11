@@ -1,10 +1,10 @@
 // The Settings view: the proxy, the mirrors of the package registries, the catalog the app
 // works with, and where the bin directory of official binaries stands with PATH. A change is
 // kept at once, in the file the view names at its end.
-import { platform, Scroll, signal, Text, View } from "nsh";
+import { cleanup, platform, Scroll, signal, Text, View } from "nsh";
 import { Button, Checkbox, Input } from "nsh/base";
 import { t } from "nsh/i18n";
-import { configure, lookForCatalog, preferences, setPath } from "./core";
+import { configure, lookForCatalog, onLook, preferences, setPath } from "./core";
 import type { CatalogStatus, Mirror, Mirrors, Preferences } from "./core";
 import { mark } from "./Check";
 import { buttonClass, inputClass, mono, short, when } from "./text";
@@ -30,6 +30,10 @@ export function Settings(props: { home: string; onChanged: () => void }) {
     proxy.set(next.settings.proxy);
   };
   void preferences().then(took, (error) => failure.set(reason(error)));
+  // Every look for a newer catalog ends with the preferences: the button's, and the app's own at
+  // start and each day, which can end while the page is open. What the user is still typing into
+  // the proxy box stays there.
+  cleanup(onLook((next) => prefs.set(next)));
 
   async function keep(typed: string, mirrors: Mirrors) {
     failure.set(null);
@@ -61,7 +65,6 @@ export function Settings(props: { home: string; onChanged: () => void }) {
     catalogFailure.set(null);
     try {
       const looked = await lookForCatalog("manual");
-      prefs.set(looked.preferences);
       if (looked.updated) props.onChanged();
     } catch (error) {
       catalogFailure.set(reason(error));

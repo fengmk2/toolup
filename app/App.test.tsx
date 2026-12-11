@@ -334,6 +334,8 @@ function launch(
   options: {
     /** A build that takes a newer catalog. `auto`: the setting at the start. Without it, the build has no registry to ask. */
     delivery?: { newer?: Newer; auto?: boolean };
+    /** The app's clock moves only as the test moves it (`app.clock`). */
+    clock?: boolean;
     locale?: string;
     scan?: Stub;
     check?: Stub;
@@ -510,7 +512,7 @@ function launch(
       return preferences();
     },
   };
-  const app = open("./App.tsx", { locale: options.locale ?? "en-US", width: 1280, height: 720, modules: { "toolup-native": core } });
+  const app = open("./App.tsx", { locale: options.locale ?? "en-US", width: 1280, height: 720, modules: { "toolup-native": core }, ...(options.clock ? { clock: {} } : {}) });
   return { app, started, cancelled, ruled, kept, pathSet, scans: () => scans, looks, autoSet, address };
 }
 
@@ -1321,6 +1323,30 @@ test("a start takes a newer catalog, and the app scans again with it", async () 
     "Toolup takes a catalog only when it is newer than the one it has, and compares the download with the hash the registry gives. It asks https://registry.npmjs.org, through the proxy above.",
   );
   expect(app.accessibility("id:catalog-auto")!.checked).toBe("true");
+});
+
+test("the settings show what a look of the app's own brought, when it ends while they are open", async () => {
+  // The look at start and the daily one go the same way. The registry has a newer catalog from
+  // the second on.
+  const { app: opening, looks, address } = launch({ delivery: {}, clock: true });
+  const app = await opening;
+  await app.waitUntil(() => app.shows("Updates 3"));
+  expect(looks).toEqual(["start"]);
+  await app.press("Settings");
+  await app.waitUntil(() => app.shows("id:catalog-check"));
+  expect(app.texts()).toContain(`The catalog of ${when(minute(BUILT))}, built into this app.`);
+  // What the user is typing into the proxy box is not kept yet, and stays there.
+  await app.type("id:proxy", "127.0.0.1:7890");
+  expect(app.accessibility("id:proxy-save")!.disabled).toBe(false);
+
+  address.newer = { version: NEWER };
+  // The clock resolves once the app is quiet: the daily look has ended by then.
+  await app.clock!.fastForward(60 * 60 * 1000);
+  expect(looks).toEqual(["start", "daily"]);
+  // A newer catalog: the app scans again with it.
+  await app.waitUntil(() => app.shows("Updates 3"));
+  await app.waitUntil(() => app.shows(`The catalog of ${when(minute(NEWER))}, from https://registry.npmjs.org.`));
+  expect(app.accessibility("id:proxy-save")!.disabled).toBe(false);
 });
 
 test("with the npm mirror on, the settings say which registry has the say", async () => {

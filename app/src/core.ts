@@ -299,12 +299,23 @@ export async function configure(proxy: string, mirrors: Mirrors, catalog?: { aut
   return preferencesOf(await Toolup.configure(JSON.stringify({ proxy, mirrors, catalog })));
 }
 
+// Who wants the preferences each look ends with.
+const lookers = new Set<(preferences: Preferences) => void>();
+
+/** Calls `fn` with the preferences of every look for a newer catalog that ends from now on. The function it returns stops that. */
+export function onLook(fn: (preferences: Preferences) => void): () => void {
+  lookers.add(fn);
+  return () => void lookers.delete(fn);
+}
+
 /**
  * Asks for a newer catalog: at the app's start, once a day while it runs, or because the user asked.
  * `updated`: the app works with another catalog now, so the last scan is out of date.
  */
 export async function lookForCatalog(ask: "start" | "daily" | "manual"): Promise<{ updated: boolean; preferences: Preferences }> {
-  return JSON.parse(await Toolup.refresh(ask));
+  const looked = JSON.parse(await Toolup.refresh(ask));
+  for (const fn of lookers) fn(looked.preferences);
+  return looked;
 }
 
 /** Adds the line that puts the bin directory on PATH to the configuration of the user's shell, or takes it out. */
