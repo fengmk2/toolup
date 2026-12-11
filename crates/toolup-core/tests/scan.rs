@@ -167,7 +167,8 @@ fn finds_the_tools_and_where_each_came_from() {
             "pre-commit",
             "ripgrep",
             "rustup",
-            "uv"
+            "uv",
+            "vite-plus"
         ]
     );
 
@@ -410,6 +411,79 @@ fn a_formula_that_wraps_an_npm_package_is_homebrews() {
             Standing::OtherSource,
             true
         )]
+    );
+}
+
+#[test]
+fn vite_plus_is_the_tool_among_its_own_shims() {
+    // Vite+ keeps `vp` in the bin directory where it puts its shims for node and pnpm. The shims
+    // are the version manager's; `vp` is the tool, from the install script or the Homebrew tap.
+    let machine = |home: &PathBuf, brew: &PathBuf| Machine {
+        platform: Platform::Macos,
+        arch: Arch::Arm64,
+        home: home.clone(),
+        path: vec![home.join(".local/share/vite-plus/bin"), brew.join("bin")],
+        pathext: Vec::new(),
+        env: BTreeMap::from([("HOMEBREW_PREFIX".to_string(), brew.display().to_string())]),
+    };
+    let summarize = |report: &Report, id: &str| -> Vec<(SourceKind, Option<String>, Standing)> {
+        instances(report, id)
+            .iter()
+            .map(|i| (i.source, i.manager.clone(), i.standing))
+            .collect()
+    };
+
+    // The install script: vp links to `current`, which links to the version it installed. Before
+    // Vite+ 0.3.0 the same layout sat in ~/.vite-plus.
+    use SourceKind::*;
+    for data in [".local/share/vite-plus", ".vite-plus"] {
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path().canonicalize().unwrap();
+        let (home, brew) = (base.join("home"), base.join("brew"));
+        let data = home.join(data);
+        executable(&data.join("1.10.0/bin/vp"), "vp v1.10.0");
+        link(&data.join("1.10.0"), &data.join("current"));
+        link(&data.join("current/bin/vp"), &data.join("bin/vp"));
+        link(&data.join("bin/vp"), &data.join("bin/node"));
+        let mut machine = machine(&home, &brew);
+        machine.path[0] = data.join("bin");
+        let report = scan(Catalog::builtin(), &machine);
+        assert_eq!(
+            summary(&report, "vite-plus"),
+            [(Script, None, Some("1.10.0"), Standing::Recommended, true)]
+        );
+        assert_eq!(
+            summarize(&report, "node"),
+            [(Manager, Some("vp".to_string()), Standing::ReadOnly)]
+        );
+    }
+
+    // The Homebrew tap: the shims and vp in the data directory link to Homebrew's vp.
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().canonicalize().unwrap();
+    let (home, brew) = (base.join("home"), base.join("brew"));
+    formula(&brew, "vp", "1.10.0", &[], true);
+    let keg = brew.join("Cellar/vp/1.10.0");
+    executable(&keg.join("libexec/vp"), "vp v1.10.0");
+    link(&keg.join("libexec/vp"), &keg.join("bin/vp"));
+    link(&keg.join("bin/vp"), &brew.join("bin/vp"));
+    let data = home.join(".local/share/vite-plus");
+    link(&brew.join("bin/vp"), &data.join("bin/vp"));
+    link(&brew.join("bin/vp"), &data.join("bin/node"));
+    let report = scan(Catalog::builtin(), &machine(&home, &brew));
+    assert_eq!(
+        summary(&report, "vite-plus"),
+        [(
+            Homebrew,
+            Some("vp"),
+            Some("1.10.0"),
+            Standing::OtherSource,
+            true
+        )]
+    );
+    assert_eq!(
+        summarize(&report, "node"),
+        [(Manager, Some("vp".to_string()), Standing::ReadOnly)]
     );
 }
 
