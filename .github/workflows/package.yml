@@ -4,24 +4,19 @@ name: Package
 # starts each package once, waits for its window and keeps a screenshot. The packages are not
 # signed: the macOS one has an ad hoc signature.
 
+# Changes to the core or the catalog alone do not start it: CI's App jobs build and test them
+# in the app. A packaging run costs about 200 of the account's Actions minutes, macOS's
+# minutes counting ten times.
 on:
   push:
     branches: [main]
     paths:
-      - "crates/**"
-      - "catalog/**"
       - "app/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
       - ".github/workflows/package.yml"
       - ".github/scripts/**"
   pull_request:
     paths:
-      - "crates/**"
-      - "catalog/**"
       - "app/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
       - ".github/workflows/package.yml"
       - ".github/scripts/**"
   workflow_dispatch:

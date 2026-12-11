@@ -67,7 +67,10 @@ jobs:
       fail-fast: false
       matrix:
         # Windows on arm64 waits for the decision the design leaves open about it.
-        os: [macos-latest, ubuntu-latest, ubuntu-24.04-arm, windows-latest]
+        # macOS runs on pull requests and on a run started by hand. A macOS minute counts as ten
+        # of the account's Actions minutes, so pushes to main skip it: run the checks on a Mac
+        # before a push.
+        os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest", "ubuntu-24.04-arm", "windows-latest"]' || '["macos-latest", "ubuntu-latest", "ubuntu-24.04-arm", "windows-latest"]') }}
     defaults:
       run:
         shell: bash
@@ -111,7 +114,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest, windows-latest]
+        # macOS only on pull requests and on a run started by hand, as in the core's job.
+        os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest", "windows-latest"]' || '["macos-latest", "ubuntu-latest", "windows-latest"]') }}
     defaults:
       run:
         shell: bash
