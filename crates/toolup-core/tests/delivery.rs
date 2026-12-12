@@ -867,7 +867,22 @@ fn the_publisher_makes_a_package_of_data_and_sees_what_an_app_reads_from_it() {
         .keys()
         .map(String::as_str)
         .collect();
-    assert_eq!(keys, ["description", "files", "license", "name", "version"]);
+    assert_eq!(
+        keys,
+        [
+            "description",
+            "files",
+            "license",
+            "name",
+            "repository",
+            "version"
+        ]
+    );
+    // npm takes a publication with provenance only from the repository it names.
+    assert_eq!(
+        manifest["repository"],
+        serde_json::json!({ "type": "git", "url": "https://github.com/fengmk2/toolup" })
+    );
     assert_eq!(manifest["name"], PACKAGE);
     assert_eq!(manifest["version"], V2);
     assert_eq!(manifest["license"], "MIT");

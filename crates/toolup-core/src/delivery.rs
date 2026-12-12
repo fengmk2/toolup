@@ -537,6 +537,10 @@ fn read(
 /// What npm shows as the package's description.
 const DESCRIPTION: &str = "The catalog of developer tools that the Toolup app reads";
 
+/// The repository whose workflow publishes the package. npm signs a publication from a public
+/// repository with provenance, and refuses it when `package.json` names another repository.
+const REPOSITORY: &str = "https://github.com/fengmk2/toolup";
+
 const README: &str = "\
 The catalog of developer tools that the Toolup app reads: one TOML file per tool under `tools/`,
 with how the tool is installed, updated and removed on macOS, Linux and Windows.
@@ -555,7 +559,15 @@ struct Manifest<'a> {
     version: String,
     description: &'a str,
     license: &'a str,
+    repository: Repository<'a>,
     files: [&'a str; 2],
+}
+
+#[derive(Serialize)]
+struct Repository<'a> {
+    #[serde(rename = "type")]
+    kind: &'a str,
+    url: &'a str,
 }
 
 /// The files of the npm package for the catalog `version` (a number of `stamp`), as (path in
@@ -573,6 +585,10 @@ pub fn pack(
         version: stamp::version(version),
         description: DESCRIPTION,
         license: "MIT",
+        repository: Repository {
+            kind: "git",
+            url: REPOSITORY,
+        },
         files: ["tools/*.toml", "CHANGELOG.md"],
     };
     let manifest = serde_json::to_string_pretty(&manifest).unwrap_or_default();

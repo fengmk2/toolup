@@ -64,7 +64,7 @@ Reasons:
 Other conventions for the package:
 
 - Only the `latest` dist-tag.
-- `package.json` has only `name`, `version`, `description`, `license` and `files`: no `main`, `bin`, `scripts` or dependencies.
+- `package.json` has only `name`, `version`, `description`, `license`, `repository` and `files`: no `main`, `bin`, `scripts` or dependencies.
 - It includes a `README.md` saying that the package holds data the Toolup app reads, not a library for people to install or import.
 - If the format ever needs a large breaking change, it ships as a new package, `toolup-catalog-2`, and the old package keeps updating older apps.
 - The `repository` field waited until the repository was public, so that it would not expose a private repository's address. The repository went public on 2026-12-11, and the publishing tool does not write the field yet.
@@ -74,7 +74,7 @@ Other conventions for the package:
 
 | File | Contents |
 |---|---|
-| `package.json` | Name, version, license. No scripts, no dependencies |
+| `package.json` | Name, version, license, repository. No scripts, no dependencies |
 | `README.md` | One paragraph: this is data the Toolup app reads |
 | `tools/*.toml` | The tool files, the same as in `catalog/tools/` |
 | `CHANGELOG.md` | The catalog's change log, generated from the commit log at publish time |
@@ -251,7 +251,7 @@ Constraints:
 The repository was private until 2026-12-11, with two consequences:
 
 - The environment `catalog` exists from the start, and allows deployments only from `main`. According to GitHub's documentation, environments and branch limits in private repositories need a Pro or Team plan. In a public repository the Free plan has them.
-- npm generates no provenance when publishing from a private repository, so `2026.1211.218` has none. From a public repository, trusted publishing adds it, and anyone can see on npmjs.com which commit each version came from. Nobody has published the catalog since the repository went public.
+- npm generates no provenance when publishing from a private repository, so `2026.1211.218` has none. From a public repository, trusted publishing adds it, and anyone can see on npmjs.com which commit each version came from. The first publication after the repository went public (2026-12-12) failed: npm checks that `package.json` names the repository in the provenance (`repository.url`), and the package named none. The package names `https://github.com/fengmk2/toolup` now.
 
 ### Approval before publishing
 
