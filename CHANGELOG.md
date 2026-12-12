@@ -3,13 +3,28 @@
 Toolup's releases, newest first. Versions follow [Semantic Versioning](https://semver.org): before 1.0, a minor
 version may change what the one before it did. The Release workflow takes a version's notes from its section here.
 
-## Unreleased
+## 0.3.0 - 2026-12-12
 
-- Toolup updates itself. It looks for a new version at start and once a day, shows what changed, and asks before it
-  installs it, unless you turned on automatic updates in that prompt. It installs only an update signed with the key
-  of Toolup's releases. 0.2.0 and earlier cannot update themselves: download this version by hand.
+Toolup updates itself from this version on. 0.2.0 and earlier cannot, so download 0.3.0 by hand.
+
+- Toolup looks for a new version at start and once a day, shows what changed, and asks before it installs it,
+  unless you turned on automatic updates in that prompt. It installs only an update signed with the key of
+  Toolup's releases.
 - The settings show Toolup's version and build, with a button that checks for an update.
 - On Windows the tools to install leave out Homebrew, which does not run there.
+
+Packages:
+
+- macOS: one universal app for Apple silicon and Intel.
+- Linux: x86_64 and aarch64. The app needs GTK 4.14 or newer: Ubuntu 24.04, Debian 13, Fedora 40 or later.
+- Windows: x86_64, as a zip and as an installer that needs no administrator rights.
+
+Linux and Windows are still previews. The app has not run an install, an update or a removal on them, and has not
+updated itself there.
+
+`SHA256SUMS` holds each file's SHA-256. `gh attestation verify <file> --repo fengmk2/toolup` checks that a file was
+built by this repository's Release workflow. `latest.json` and `latest.json.sig` are the signed manifest the app
+updates from.
 
 ## 0.2.0 - 2026-12-12
 
