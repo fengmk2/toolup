@@ -10,7 +10,7 @@ Merging the release PR starts a release: the PR changes the version, and a push 
 
 Decided (2026-12-11):
 
-- 0.1.0, published on 2026-12-11, has the windowed app only: unsigned, without self-update, install scripts or an icon. 0.2.0, published on 2026-12-12, is the same with an icon, and 0.3.0, published the same day, adds self-update. The full scope in this RFC, every platform with the windowed app and the terminal app, moves to 0.4.0.
+- 0.1.0, published on 2026-12-11, has the windowed app only: unsigned, without self-update, install scripts or an icon. 0.2.0, published on 2026-12-12, is the same with an icon, and 0.3.0, published the same day, adds self-update. 0.4.0, published the same day after three prereleases, adds the terminal app for macOS and Linux and the Homebrew tap. The rest of this RFC's scope moves to 0.5.0: the terminal app on Windows, the musl build, the install scripts, Scoop, and signing.
 - The Homebrew tap lives in this repository. Nothing goes to homebrew-core. It arrives in 0.4.0 with the terminal app's packages, still unsigned: 0.1.0 to 0.3.0 have no terminal app for the formula. The cask removes the quarantine attribute after install, so Gatekeeper does not stop the unsigned app the first time it opens (decided 2026-12-12).
 - 0.3.0 has self-update in the windowed app. The terminal app gets it with its packages. 0.1.0 and 0.2.0 have none, so their users download 0.3.0 or later by hand.
 - The repository is public, since 2026-12-11. Before that, gitleaks scanned 44 commits and found no secrets.
@@ -312,7 +312,9 @@ The executable's path tells the install method: under Homebrew's `Cellar/` means
 | The Developer ID certificate leaks | Revoke it in Apple's developer portal and get a new one. Gatekeeper will block the published versions, so release them again with the new certificate |
 | The update manifest's private key leaks | Release a new version with a new public key. Installed older apps still trust the old key, and while the key is out, someone else can push updates to them; this scheme cannot stop that |
 
-## Before 0.4.0
+## Before 0.5.0
+
+This list started as "Before 0.4.0". 0.4.0 shipped on 2026-12-12 with items 7 to 9 done for macOS and Linux; what remains is for 0.5.0.
 
 1. Settle what the summary leaves open.
 2. ~~Before making the repository public, scan the commit history with a tool such as gitleaks.~~ Scanned and made public on 2026-12-11. Every commit's author name and email are now visible.

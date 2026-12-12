@@ -163,6 +163,11 @@ straight to `main`, and the push started the Release workflow, which drafted the
 The same day the catalog went to npm as `toolup-catalog` 2026.1212.51, the first version with provenance. The
 first try failed: npm refused a package whose `package.json` named no repository.
 
+Toolup 0.4.0 came out on 2026-12-12 with the terminal app for macOS and Linux and the Homebrew tap. After publishing
+installed it through Homebrew on all four runners and committed `Formula/toolup.rb` and `Casks/toolup.rb` to `main`,
+so `brew tap fengmk2/toolup https://github.com/fengmk2/toolup`, `brew trust fengmk2/toolup` and `brew install toolup`
+(or `--cask`) install 0.4.0. Homebrew 7 refused the tap's formula until `brew trust`.
+
 0.4.0-rc.3, a prerelease on 2026-12-12, is the first release with the terminal app: `toolup-tui-<version>-<system>-<arch>.tar.gz`
 for macOS (aarch64, x86_64) and Linux (x86_64, aarch64, linked against glibc 2.17). Publishing it started the new
 After publishing workflow, which wrote the Homebrew formula and cask, installed both through Homebrew on macOS and

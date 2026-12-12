@@ -277,6 +277,7 @@ app, unsigned, and the Homebrew tap.
 | [crates/toolup-core](crates/toolup-core) | The core: catalog, scan, update check, tasks, official binaries, history, update rules, settings |
 | [docs](docs)                             | [What works and what has been checked](docs/status.md)                                           |
 | [rfcs](rfcs)                             | Design proposals                                                                                 |
+| [Formula](Formula), [Casks](Casks)       | The Homebrew tap: After publishing writes both files for each release                           |
 | [prototypes](prototypes)                 | Direct install of official binaries, terminal app packaging, reading WinGet                      |
 | [placeholder/crate](placeholder/crate)   | The `toolup` 0.0.1 crate that holds the name on crates.io                                        |
 | [product-design.md](product-design.md)   | User needs, product design and the v1 scope (in Chinese)                                         |
