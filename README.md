@@ -9,7 +9,7 @@ tool and platform it keeps one official install method, so you don't choose betw
 install scripts yourself. It is built with [NSH](https://github.com/longbridge/nsh) and a Rust core.
 
 > [!NOTE]
-> Toolup is in development. [0.1.0](https://github.com/fengmk2/toolup/releases/tag/v0.1.0), the first release, has
+> Toolup is in development. [0.2.0](https://github.com/fengmk2/toolup/releases/tag/v0.2.0), the latest release, has
 > the desktop app, unsigned and without self-update. It runs on macOS as a window and in a terminal. On Linux and
 > Windows the app has not run an install task yet, and Linux and Windows are previews.
 > [docs/status.md](docs/status.md) lists what has been checked and where.

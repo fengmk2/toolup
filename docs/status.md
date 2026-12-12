@@ -141,8 +141,8 @@ on the three systems (pull request 2, 2026-12-11). On Linux and Windows the term
 shows a tool's installations, the settings and the Diagnostics view. The scan of the Windows runner finds Git, the
 GitHub CLI, jq, Node.js and rustup and names no source for any of them, where the Linux scan credits rustup to its
 official script. The first scan on a Windows runner takes 13 to 15 s and later ones 1 to 2.4 s, and the `scan`
-example, a first scan, did not read the GitHub CLI's version. Nobody has looked into why. No task has run on
-Windows, and nobody has looked at the terminal app's screen on either system: tests pressed its tabs and read its
+example, a first scan, did not read the GitHub CLI's version. Nobody has looked into why. No task had run on
+Windows then, and nobody has looked at the terminal app's screen on either system: tests pressed its tabs and read its
 text.
 
 The Package workflow packages the windowed app on the three systems and opens each package once (pull request 3,
@@ -157,6 +157,11 @@ Toolup 0.1.0 is the first release (2026-12-11). Merging the release PR started t
 the app on the three systems and created a draft with five files, `SHA256SUMS` and a build attestation for each file.
 A maintainer published it. A later push that changed `app/nsh.json` but kept the version started the workflow too,
 and it packaged nothing.
+
+Toolup 0.2.0 came out on 2026-12-12, with WinGet tasks on Windows and the app's icon. The release commit went
+straight to `main`, and the push started the Release workflow, which drafted the release as it did for 0.1.0.
+The same day the catalog went to npm as `toolup-catalog` 2026.1212.51, the first version with provenance. The
+first try failed: npm refused a package whose `package.json` named no repository.
 
 The app's icon came after 0.1.0, which shows the system's generic icon. All three systems take `app/icon.png`, a
 tile with a transparent margin on the grid of macOS app icons. On macOS 27, Finder draws a bundle with that icon at the
