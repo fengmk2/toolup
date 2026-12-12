@@ -1,17 +1,17 @@
 {
   "name": "Toolup",
   "id": "com.fengmk2.toolup",
-  "version": "0.3.0",
-  "build": 4,
+  "version": "0.4.0-rc.1",
+  "build": 5,
   "icon": "icon.png",
   "dependencies": {
     "toolup-native": {
       "path": "ext/toolup-native",
-      "version": "0.3.0"
+      "version": "0.4.0-rc.1"
     }
   },
   "updater": {
-    "github": "fengmk2/toolup",
+    "url": "https://github.com/fengmk2/toolup/releases/download/v0.4.0-rc.2/latest.json",
     "publicKey": "0rtd0EOCvHtJonItVR122w9r/5ARaNS1Liq5Q748luE="
   },
   "window": {

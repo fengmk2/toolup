@@ -3,6 +3,12 @@
 Toolup's releases, newest first. Versions follow [Semantic Versioning](https://semver.org): before 1.0, a minor
 version may change what the one before it did. The Release workflow takes a version's notes from its section here.
 
+## 0.4.0-rc.1 - 2026-12-12
+
+A prerelease that rehearses self-update. It looks for an update in the release 0.4.0-rc.2, not in the latest
+release, so it never offers 0.3.0 or a later regular version. Install 0.3.0 instead. Nothing else changed since
+0.3.0.
+
 ## 0.3.0 - 2026-12-12
 
 Toolup updates itself from this version on. 0.2.0 and earlier cannot, so download 0.3.0 by hand.
