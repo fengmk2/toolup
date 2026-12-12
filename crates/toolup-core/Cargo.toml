@@ -1,6 +1,6 @@
 [package]
 name = "toolup-core"
-version = "0.4.0-rc.1"
+version = "0.4.0-rc.2"
 edition = "2024"
 description = "The catalog of developer tools, the scan of what a machine has installed, and the tasks that change it"
 license = "MIT"
