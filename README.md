@@ -202,6 +202,8 @@ with headless Chrome.
   days. The packages are not signed.
 - [release.yml](.github/workflows/release.yml) builds a release as a draft when a push to `main` changes the
   version: see Releasing below.
+- [update-rehearsal.yml](.github/workflows/update-rehearsal.yml) installs a published release on each platform,
+  lets it update itself to the next one and starts the result. Only a person starts it.
 - [workflows.yml](.github/workflows/workflows.yml) runs actionlint, with shellcheck, when a workflow file changes.
   Run `actionlint` in the repository to do the same locally.
 - [catalog-publish.yml](.github/workflows/catalog-publish.yml) publishes the catalog to npm. Only a person starts it.
@@ -210,8 +212,10 @@ with headless Chrome.
 
 [RFC 0002](rfcs/0002-release-process.md) describes the process. For now it covers the windowed app, unsigned.
 
-1. On a branch, run `scripts/version.sh 0.1.0`. It sets the version in `app/nsh.json`, `app/nsh.lock`, both
-   `Cargo.toml` and both `Cargo.lock`, and raises `build` in `app/nsh.json` by one. CI fails when these disagree.
+1. On a branch, run `scripts/version.sh 0.1.0`. It sets the version in `app/nsh.json` (with the version it
+   requires of the native module), `app/nsh.lock`, both `Cargo.toml` and both `Cargo.lock`, and raises `build` in
+   `app/nsh.json` by one. CI fails when these disagree. A version such as `0.4.0-rc.1` becomes a prerelease, which
+   neither `releases/latest` nor installed apps see.
 2. Add a `## 0.1.0 - <date>` section to [CHANGELOG.md](CHANGELOG.md). The release's notes come from it.
 3. Open a PR, and merge it when CI passes.
 4. The merge changes the version on `main`, and that starts the Release workflow. It packages the app on every

@@ -163,6 +163,12 @@ straight to `main`, and the push started the Release workflow, which drafted the
 The same day the catalog went to npm as `toolup-catalog` 2026.1212.51, the first version with provenance. The
 first try failed: npm refused a package whose `package.json` named no repository.
 
+The self-update rehearsal ran on 2026-12-12 with two prereleases. 0.4.0-rc.1 read rc.2's manifest, and the Update
+rehearsal workflow installed it on macOS, Linux x86_64 and aarch64, and Windows (installer and zip), turned on
+NSH's automatic updates, and started it. On all five, rc.1 downloaded rc.2, installed it as the app quit, and rc.2
+started. Nobody has clicked through the update prompt yet. The rehearsal also found that NSH refused to package a
+prerelease version until `nsh.json` named the version it requires of the native module.
+
 Toolup 0.3.0 came out on 2026-12-12 with self-update. The Release workflow signed `latest.json` with `UPDATE_KEY`,
 the secret of the `release` environment, which only `main` can use. Before publishing, NSH's updater crate took the
 draft the way an installed app would: given the configuration inside the 0.3.0 app, it refused a changed manifest
