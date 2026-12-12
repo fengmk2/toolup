@@ -95,7 +95,8 @@ The other fields depend on `source`:
 | `homebrew`, `winget`, `npm`, `uv` | `package` |
 | `scoop` | `package`, optional `bucket` |
 | `cargo` | `package`, optional `locked = true` |
-| `unsupported` | None. The tool has no install method on these platforms that fits the rules. `docs` points to the official instructions. |
+| `unsupported` | None. The tool runs on these platforms, but Toolup has no install method there that fits the rules. The app lists the tool among the tools to install as not supported yet, and `docs` points to the official instructions. |
+| `unavailable` | None. The tool does not run on these platforms, such as Homebrew on Windows. The app leaves it out of the tools to install. `docs` points to the official instructions. Toolup 0.2.0 and earlier do not know this source, and list the tool as needing a newer Toolup. |
 
 A package manager's recipe has no commands of its own. Toolup runs the package manager's:
 

@@ -1509,6 +1509,42 @@ test("a tool you install by hand is not offered to install, and says Toolup upda
   expect(app.shows("id:install")).toBe(false);
 });
 
+test("a tool that does not run on this platform is left out of the tools to install", async () => {
+  const homebrew: Tool = {
+    id: "homebrew",
+    name: "Homebrew",
+    description: text("A package manager.", "包管理器。"),
+    homepage: "https://brew.sh/",
+    category: "package-managers",
+    bins: ["brew"],
+    recipes: [
+      {
+        platforms: ["macos", "linux"],
+        reason: text("Its installer asks for an administrator password.", "它的安装程序要输入管理员密码。"),
+        docs: "https://brew.sh/",
+        requires: [],
+        method: { source: "script", install: null },
+      },
+      {
+        platforms: ["windows"],
+        reason: text("Homebrew does not run on Windows itself.", "Homebrew 不能直接在 Windows 上运行。"),
+        docs: "https://docs.brew.sh/Installation",
+        requires: [],
+        method: { source: "unavailable" },
+      },
+    ],
+  };
+  const windows = JSON.stringify({ ...report, platform: "windows" });
+  const app = await launch({ catalog: [...catalog, homebrew], scan: () => windows }).app;
+  // bacon and fd have no method on Windows yet, and still show; Homebrew never runs there.
+  await app.waitUntil(() => app.shows("Not installed 2"));
+  await app.press("Not installed 2");
+  expect(rows(app, "available")).toEqual([
+    "bacon Not supported yet A background code checker for Rust.",
+    "fd Not supported yet A fast alternative to find.",
+  ]);
+});
+
 test("a method the catalog took back is not offered, and says why", async () => {
   const why = text("Homebrew removed the formula.", "Homebrew 已经移除这个 formula。");
   const takenBack = catalog.map((tool) =>

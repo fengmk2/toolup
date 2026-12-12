@@ -37,8 +37,9 @@ export type Recipe = {
   /** Why the catalog took the method back: Toolup installs and updates nothing with it. */
   withdrawn?: Text2 | null;
   /**
-   * `source` is "unsupported" or "needsnewerapp" when the recipe installs nothing here. A "script"
-   * with `install` null: you install the tool by hand, and Toolup updates it.
+   * `source` is "unsupported", "unavailable" or "needsnewerapp" when the recipe installs nothing
+   * here: "unavailable" when the tool does not run here. A "script" with `install` null: you install
+   * the tool by hand, and Toolup updates it.
    */
   method: { source: string; package?: string; install?: string[][] | null };
 };

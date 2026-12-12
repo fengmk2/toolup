@@ -494,6 +494,21 @@ esac"#;
         ),
         Err(Refusal::NoRecipe)
     );
+
+    // Homebrew does not run on Windows: nothing installs it there.
+    let windows = Machine {
+        platform: Platform::Windows,
+        ..fixture.machine.clone()
+    };
+    assert_eq!(
+        plan(
+            Catalog::builtin(),
+            &windows,
+            &report,
+            &request(Action::Install, "homebrew", None),
+        ),
+        Err(Refusal::NoRecipe)
+    );
 }
 
 /// Where GitHub sends a request for Homebrew's latest release.

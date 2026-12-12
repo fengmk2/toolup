@@ -264,7 +264,7 @@ function RecipeNote(props: { recipe: Recipe | undefined; file: string | null }) 
     <View style={{ gap: 0 }}>
       {!props.recipe ? (
         <Text class="text-foreground">{t("detail.no_recipe")}</Text>
-      ) : source() === "unsupported" ? (
+      ) : source() === "unsupported" || source() === "unavailable" ? (
         <>
           <Text class="text-foreground">{t("detail.no_recipe")}</Text>
           <Text class="text-muted-foreground">{reason()}</Text>

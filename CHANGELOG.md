@@ -9,6 +9,7 @@ version may change what the one before it did. The Release workflow takes a vers
   installs it, unless you turned on automatic updates in that prompt. It installs only an update signed with the key
   of Toolup's releases. 0.2.0 and earlier cannot update themselves: download this version by hand.
 - The settings show Toolup's version and build, with a button that checks for an update.
+- On Windows the tools to install leave out Homebrew, which does not run there.
 
 ## 0.2.0 - 2026-12-12
 

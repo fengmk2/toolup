@@ -168,6 +168,8 @@ pub enum Method {
     /// No install method on these platforms without administrator rights. The tool's page links
     /// to the official documentation.
     Unsupported,
+    /// The tool does not run on these platforms. The app leaves it out of the tools to install.
+    Unavailable,
     /// The recipe uses a source or a field this version of the app does not know.
     NeedsNewerApp {
         detail: String,
@@ -186,7 +188,9 @@ impl Method {
             Method::Npm(_) => SourceKind::Npm,
             Method::Cargo(_) => SourceKind::Cargo,
             Method::Uv(_) => SourceKind::Uv,
-            Method::Unsupported | Method::NeedsNewerApp { .. } => return None,
+            Method::Unsupported | Method::Unavailable | Method::NeedsNewerApp { .. } => {
+                return None;
+            }
         })
     }
 
@@ -548,7 +552,7 @@ fn parse_recipe(mut table: toml::Table, problems: &mut Vec<String>) -> Result<Re
         "homebrew" | "winget" | "npm" | "uv" => &["package"],
         "scoop" => &["package", "bucket"],
         "cargo" => &["package", "locked"],
-        "unsupported" => &[],
+        "unsupported" | "unavailable" => &[],
         other => {
             problems.push(format!(
                 "unknown source `{other}`: the recipe needs a newer app"
@@ -590,6 +594,7 @@ fn parse_recipe(mut table: toml::Table, problems: &mut Vec<String>) -> Result<Re
             "uv" => Method::Uv(rest.try_into().map_err(message)?),
             "scoop" => Method::Scoop(rest.try_into().map_err(message)?),
             "cargo" => Method::Cargo(rest.try_into().map_err(message)?),
+            "unavailable" => Method::Unavailable,
             _ => Method::Unsupported,
         }
     };
@@ -835,7 +840,7 @@ fn check_recipe(tool: &Tool, recipe: &Recipe, problems: &mut Vec<String>) {
                 }
             }
         }
-        Method::Unsupported | Method::NeedsNewerApp { .. } => {}
+        Method::Unsupported | Method::Unavailable | Method::NeedsNewerApp { .. } => {}
         method => {
             if method
                 .package()
@@ -977,6 +982,31 @@ reason = { en = "static", zh = "静态" }
                 "2 recipes for linux: a platform has one",
                 "no recipe for windows: add one, or one with source `unsupported`"
             ]
+        );
+    }
+
+    #[test]
+    fn a_tool_that_does_not_run_on_a_platform_is_unavailable_there() {
+        let text = RIPGREP.replace(r#"source = "unsupported""#, r#"source = "unavailable""#);
+        let (catalog, problems) = parse_one("ripgrep.toml", &text);
+        assert_eq!(problems, Vec::<String>::new());
+        let tool = catalog.tool("ripgrep").unwrap();
+        assert!(matches!(
+            tool.recipe(Platform::Windows).unwrap().method,
+            Method::Unavailable
+        ));
+        assert_eq!(tool.recipe(Platform::Windows).unwrap().method.kind(), None);
+
+        // Homebrew runs on macOS and Linux, and inside WSL, never on Windows itself.
+        let homebrew = Catalog::builtin().tool("homebrew").unwrap();
+        assert!(matches!(
+            homebrew.recipe(Platform::Windows).unwrap().method,
+            Method::Unavailable
+        ));
+        let json = serde_json::to_value(homebrew.recipe(Platform::Windows).unwrap()).unwrap();
+        assert_eq!(
+            json["method"],
+            serde_json::json!({ "source": "unavailable" })
         );
     }
 

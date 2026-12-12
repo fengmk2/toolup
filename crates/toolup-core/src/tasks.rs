@@ -466,7 +466,7 @@ impl Planner<'_> {
                 vec![self.uv_tool("install", &package.package)],
             ),
             Method::Direct(recipe) => (SourceKind::Direct, vec![self.direct(recipe)?]),
-            Method::Unsupported => return Err(Refusal::NoRecipe),
+            Method::Unsupported | Method::Unavailable => return Err(Refusal::NoRecipe),
             Method::NeedsNewerApp { .. } => return Err(Refusal::NeedsNewerApp),
             method => match method.kind() {
                 Some(source) => return Err(Refusal::SourceNotReady { source }),

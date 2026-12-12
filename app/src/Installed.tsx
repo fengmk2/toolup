@@ -107,9 +107,14 @@ export function Installed() {
   const home = () => report()?.home ?? "";
   const tools = computed(() => report()?.tools ?? []);
   const others = computed(() => report()?.others ?? []);
+  // The catalog's recipe for this platform.
+  const recipeHere = (entry: Tool) => entry.recipes.find((recipe) => recipe.platforms.includes(report()!.platform));
+  // The tools not installed, without those that do not run on this platform.
   const available = computed(() => {
     const installed = new Set(tools().map((tool) => tool.id));
-    const entries = [...(scanned()?.catalog.values() ?? [])].filter((entry) => !installed.has(entry.id));
+    const entries = [...(scanned()?.catalog.values() ?? [])].filter(
+      (entry) => !installed.has(entry.id) && recipeHere(entry)?.method.source !== "unavailable",
+    );
     return entries.sort((a, b) => a.name.localeCompare(b.name));
   });
   const views = computed(() => ({
@@ -155,9 +160,9 @@ export function Installed() {
     }),
   );
   const method = (entry: Tool) => {
-    const recipe = entry.recipes.find((recipe) => recipe.platforms.includes(report()!.platform));
+    const recipe = recipeHere(entry);
     const source = recipe?.method.source;
-    if (!source || source === "unsupported") return t("available.unsupported");
+    if (!source || source === "unsupported" || source === "unavailable") return t("available.unsupported");
     if (recipe.withdrawn) return t("available.withdrawn");
     if (byHand(recipe)) return t("available.by_hand");
     return source === "needsnewerapp" ? t("available.newer_app") : t(`source.${source as Source}`);

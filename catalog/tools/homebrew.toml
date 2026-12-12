@@ -27,7 +27,7 @@ zh = "Homebrew 的安装程序要输入管理员密码，任务没法代你输�
 
 [[recipe]]
 platforms = ["windows"]
-source = "unsupported"
+source = "unavailable"
 docs = "https://docs.brew.sh/Installation"
 
 [recipe.reason]
