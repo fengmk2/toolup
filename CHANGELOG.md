@@ -3,25 +3,47 @@
 Toolup's releases, newest first. Versions follow [Semantic Versioning](https://semver.org): before 1.0, a minor
 version may change what the one before it did. The Release workflow takes a version's notes from its section here.
 
-## Unreleased
+## 0.2.0 - 2026-12-12
 
-- The catalog has Homebrew. You install it with the command on brew.sh, and Toolup checks for its releases and
-  updates it with `brew update`. On a Mac without it, bat, fd, the GitHub CLI, jq and ripgrep ask for Homebrew
-  first. 0.1.0 offered them and ran a `brew install` that failed.
+The windowed app again, unsigned and without self-update. 0.1.0 cannot update itself, so download 0.2.0 by hand.
+
 - Windows: the app installs, updates and uninstalls bat, fd, the GitHub CLI, Git, jq and ripgrep through WinGet. An
   install asks WinGet for the installer for the current user, which needs no administrator rights. The scan finds
   what WinGet installed, and the update check asks WinGet which packages have a newer version. When App Installer,
   which brings WinGet, is not registered for your account, the app gives Microsoft's command that registers it.
+- Windows: the app opens no console window for the commands it runs. 0.1.0 opened one for each tool the scan
+  ran when the app started, and one for each command of a task.
 - Git installs through Homebrew on macOS, the first method on Git's download page, and through WinGet on Windows.
   On Linux the app points to the distribution's package manager, which needs root.
-- A tool's page links to its file in the catalog on GitHub, to read the recipe and the update check it follows.
-- The app has an icon: a shell prompt turned up, in the app's yellow. 0.1.0 shows the system's generic icon.
-- A failed task has a "Copy for an agent" button. It copies a report to paste to a coding agent: the commands, the
-  end of their output, the machine, the settings and the installations the scan found, without logins or tokens.
-- The catalog has Vite+ (`vp`), installed with its install script. The scan takes `vp` for the tool, and the
-  `node` and `pnpm` beside it for Vite+'s shims.
+- The catalog has Homebrew. You install it with the command on brew.sh, and Toolup checks for its releases and
+  updates it with `brew update`. On a Mac without it, bat, fd, the GitHub CLI, jq and ripgrep ask for Homebrew
+  first. 0.1.0 offered them and ran a `brew install` that failed.
 - A tool from a Homebrew formula that wraps an npm package, such as `brew install gemini-cli`, is Homebrew's: the
   app updates it with `brew upgrade`. 0.1.0 listed it twice and updated it with npm inside Homebrew's directory.
+- The catalog has Vite+ (`vp`), installed with its install script. The scan takes `vp` for the tool, and the
+  `node` and `pnpm` beside it for Vite+'s shims.
+- A failed task has a "Copy for an agent" button. It copies a report to paste to a coding agent: the commands, the
+  end of their output, the machine, the settings and the installations the scan found, without logins or tokens.
+- A tool's page links to its file in the catalog on GitHub, to read the recipe and the update check it follows.
+- The app has an icon: a shell prompt turned up, in the app's yellow. 0.1.0 shows the system's generic icon.
+
+Packages:
+
+- macOS: one universal app for Apple silicon and Intel.
+- Linux: x86_64 and aarch64. The app needs GTK 4.14 or newer: Ubuntu 24.04, Debian 13, Fedora 40 or later.
+- Windows: x86_64, as a zip and as an installer that needs no administrator rights.
+
+Linux and Windows are still previews. The app has not run an install, an update or a removal on them. On Windows,
+CI's core tests install, update and uninstall jq through WinGet, on a GitHub runner that runs as an administrator.
+
+Nothing is signed:
+
+- macOS stops the app the first time you open it after a download in a browser. Open System Settings, Privacy &
+  Security, and click "Open Anyway", or run `xattr -dr com.apple.quarantine /Applications/Toolup.app`.
+- Windows SmartScreen stops the installer and the app. Click "More info", then "Run anyway".
+
+`SHA256SUMS` holds each file's SHA-256. `gh attestation verify <file> --repo fengmk2/toolup` checks that a file was
+built by this repository's Release workflow.
 
 ## 0.1.0 - 2026-12-11
 
