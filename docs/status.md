@@ -163,6 +163,13 @@ straight to `main`, and the push started the Release workflow, which drafted the
 The same day the catalog went to npm as `toolup-catalog` 2026.1212.51, the first version with provenance. The
 first try failed: npm refused a package whose `package.json` named no repository.
 
+0.4.0-rc.3, a prerelease on 2026-12-12, is the first release with the terminal app: `toolup-tui-<version>-<system>-<arch>.tar.gz`
+for macOS (aarch64, x86_64) and Linux (x86_64, aarch64, linked against glibc 2.17). Publishing it started the new
+After publishing workflow, which wrote the Homebrew formula and cask, installed both through Homebrew on macOS and
+Linux, and started what Homebrew installed. Every install passed, and the cask's app had no quarantine attribute. The
+tap's files reach `main` with 0.4.0, the first regular release after the prereleases. The terminal app does not update
+itself, and Windows has no terminal package yet.
+
 The self-update rehearsal ran on 2026-12-12 with two prereleases. 0.4.0-rc.1 read rc.2's manifest, and the Update
 rehearsal workflow installed it on macOS, Linux x86_64 and aarch64, and Windows (installer and zip), turned on
 NSH's automatic updates, and started it. On all five, rc.1 downloaded rc.2, installed it as the app quit, and rc.2
