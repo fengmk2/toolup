@@ -1,8 +1,12 @@
 #!/bin/sh
-# Toolup's version. Six places hold it, and a release keeps them equal:
+# Toolup's version. Seven places hold it, and a release keeps them equal:
 #
 #   app/nsh.json                       "version", next to "build", the number NSH compares to
-#                                      tell a newer package from an older one
+#                                      tell a newer package from an older one, and the version
+#                                      its "dependencies" require of toolup-native: NSH matches
+#                                      the module's version against it, and a requirement
+#                                      without a pre-release (or none, which is "*") accepts no
+#                                      version such as 0.4.0-rc.1
 #   app/nsh.lock                       the entry of the app's Rust module
 #   crates/toolup-core/Cargo.toml      and its entries in Cargo.lock and
 #   app/ext/toolup-native/Cargo.toml   app/ext/toolup-native/Cargo.lock
@@ -24,6 +28,7 @@ lock_version() {
 # One line per place: where, a tab, the version found there (empty when it is not found).
 versions() {
   printf 'app/nsh.json\t%s\n' "$(lf app/nsh.json | sed -n 's/^  "version": "\(.*\)",$/\1/p')"
+  printf 'app/nsh.json, toolup-native requirement\t%s\n' "$(lf app/nsh.json | awk '/"toolup-native": \{/ { found = 1 } found && /"version":/ { gsub(/[",]/, ""); print $2; exit }')"
   printf 'app/nsh.lock\t%s\n' "$(lf app/nsh.lock | awk '/"name": "toolup-native"/ { found = 1 } found && /"version":/ { gsub(/[",]/, ""); print $2; exit }')"
   for toml in crates/toolup-core/Cargo.toml app/ext/toolup-native/Cargo.toml; do
     # The first `version =` line is the [package] table's.
@@ -62,6 +67,7 @@ BUILD=$((OLD_BUILD + 1))
 export OLD NEW BUILD
 
 perl -pi -e 's/^  "version": "\Q$ENV{OLD}\E",$/  "version": "$ENV{NEW}",/; s/^  "build": \d+,$/  "build": $ENV{BUILD},/' app/nsh.json
+perl -0pi -e 's/("toolup-native": \{[^}]*"version": ")\Q$ENV{OLD}\E"/${1}$ENV{NEW}"/' app/nsh.json
 perl -0pi -e 's/("name": "toolup-native",\s*"version": ")\Q$ENV{OLD}\E"/${1}$ENV{NEW}"/' app/nsh.lock
 for toml in crates/toolup-core/Cargo.toml app/ext/toolup-native/Cargo.toml; do
   perl -pi -e '$done ||= s/^version = "\Q$ENV{OLD}\E"$/version = "$ENV{NEW}"/' "$toml"

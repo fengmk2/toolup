@@ -6,7 +6,8 @@
   "icon": "icon.png",
   "dependencies": {
     "toolup-native": {
-      "path": "ext/toolup-native"
+      "path": "ext/toolup-native",
+      "version": "0.3.0"
     }
   },
   "updater": {
