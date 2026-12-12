@@ -1436,7 +1436,7 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "toolup-core"
-version = "0.4.0-rc.3"
+version = "0.4.0"
 dependencies = [
  "flate2",
  "libc",
@@ -1455,7 +1455,7 @@ dependencies = [
 
 [[package]]
 name = "toolup-native"
-version = "0.4.0-rc.3"
+version = "0.4.0"
 dependencies = [
  "nsh-core",
  "serde_json",

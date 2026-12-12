@@ -3,6 +3,34 @@
 Toolup's releases, newest first. Versions follow [Semantic Versioning](https://semver.org): before 1.0, a minor
 version may change what the one before it did. The Release workflow takes a version's notes from its section here.
 
+## 0.4.0 - 2026-12-12
+
+The terminal app has its own packages, and Homebrew installs both apps.
+
+- Each release carries the terminal app for macOS (Apple silicon and Intel) and Linux (x86_64 and aarch64),
+  `toolup-tui-<version>-<system>-<arch>.tar.gz`. Unpack it and run `toolup`, with the `nsh` folder beside it. The
+  Linux build needs glibc 2.17 or newer, so it runs on CentOS 7 and later.
+- This repository is a Homebrew tap. Add it with `brew tap fengmk2/toolup https://github.com/fengmk2/toolup` and
+  `brew trust fengmk2/toolup`. Then `brew install toolup` installs the terminal app, and
+  `brew install --cask toolup` the desktop app on macOS.
+- The terminal app does not update itself: `brew upgrade toolup` updates it. The desktop app keeps updating itself,
+  also when it came from the cask.
+
+Packages:
+
+- macOS: one universal desktop app for Apple silicon and Intel, and the terminal app for each of them.
+- Linux: the desktop app and the terminal app for x86_64 and aarch64. The desktop app needs GTK 4.14 or newer:
+  Ubuntu 24.04, Debian 13, Fedora 40 or later.
+- Windows: the desktop app for x86_64, as a zip and as an installer that needs no administrator rights. Windows has
+  no terminal app yet.
+
+Linux and Windows are still previews: the app has not run an install, an update or a removal on them. Before this
+release, 0.4.0-rc.1 updated itself to 0.4.0-rc.2 on macOS, Linux and Windows.
+
+`SHA256SUMS` holds each file's SHA-256. `gh attestation verify <file> --repo fengmk2/toolup` checks that a file was
+built by this repository's Release workflow. `latest.json` and `latest.json.sig` are the signed manifest the desktop
+app updates from.
+
 ## 0.4.0-rc.3 - 2026-12-12
 
 A prerelease that tries the terminal app's packages and the Homebrew tap. Releases from this one on also carry the

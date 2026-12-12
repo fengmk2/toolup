@@ -3,7 +3,7 @@
   "packages": [
     {
       "name": "toolup-native",
-      "version": "0.4.0-rc.3",
+      "version": "0.4.0",
       "path": "ext/toolup-native",
       "module": "toolup-native"
     }
