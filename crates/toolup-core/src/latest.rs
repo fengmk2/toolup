@@ -24,6 +24,17 @@ use crate::{process, rules, version, winget};
 /// How long Homebrew gets to answer. It may download its formula list first.
 const BREW_LIMIT: Duration = Duration::from_secs(120);
 
+/// How many `brew` commands the check runs at once. Each one loads Ruby and Homebrew's code.
+const BREW_AT_ONCE: usize = 4;
+
+/// What a part of the check that panicked reports.
+const STOPPED: &str = "the check stopped unexpectedly";
+
+/// What a part of the check that ran in its own thread found out.
+fn joined<T>(handle: std::thread::ScopedJoinHandle<'_, Result<T, String>>) -> Result<T, String> {
+    handle.join().unwrap_or_else(|_| Err(STOPPED.to_string()))
+}
+
 /// The most a page may hold. PyPI lists every file of every release of a package.
 #[cfg(feature = "http")]
 const PAGE_LIMIT: u64 = 64 * 1024 * 1024;
@@ -316,12 +327,15 @@ fn answer(
 
 /// Fills `latest` and `outdated` for the installations Toolup can update: the ones from
 /// Homebrew, WinGet, npm, cargo and uv, the ones an official script installed, and the binaries
-/// Toolup installed itself. What it could not
-/// find out goes to `problems`. The user's rules about updates are applied again, so `outdated`
-/// with a rule means: newer, and held back.
+/// Toolup installed itself. What it could not find out goes to `problems`, such as a formula
+/// from a tap Homebrew does not trust. The user's rules about updates are applied again, so
+/// `outdated` with a rule means: newer, and held back.
 pub fn check(mut report: Report, catalog: &Catalog, machine: &Machine, web: &dyn Web) -> Report {
     let (mut has_homebrew, mut has_winget) = (false, false);
     let mut questions: Vec<Question> = Vec::new();
+    // Formulae from a tap other than homebrew/core, by name, with their full names.
+    let mut tapped: BTreeMap<String, String> = BTreeMap::new();
+    let layout = Layout::of(machine);
     for tool in &report.tools {
         for instance in &tool.instances {
             has_homebrew |= instance.source == SourceKind::Homebrew;
@@ -331,15 +345,22 @@ pub fn check(mut report: Report, catalog: &Catalog, machine: &Machine, web: &dyn
             {
                 questions.push(question);
             }
+            if instance.source == SourceKind::Homebrew
+                && let (Some(name), Some(path)) = (&instance.package, &instance.real_path)
+                && let Some(tap) = sources::homebrew_tap(&layout, path)
+                && !tap.eq_ignore_ascii_case("homebrew/core")
+            {
+                tapped.insert(name.clone(), format!("{tap}/{name}"));
+            }
         }
     }
 
-    const STOPPED: &str = "the check stopped unexpectedly";
     let settings = Settings::load(machine);
     let registries = settings.mirrors.registries();
-    let (settings, registries) = (&settings, &registries);
+    let (settings, registries, tapped) = (&settings, &registries, &tapped);
     let (homebrew, winget, answers) = std::thread::scope(|scope| {
-        let homebrew = has_homebrew.then(|| scope.spawn(|| homebrew_outdated(machine, settings)));
+        let homebrew =
+            has_homebrew.then(|| scope.spawn(|| homebrew_outdated(machine, settings, tapped)));
         let winget = has_winget.then(|| scope.spawn(|| winget::outdated(machine)));
         let asked: Vec<_> = questions
             .iter()
@@ -358,9 +379,6 @@ pub fn check(mut report: Report, catalog: &Catalog, machine: &Machine, web: &dyn
                 Some((question, answer?))
             })
             .collect();
-        let joined = |handle: std::thread::ScopedJoinHandle<'_, _>| {
-            handle.join().unwrap_or_else(|_| Err(STOPPED.to_string()))
-        };
         (homebrew.map(joined), winget.map(joined), answers)
     });
 
@@ -380,7 +398,15 @@ pub fn check(mut report: Report, catalog: &Catalog, machine: &Machine, web: &dyn
             (instance.latest, instance.outdated) = match (instance.source, answer) {
                 (SourceKind::Homebrew, _) => match (&homebrew, &instance.package) {
                     (Some(Ok(outdated)), Some(package)) => match outdated.get(package) {
-                        Some(newer) => (Some(newer.clone()), true),
+                        Some(Ok(newer)) => (Some(newer.clone()), true),
+                        Some(Err(problem)) => {
+                            let question = (SourceKind::Homebrew, package.clone());
+                            if !failed.contains(&question) {
+                                problems.push(format!("{}: {problem}", tool.name));
+                                failed.push(question);
+                            }
+                            (None, false)
+                        }
                         None => (instance.version.clone(), false),
                     },
                     _ => (None, false),
@@ -420,21 +446,75 @@ pub fn check(mut report: Report, catalog: &Catalog, machine: &Machine, web: &dyn
     report
 }
 
-/// The formulae Homebrew can upgrade, with the version it would install. A pinned formula is
-/// left out: the user told Homebrew to keep it. Homebrew may fetch its formula list first, which
-/// it does through the user's proxy and from the mirror, as an upgrade would.
+/// What Homebrew says about its formulae: the ones it can upgrade, with the version it would
+/// install, and why it could not check a formula. A formula left out has nothing newer, and a
+/// pinned one is left out: the user told Homebrew to keep it. Homebrew may fetch its formula list
+/// first, which it does through the user's proxy and from the mirror, as an upgrade would.
+///
+/// Homebrew loads a formula from a third-party tap only when the user trusts the tap, and its
+/// list leaves out the others without a word. So the check asks again, by its full name, about
+/// each formula of `tapped` (name, full name) that the list leaves out, and Homebrew answers or
+/// says why not.
 fn homebrew_outdated(
     machine: &Machine,
     settings: &Settings,
-) -> Result<BTreeMap<String, String>, String> {
+    tapped: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, Result<String, String>>, String> {
     let brew = brew(machine).ok_or("the `brew` command was not found")?;
-    let args = ["outdated", "--formula", "--json=v2"].map(String::from);
     let mut env = settings.proxy_env();
     env.extend(settings.mirrors.homebrew_env());
-    let output = process::run_with(&brew, &args, &env, BREW_LIMIT)
-        .ok_or("`brew outdated` did not answer")?;
-    let json: serde_json::Value = serde_json::from_str(&output.stdout)
-        .map_err(|_| format!("`brew outdated` printed no JSON: {}", output.stderr.trim()))?;
+    let ask = |formula: Option<&str>| {
+        let args = ["outdated", "--formula", "--json=v2"]
+            .into_iter()
+            .chain(formula);
+        let args: Vec<String> = args.map(String::from).collect();
+        process::run_with(&brew, &args, &env, BREW_LIMIT)
+            .ok_or_else(|| "`brew outdated` did not answer".to_string())
+    };
+    let mut outdated: BTreeMap<String, Result<String, String>> = listed(&ask(None)?)?
+        .into_iter()
+        .map(|(name, newer)| (name, Ok(newer)))
+        .collect();
+
+    let unlisted: Vec<(&String, &String)> = tapped
+        .iter()
+        .filter(|(name, _)| !outdated.contains_key(*name))
+        .collect();
+    let ask = &ask;
+    for batch in unlisted.chunks(BREW_AT_ONCE) {
+        let answers: Vec<Result<Option<String>, String>> = std::thread::scope(|scope| {
+            // One formula a call: Homebrew stops at the first one it refuses.
+            let asked: Vec<_> = batch
+                .iter()
+                .map(|(name, full_name)| {
+                    scope.spawn(move || {
+                        let output = ask(Some(full_name.as_str()))?;
+                        match listed(&output) {
+                            Ok(mut listed) => Ok(listed.remove(*name)),
+                            Err(problem) => Err(said(&output.stderr).unwrap_or(problem)),
+                        }
+                    })
+                })
+                .collect();
+            asked.into_iter().map(joined).collect()
+        });
+        for ((name, _), answer) in batch.iter().zip(answers) {
+            if let Some(answer) = answer.transpose() {
+                outdated.insert(name.to_string(), answer);
+            }
+        }
+    }
+    Ok(outdated)
+}
+
+/// The formulae a `brew outdated --formula --json=v2` answer lists, by the name of their Cellar
+/// directory, with the version Homebrew would install. A pinned formula is left out.
+fn listed(output: &process::Output) -> Result<BTreeMap<String, String>, String> {
+    let json: serde_json::Value =
+        serde_json::from_str(&output.stdout).map_err(|_| match output.stderr.trim() {
+            "" => "`brew outdated` printed no JSON".to_string(),
+            stderr => format!("`brew outdated` printed no JSON: {stderr}"),
+        })?;
     let formulae = json["formulae"]
         .as_array()
         .ok_or("`brew outdated` listed no formulae")?;
@@ -448,6 +528,19 @@ fn homebrew_outdated(
             Some((name.to_string(), sources::keg_version(newer)))
         })
         .collect())
+}
+
+/// What Homebrew printed on stderr, on one line and without its `Error: ` mark. `None` when it
+/// printed nothing there.
+fn said(stderr: &str) -> Option<String> {
+    let lines: Vec<&str> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let said = lines.join(" ");
+    let said = said.strip_prefix("Error: ").unwrap_or(&said);
+    (!said.is_empty()).then(|| said.to_string())
 }
 
 /// Homebrew's command: the one on PATH, else the one beside a Cellar.

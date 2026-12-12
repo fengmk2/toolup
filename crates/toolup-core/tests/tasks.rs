@@ -26,7 +26,16 @@ const BREW: &str = r#"prefix="${0%/bin/brew}"
 echo "$*" >> "$prefix/calls"
 case "$1 $2" in
   "outdated --formula")
-    cat "$prefix/outdated.json" || exit 1 ;;
+    if [ -z "$4" ]; then
+      cat "$prefix/outdated.json" || exit 1
+    elif grep -qx "${4%/*}" "$prefix/trusted" 2>/dev/null; then
+      echo '{"formulae": [], "casks": []}'
+    else
+      # Homebrew 7 loads a formula from another tap only when the user trusts the tap.
+      echo "Error: Refusing to load formula $4 from untrusted tap ${4%/*}." >&2
+      echo "Run \`brew trust --formula $4\` or \`brew trust ${4%/*}\` to trust it." >&2
+      exit 1
+    fi ;;
   "install fd")
     echo "==> Fetching fd"
     printf '\033[1;32m==>\033[0m Pouring fd--10.3.0.arm64_tahoe.bottle.tar.gz\r\n'
@@ -666,6 +675,75 @@ fn the_update_check_says_what_it_could_not_find_out() {
     assert_eq!(
         checked(&report, "uv")[0],
         (SourceKind::Script, Some("0.9.9"), None, false)
+    );
+}
+
+/// A formula from `tap`, with its executables linked into `bin`. Homebrew names the tap in the
+/// keg's receipt.
+fn formula_from(brew: &Path, tap: &str, name: &str, keg: &str, bins: &[&str]) {
+    formula(brew, name, keg, bins, true);
+    write(
+        &brew
+            .join("Cellar")
+            .join(name)
+            .join(keg)
+            .join("INSTALL_RECEIPT.json"),
+        &format!(r#"{{"installed_on_request": true, "source": {{"tap": "{tap}"}}}}"#),
+    );
+}
+
+#[test]
+fn the_update_check_says_when_homebrew_does_not_trust_a_formulas_tap() {
+    // Homebrew 7 loads a formula from another tap only when the user trusts the tap.
+    // `brew outdated` leaves out the others without a word, as it leaves out a formula with no
+    // newer version.
+    let fixture = fixture(|_, brew| {
+        formula_from(brew, "homebrew/core", "jq", "1.8.2", &["jq"]);
+        formula_from(brew, "friend/tools", "fd", "10.3.0", &["fd"]);
+        formula_from(brew, "someone/tools", "ripgrep", "15.1.0", &["rg"]);
+    });
+    write(&fixture.brew.join("trusted"), "friend/tools\n");
+    write(
+        &fixture.brew.join("outdated.json"),
+        r#"{"formulae": [], "casks": []}"#,
+    );
+    let report = latest::check(
+        fixture.scan(),
+        Catalog::builtin(),
+        &fixture.machine,
+        &Pages(&[HOMEBREW_RELEASE]),
+    );
+
+    use SourceKind::Homebrew;
+    assert_eq!(
+        checked(&report, "jq"),
+        [(Homebrew, Some("1.8.2"), Some("1.8.2"), false)]
+    );
+    assert_eq!(
+        checked(&report, "fd"),
+        [(Homebrew, Some("10.3.0"), Some("10.3.0"), false)]
+    );
+    // Homebrew did not say whether ripgrep has a newer version, and the report says why.
+    assert_eq!(
+        checked(&report, "ripgrep"),
+        [(Homebrew, Some("15.1.0"), None, false)]
+    );
+    assert_eq!(report.problems.len(), 1, "{:?}", report.problems);
+    let problem = &report.problems[0];
+    assert!(problem.starts_with("ripgrep: "), "{problem}");
+    assert!(problem.contains("untrusted tap someone/tools"), "{problem}");
+    assert!(problem.contains("`brew trust someone/tools`"), "{problem}");
+
+    // A formula from homebrew/core needs no second question.
+    let mut calls = fixture.calls(&fixture.brew);
+    assert_eq!(calls.remove(0), "outdated --formula --json=v2");
+    calls.sort();
+    assert_eq!(
+        calls,
+        [
+            "outdated --formula --json=v2 friend/tools/fd",
+            "outdated --formula --json=v2 someone/tools/ripgrep"
+        ]
     );
 }
 

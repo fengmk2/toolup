@@ -14,6 +14,9 @@ The app runs on macOS as a window and in a terminal.
   on. For a tool an official script installed, the catalog names the page that publishes the latest version.
   Homebrew itself is one: you install it by hand, Toolup compares it with its latest GitHub release and updates it
   with `brew update`. A checkout past a release (`7.0.21-6-gd0bf59d`) counts as newer than that release.
+  Homebrew 7 checks a formula from a third-party tap only when you trust the tap, and leaves the others out of
+  `brew outdated` without a word. Toolup asks Homebrew again about each formula of such a tap by its full name, and
+  shows Homebrew's refusal with the `brew trust` command instead of calling the formula up to date.
 - It installs, updates and uninstalls through Homebrew, npm, cargo, uv and official install scripts. Before a task
   starts, the app shows every command the task runs and every path it deletes. Tasks of one source run one at a
   time, and a running task can be cancelled.

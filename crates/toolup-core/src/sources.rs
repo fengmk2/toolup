@@ -122,6 +122,21 @@ fn homebrew(layout: &Layout) -> Vec<Package> {
     packages
 }
 
+/// The tap a formula came from, as the receipt of the keg that holds `path` names it:
+/// `homebrew/core`, or `owner/repo` for a third-party tap. `None` when `path` is in no keg, or
+/// when the receipt names no tap, as for an old or a local install.
+pub fn homebrew_tap(layout: &Layout, path: &Path) -> Option<String> {
+    layout.cellars.iter().find_map(|cellar| {
+        // Cellar/<formula>/<version>/...
+        let mut parts = path.strip_prefix(cellar).ok()?.components();
+        let keg = cellar.join(parts.next()?).join(parts.next()?);
+        let receipt = std::fs::read_to_string(keg.join("INSTALL_RECEIPT.json")).ok()?;
+        let receipt: serde_json::Value = serde_json::from_str(&receipt).ok()?;
+        let tap = receipt["source"]["tap"].as_str()?;
+        (!tap.is_empty()).then(|| tap.to_string())
+    })
+}
+
 /// A keg's directory name without Homebrew's revision: `0.9.8_1` is version `0.9.8`.
 pub fn keg_version(keg: &str) -> String {
     match keg.rsplit_once('_') {

@@ -3,6 +3,11 @@
 Toolup's releases, newest first. Versions follow [Semantic Versioning](https://semver.org): before 1.0, a minor
 version may change what the one before it did. The Release workflow takes a version's notes from its section here.
 
+## Unreleased
+
+- The update check says when Homebrew does not trust the tap a formula came from, and shows the `brew trust`
+  command to run. Homebrew 7 leaves such a formula out of `brew outdated`, and Toolup used to call it up to date.
+
 ## 0.4.0 - 2026-12-12
 
 The terminal app has its own packages, and Homebrew installs both apps.
