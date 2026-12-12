@@ -163,6 +163,15 @@ straight to `main`, and the push started the Release workflow, which drafted the
 The same day the catalog went to npm as `toolup-catalog` 2026.1212.51, the first version with provenance. The
 first try failed: npm refused a package whose `package.json` named no repository.
 
+Self-update came after 0.2.0 (2026-12-12). `nsh.json` names the repository and the public key, the app checks at
+start and once a day, and the settings show its version with a button that checks by hand. On an Apple silicon Mac
+a 0.2.0 build pointed at a local server with a test key asked for the manifest and its signature at start, and NSH's
+updater crate, given that build's configuration, refused a changed manifest and an unsigned one, took the signed
+0.2.1, checked the archive's SHA-256 and installed it. It refused the `ditto` zip that people download, whose
+unpacked bundle fails `codesign --verify`, so the release signs NSH's own `.tar.gz` update archives. Nobody has
+seen the update prompt, the Release workflow has not signed a manifest yet, and no update has run on Linux or
+Windows.
+
 The app's icon came after 0.1.0, which shows the system's generic icon. All three systems take `app/icon.png`, a
 tile with a transparent margin on the grid of macOS app icons. On macOS 27, Finder draws a bundle with that icon at the
 size of the system's own apps, with no gray tile, and the Dock of `nsh run` matches them. macOS 26 is not checked.

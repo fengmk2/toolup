@@ -574,6 +574,21 @@ settings:
   file:
     en: "These settings are in %{file}."
     zh: "这些设置保存在 %{file}。"
+  app:
+    en: Toolup
+    zh: Toolup
+  app_version:
+    en: "Version %{version}, build %{build}"
+    zh: "版本 %{version}，构建 %{build}"
+  app_update_check:
+    en: Check for updates
+    zh: 检查更新
+  app_update_why:
+    en: "Toolup looks for a new version at start and once a day, and installs only an update signed with the key of its releases."
+    zh: "Toolup 在启动时和每天检查一次新版本，只安装用发布密钥签过名的更新。"
+  app_development:
+    en: "A development build, which does not update itself."
+    zh: "开发版本，不会自动更新。"
 mirrors:
   question:
     en: Install from mirrors in China?

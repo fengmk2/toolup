@@ -7,6 +7,7 @@ import { t } from "nsh/i18n";
 import { configure, lookForCatalog, onLook, preferences, setPath } from "./core";
 import type { CatalogStatus, Mirror, Mirrors, Preferences } from "./core";
 import { mark } from "./Check";
+import { appVersion, checkForUpdate, updatesItself } from "./selfUpdate";
 import { buttonClass, inputClass, mono, short, when } from "./text";
 
 const terminal = platform.idiom === "terminal";
@@ -241,6 +242,29 @@ export function Settings(props: { home: string; onChanged: () => void }) {
               muted(t("settings.path_unknown"))
             )}
             {pathFailure() ? <Text class="text-destructive" style={{ userSelect: "text" }}>{pathFailure()!}</Text> : null}
+          </View>
+
+          <View class="border-border" style={{ ...part, gap: terminal ? 0 : 6 }} testID="app-version">
+            {heading(t("settings.app"))}
+            {appVersion() ? (
+              <View style={{ gap: terminal ? 0 : 6 }}>
+                <Text class="text-foreground" style={{ userSelect: "text" }}>
+                  {t("settings.app_version", { version: appVersion()!.version, build: String(appVersion()!.build ?? "") })}
+                </Text>
+                {updatesItself() ? (
+                  <View style={{ gap: terminal ? 0 : 6 }}>
+                    <View style={{ flexDirection: "row" }}>
+                      <Button onPress={checkForUpdate} class={buttonClass} testID="app-update-check">
+                        <Text class="text-foreground">{t("settings.app_update_check")}</Text>
+                      </Button>
+                    </View>
+                    {muted(t("settings.app_update_why"))}
+                  </View>
+                ) : null}
+              </View>
+            ) : (
+              muted(t("settings.app_development"))
+            )}
           </View>
 
           <Text class="text-muted-foreground border-border" style={{ ...part, userSelect: "text" }}>

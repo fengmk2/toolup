@@ -5,10 +5,15 @@ name: Release
 # started by hand, on the Actions page with "Run workflow" or with
 # `gh workflow run release.yml -f version=0.1.0`, builds the draft again after a failed run.
 # It checks the version, packages the windowed app with the Package workflow, and puts the
-# files, their SHA-256 sums and the CHANGELOG section on a draft release. Nobody else sees the
-# draft. A maintainer reads it and publishes it by hand, and that creates the tag.
+# files, their SHA-256 sums, the update manifest and the CHANGELOG section on a draft release.
+# Nobody else sees the draft. A maintainer reads it and publishes it by hand, and that creates
+# the tag.
 #
-# The files are not signed: the macOS app has an ad hoc signature, and nothing signs the
+# The installed apps update themselves from `latest.json` of the latest release, signed with
+# the secret key of the `release` environment (`UPDATE_KEY`, from `nsh keygen`). An app takes
+# only a manifest signed with the key whose public half its nsh.json holds.
+#
+# The packages are not signed: the macOS app has an ad hoc signature, and nothing signs the
 # Windows ones. GitHub attests where each file was built: `gh attestation verify <file>
 # --repo fengmk2/toolup` checks one.
 
@@ -105,6 +110,8 @@ jobs:
     needs: [check, package]
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # The secret key that signs the update manifest. The environment takes main alone.
+    environment: release
     permissions:
       # The draft release and its files.
       contents: write
@@ -130,16 +137,13 @@ jobs:
             "Toolup-$VERSION-linux-aarch64.tar.gz" \
             "Toolup-$VERSION-windows-x86_64.zip" \
             "Toolup-$VERSION-windows-x86_64-setup.exe"; do
-            found=$(find artifacts -type f -name "$file")
+            found=$(find artifacts -type f -name "$file" -not -path '*/update/*')
             if [ "$(printf '%s\n' "$found" | grep -c .)" -ne 1 ]; then
               echo "::error::Expected one $file in the packages, found: ${found:-none}"
               exit 1
             fi
             cp "$found" dist/
           done
-          (cd dist && sha256sum -- * > SHA256SUMS)
-          ls -l dist
-          cat dist/SHA256SUMS
 
       - name: Notes from CHANGELOG.md
         run: |
@@ -149,6 +153,84 @@ jobs:
             inside { print }
           ' CHANGELOG.md > notes.md
           cat notes.md
+
+      - name: Install NSH
+        env:
+          # The NSH of package.yml, which packaged the apps that read the manifest.
+          NSH_VERSION: v0.9.0
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # Beside each package, nsh package wrote the archive an installed app updates itself from
+      # (Package's dist/update). The app asks for the one of its `<os>-<arch>`: a Mac asks for
+      # `macos-aarch64` or `macos-x86_64`, and NSH 0.9.0 does not take `universal` for both, so
+      # the universal build's archive goes on the release under both names. A Linux or Windows
+      # archive may carry the name of the package itself: then the two have to be the same file.
+      - name: Collect the update archives
+        run: |
+          mkdir updates
+          find artifacts -type f -path '*/update/*' -name "Toolup-$VERSION-*" -exec cp {} updates/ \;
+          mac=$(find updates -name "Toolup-$VERSION-macos-*")
+          if [ "$(printf '%s\n' "$mac" | grep -c .)" -ne 1 ]; then
+            echo "::error::Expected one macOS update archive, found: ${mac:-none}"
+            exit 1
+          fi
+          rest=${mac#updates/Toolup-"$VERSION"-macos-}
+          for arch in aarch64 x86_64; do
+            target="updates/Toolup-$VERSION-macos-$arch.${rest#*.}"
+            [ "$mac" = "$target" ] || cp "$mac" "$target"
+          done
+          case "$mac" in
+            updates/Toolup-"$VERSION"-macos-aarch64.* | updates/Toolup-"$VERSION"-macos-x86_64.*) ;;
+            *) rm "$mac" ;;
+          esac
+          for platform in macos-aarch64 macos-x86_64 linux-x86_64 linux-aarch64 windows-x86_64; do
+            found=$(find updates -name "Toolup-$VERSION-$platform.*")
+            if [ "$(printf '%s\n' "$found" | grep -c .)" -ne 1 ]; then
+              echo "::error::Expected one update archive for $platform, found: ${found:-none}"
+              exit 1
+            fi
+          done
+          for file in updates/*; do
+            name=$(basename "$file")
+            if [ -e "dist/$name" ]; then
+              if ! cmp -s "$file" "dist/$name"; then
+                echo "::error::The update archive $name differs from the package of that name"
+                exit 1
+              fi
+            else
+              cp "$file" dist/
+            fi
+          done
+          ls -l updates
+
+      # `nsh update-manifest` refuses a key that is not the one of nsh.json's updater.publicKey.
+      - name: Sign the update manifest
+        env:
+          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
+        run: |
+          if [ -z "$UPDATE_KEY" ]; then
+            echo "::error::The release environment has no UPDATE_KEY, the secret key that signs latest.json"
+            exit 1
+          fi
+          key="$RUNNER_TEMP/update.secret"
+          (umask 077 && printf '%s\n' "$UPDATE_KEY" > "$key")
+          nsh update-manifest \
+            --entry app \
+            --key "$key" \
+            --notes notes.md \
+            --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION" \
+            --out dist \
+            updates/*
+          rm -f "$key"
+          cat dist/latest.json
+
+      - name: SHA-256 sums
+        run: |
+          (cd dist && sha256sum -- * > SHA256SUMS)
+          ls -l dist
+          cat dist/SHA256SUMS
 
       - uses: actions/attest-build-provenance@v4
         with:

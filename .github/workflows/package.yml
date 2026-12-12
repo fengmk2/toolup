@@ -175,7 +175,8 @@ jobs:
         env:
           PLATFORM: ${{ matrix.platform }}
         run: |
-          base="Toolup-$(../scripts/version.sh)-$PLATFORM"
+          version=$(../scripts/version.sh)
+          base="Toolup-$version-$PLATFORM"
           mkdir -p dist
           case "$RUNNER_OS" in
             # An upload loses the bundle's links and modes: ditto keeps them.
@@ -187,6 +188,18 @@ jobs:
               ;;
           esac
           ls -l dist
+
+          # With an "updater" in nsh.json, nsh package also writes the archive an installed app
+          # updates itself from. On macOS it is a .tar.gz: the app refuses the ditto zip, whose
+          # unpacked bundle fails `codesign --verify` (a sealed resource is missing).
+          mkdir -p dist/update
+          found=$(find out -maxdepth 1 -type f -name "Toolup-$version-*")
+          if [ -z "$found" ]; then
+            echo "::error::nsh package wrote no update archive in out/"
+            exit 1
+          fi
+          printf '%s\n' "$found" | while IFS= read -r file; do cp "$file" dist/update/; done
+          ls -l dist/update
 
       - name: Start it (macOS)
         if: runner.os == 'macOS'

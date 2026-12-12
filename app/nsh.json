@@ -9,6 +9,10 @@
       "path": "ext/toolup-native"
     }
   },
+  "updater": {
+    "github": "fengmk2/toolup",
+    "publicKey": "0rtd0EOCvHtJonItVR122w9r/5ARaNS1Liq5Q748luE="
+  },
   "window": {
     "defaultSize": { "width": 1200, "height": 800 }
   },

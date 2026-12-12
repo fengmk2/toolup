@@ -3,6 +3,13 @@
 Toolup's releases, newest first. Versions follow [Semantic Versioning](https://semver.org): before 1.0, a minor
 version may change what the one before it did. The Release workflow takes a version's notes from its section here.
 
+## Unreleased
+
+- Toolup updates itself. It looks for a new version at start and once a day, shows what changed, and asks before it
+  installs it, unless you turned on automatic updates in that prompt. It installs only an update signed with the key
+  of Toolup's releases. 0.2.0 and earlier cannot update themselves: download this version by hand.
+- The settings show Toolup's version and build, with a button that checks for an update.
+
 ## 0.2.0 - 2026-12-12
 
 The windowed app again, without self-update. 0.1.0 cannot update itself, so download 0.2.0 by hand.

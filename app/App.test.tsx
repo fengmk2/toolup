@@ -1335,6 +1335,15 @@ test("a build that asks no registry works with its own catalog, and says so", as
   expect(app.shows("id:catalog-check")).toBe(false);
 });
 
+test("a development build says so in the settings, and offers no update check", async () => {
+  const app = await launch().app;
+  await app.press("Settings");
+  await app.waitUntil(() => app.shows("id:app-version"));
+  // A test runs the app as `nsh run` does: NSH gives it no version, and it never updates itself.
+  expect(app.texts()).toContain("A development build, which does not update itself.");
+  expect(app.shows("id:app-update-check")).toBe(false);
+});
+
 test("a start takes a newer catalog, and the app scans again with it", async () => {
   // The newer catalog adds a tool, and has one file in the format of a later app.
   const newer: Newer = { version: NEWER, tools: [...catalog, homebrew("hyperfine", "hyperfine", "A command-line benchmarking tool.")], unread: ["ripgrep.toml"] };

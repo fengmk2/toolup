@@ -259,22 +259,23 @@ Downloads from GitHub are slow in mainland China, and 0.3.0 does not address tha
 
 A version can only update itself with the abilities it shipped with. 0.1.0 and 0.2.0 have none, so their users download 0.3.0 by hand, and everything in this section goes into 0.3.0.
 
-**Configuration.** Add to `app/nsh.json`:
+**Configuration.** `app/nsh.json` has, since 2026-12-12:
 
 ```json
 "updater": {
-  "github": "<owner>/toolup",
-  "publicKey": "…",
-  "channels": {
-    "tui": "https://github.com/<owner>/toolup/releases/latest/download/latest-tui.json",
-    "tui-musl": "https://github.com/<owner>/toolup/releases/latest/download/latest-tui-musl.json"
-  }
+  "github": "fengmk2/toolup",
+  "publicKey": "0rtd0EOCvHtJonItVR122w9r/5ARaNS1Liq5Q748luE="
 }
 ```
 
-The windowed app reads the default `latest.json`. The terminal app's code picks `tui` or `tui-musl` depending on whether it is a musl build. In NSH, only code can pick a manifest name; an address inside a manifest cannot, which suits us. Implementation has to check whether `github` and `channels` can coexist; if they cannot, all three manifests go into `channels`.
+`nsh keygen` made the key pair. The secret half is the secret `UPDATE_KEY` of the environment `release`, which takes `main` alone, and a copy the maintainer keeps offline. NSH refuses a manifest that is not signed once `publicKey` is set, and requires the key for `url` and `channels`. The terminal app's manifests (`channels` named `tui` and `tui-musl`, which code picks by name) wait for its packages.
 
-**When to check.** At startup and once a day, together with the catalog check. The settings page shows the app's own version, the time of the last check and a "Check for updates" button.
+**When to check.** The windowed app checks at startup and once a day, with NSH's `promptForUpdate` in its quiet form: it shows a prompt only for a version the user did not skip. The settings page shows the app's version and build and a "Check for updates" button, whose check reports every outcome. A development run (`nsh run`, `nsh test`) has no version and checks nothing.
+
+**The manifest.** With an `updater`, `nsh package` writes beside each package the archive an installed app updates from, named `Toolup-<version>-<os>-<arch>`. `package.yml` keeps it in `dist/update`. `release.yml` signs `latest.json` over these archives with `nsh update-manifest --base-url https://github.com/fengmk2/toolup/releases/download/v<version>`, and uploads the archives, the manifest and its signature with the packages. Two things decided the details, both seen on 2026-12-12 with NSH 0.9.0 on an Apple silicon Mac:
+
+- The app takes the archive of its `<os>-<arch>`, `macos-aarch64` or `macos-x86_64`, and NSH 0.9.0 has no key for a universal build. The universal build's archive goes on the release under both names.
+- The updater refuses the `ditto` zip that people download: unpacked by the updater, the bundle fails `codesign --verify` ("a sealed resource is missing or invalid"). NSH's own `.tar.gz` installs, and `codesign` accepts the result.
 
 **How to update.** When a new version exists, NSH's update prompt asks the user. Once they agree, the app downloads it, checks the signature and the SHA-256, and replaces itself:
 
@@ -288,6 +289,8 @@ The windowed app reads the default `latest.json`. The terminal app's code picks 
 | A location the user cannot write to | No replacement; the app links to the download page. NSH handles this case itself |
 
 The executable's path tells the install method: under Homebrew's `Cellar/` means the formula, and under `scoop\apps\` means Scoop.
+
+**Checked on 2026-12-12.** On an Apple silicon Mac, a 0.2.0 build pointed at a local server with a test key asked for `latest.json` and `latest.json.sig` at start. NSH's updater crate, given that build's configuration, refused the manifest when a byte changed after signing and when the signature was missing, took 0.2.1 from the signed one, checked the archive's SHA-256 and installed it over the 0.2.0 build. Nobody has seen the prompt yet, and no update has run on Linux or Windows.
 
 **To verify.** NSH 0.9.0's terminal host compiles in the update code (`nsh-tui-host` enables the `dev` feature of `nsh-platform-tui`, which includes `updater`), but we have never used the update prompt in a terminal. Before shipping 0.3.0, run one real update; "Before the first release" describes how.
 
@@ -307,11 +310,11 @@ The executable's path tells the install method: under Homebrew's `Cellar/` means
 
 1. Settle what the summary leaves open.
 2. ~~Before making the repository public, scan the commit history with a tool such as gitleaks.~~ Scanned and made public on 2026-12-11. Every commit's author name and email are now visible.
-3. ~~Replace the app id~~ (now `com.fengmk2.toolup`), ~~add an app icon~~ (`app/icon.svg`), and show the version on the settings page.
+3. ~~Replace the app id~~ (now `com.fengmk2.toolup`), ~~add an app icon~~ (`app/icon.svg`), ~~and show the version on the settings page~~.
 4. ~~Implement WinGet in the core.~~ 0.2.0 has it, and CI installs, updates and uninstalls jq through WinGet. Run real tasks through each source on Linux and Windows runners.
 5. ~~Package the windowed app for all three platforms in CI, start it once and take a screenshot.~~ [package.yml](../.github/workflows/package.yml) does it, and `release.yml` calls it. Signing comes with item 1's decisions.
 6. ~~A version script, a CI check and `CHANGELOG.md`.~~ Added in PR 3.
-7. Generate the update manifest key and wire up self-update in the windowed app and the terminal app.
+7. ~~Generate the update manifest key and wire up self-update in the windowed app~~ (2026-12-12), and in the terminal app.
 8. Write `release.yml` (PR 3 added an unsigned, windowed-only version, started by merging a release PR), `release-published.yml`, `install.sh` and `install.ps1`, and move the prototype's Linux packaging scripts into their permanent place. Set up the environment `release` and its secrets.
 9. Rehearse with two prereleases first: `0.3.0-rc.1` and `0.3.0-rc.2`. A prerelease never becomes `latest`, so neither the install scripts nor installed apps can see it. When packaging rc.1, point its three manifest addresses at rc.2's fixed address (`releases/download/v0.3.0-rc.2/…`), install rc.1 on each platform, and see whether it updates to rc.2. Release 0.3.0 once the rehearsal passes.
 

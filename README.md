@@ -83,8 +83,9 @@ and click "Open Anyway", or run `xattr -dr com.apple.quarantine /Applications/To
 the installer: click "More info", then "Run anyway". `SHA256SUMS` in the release holds each file's SHA-256, and
 `gh attestation verify <file> --repo fengmk2/toolup` checks that the Release workflow built a file.
 
-The app does not update itself yet: download a new release the same way. The terminal app has no release; build it
-from source.
+0.2.0 and earlier do not update themselves: download a new release the same way. Later versions look for one at start
+and once a day, and install only an update signed with the key of Toolup's releases. The terminal app has no
+release; build it from source.
 
 ## Build from source
 
@@ -215,7 +216,9 @@ with headless Chrome.
 3. Open a PR, and merge it when CI passes.
 4. The merge changes the version on `main`, and that starts the Release workflow. It packages the app on every
    platform, opens each package's window once, and creates a draft release with the files, `SHA256SUMS` and build
-   attestations. After a failed run, delete any draft it left and start the workflow again by hand:
+   attestations. It also signs `latest.json`, the manifest the installed apps update from, with `UPDATE_KEY`, a
+   secret of the `release` environment. After a failed run, delete any draft it left and start the workflow again
+   by hand:
 
    ```bash
    gh workflow run release.yml -f version=0.1.0

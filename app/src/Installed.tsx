@@ -7,6 +7,7 @@ import { t } from "nsh/i18n";
 import { Confirm } from "./Confirm";
 import type { Ask } from "./Confirm";
 import { byHand, check, fromOtherSource, leading, lookForCatalog, offer, scan, setRule, updatable } from "./core";
+import { checkForUpdatesDaily } from "./selfUpdate";
 import type { Choice, Instance, Offer, Scan, Source, Tool, ToolReport } from "./core";
 import { Detail } from "./Detail";
 import iconAll from "./icons/all.svg";
@@ -97,6 +98,8 @@ export function Installed() {
   lookFor("start");
   // The core asks the address when its last look is a day old.
   setInterval(() => lookFor("daily"), HOUR);
+  // A newer Toolup: NSH's prompt shows it, unless the user skipped that version.
+  checkForUpdatesDaily();
   // A task changes what is installed, however it ends.
   const tasks = createTasks(() => void refresh());
 
