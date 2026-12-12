@@ -416,7 +416,7 @@ Homebrew、Scoop、npm、cargo、uv 报告的顶层包即使不在目录里也�
 | WinGet 的 `msstore` 源要求先接受协议，接受前 `winget list` 和 `winget export` 拒绝工作。COM 接口默认把协议当作已接受 | Toolup 不替用户接受协议：连接每个源之前把 `AcceptSourceAgreements` 设成 `false`。`winget` 源没有协议，v1 的配方只用它。要用 `msstore` 时，把条款展示给用户，由用户决定 |
 | 开着 UAC 的机器上，以管理员身份运行的进程可能创建不了 WinGet 的 COM 对象（微软自己的客户端为此另有一条通道）。原型的两台运行器上 UAC 没有拆分管理员的令牌，没有遇到 | 在真实的 Windows 11 开发机上验证。候选办法是用受限令牌起一个子进程去读，原型里这个子进程能正常读取 |
 | Windows 上经 `cmd.exe` 执行 `.cmd` shim 时参数转义出错 | 核心统一封装命令执行，参数始终走数组；为带空格和特殊字符的参数写测试 |
-| 未签名的 Windows 可执行文件触发 SmartScreen 警告，会调用安装程序的应用更容易被安全软件拦截 | 发布前取得代码签名证书或使用云签名服务 |
+| 未签名的 Windows 可执行文件触发 SmartScreen 警告，会调用安装程序的应用更容易被安全软件拦截 | 取得代码签名证书或使用云签名服务。0.5.0 仍不签名（2026-12-12 决定），README 写明 SmartScreen 的放行步骤 |
 | 渠道归属判断错误 | 归属不了就标"未知"，只读，不提供卸载 |
 | TUI 是硬范围。NSH v0.9.0 有官方的 TUI 打包，但每个系统和架构要各自打包，产物是可执行文件加 `nsh/` 目录 | TUI 打包原型在 macOS arm64、Linux x64、Linux arm64 上已通过，Windows x64 上已通过（2026-12-09，见 `prototypes/README.md`）。Windows 控制台里的画面、常见终端模拟器和 SSH 会话还没有验证；发布流程按系统和架构分别构建 |
 | TUI 可执行文件在 macOS 上 73 MB（压缩后 24 MB），在 Linux 上 80 到 84 MB（压缩后 28 MB），在 Windows 上 67 MB（压缩后 25 MB）。NSH 的 TUI crate 固定带上编辑器、富文本、图表等组件，应用一侧裁不掉 | 发布时去掉符号表（51.6 MB，压缩后 21.5 MB）；向 NSH 上游确认能否按特性裁剪 |
