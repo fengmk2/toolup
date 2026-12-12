@@ -120,8 +120,10 @@ jobs:
           git -C "$repo" -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -q -m "The tap of the release"
           brew tap toolup/try "$repo"
+          # Homebrew refuses here. In Actions it prints the refusal as an error annotation, which the
+          # sed turns back into plain text.
           echo "Before brew trust:"
-          brew info --formula toolup 2>&1 | head -3 || true
+          brew info --formula toolup 2>&1 | sed 's/^::error:://' | head -3 || true
           brew trust toolup/try
           brew tap-info toolup/try
 
