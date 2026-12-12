@@ -5,7 +5,7 @@ version may change what the one before it did. The Release workflow takes a vers
 
 ## 0.2.0 - 2026-12-12
 
-The windowed app again, unsigned and without self-update. 0.1.0 cannot update itself, so download 0.2.0 by hand.
+The windowed app again, without self-update. 0.1.0 cannot update itself, so download 0.2.0 by hand.
 
 - Windows: the app installs, updates and uninstalls bat, fd, the GitHub CLI, Git, jq and ripgrep through WinGet. An
   install asks WinGet for the installer for the current user, which needs no administrator rights. The scan finds
@@ -35,12 +35,6 @@ Packages:
 
 Linux and Windows are still previews. The app has not run an install, an update or a removal on them. On Windows,
 CI's core tests install, update and uninstall jq through WinGet, on a GitHub runner that runs as an administrator.
-
-Nothing is signed:
-
-- macOS stops the app the first time you open it after a download in a browser. Open System Settings, Privacy &
-  Security, and click "Open Anyway", or run `xattr -dr com.apple.quarantine /Applications/Toolup.app`.
-- Windows SmartScreen stops the installer and the app. Click "More info", then "Run anyway".
 
 `SHA256SUMS` holds each file's SHA-256. `gh attestation verify <file> --repo fengmk2/toolup` checks that a file was
 built by this repository's Release workflow.

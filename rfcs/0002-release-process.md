@@ -105,7 +105,7 @@ The first manifest run has to show whether the `universal` zip can serve both th
 
 **macOS, for now: unsigned.** The package carries only the ad hoc signature that NSH adds. Apple silicon requires at least an ad hoc signature, so the app runs. Whether Gatekeeper blocks it depends on whether the file has the quarantine attribute:
 
-- A zip downloaded in a browser has the quarantine attribute, and Gatekeeper blocks the extracted `.app` the first time it opens. From macOS 15, the user clicks "Open Anyway" in System Settings > Privacy & Security, or runs `xattr -dr com.apple.quarantine /Applications/Toolup.app`. The release notes spell out this step.
+- A zip downloaded in a browser has the quarantine attribute, and Gatekeeper blocks the extracted `.app` the first time it opens. From macOS 15, the user clicks "Open Anyway" in System Settings > Privacy & Security, or runs `xattr -dr com.apple.quarantine /Applications/Toolup.app`. The README's Install section spells out this step. The release notes of 0.1.0 did too, and from 0.2.0 they leave it out.
 - Files downloaded with `curl` have no quarantine attribute. Gatekeeper does not block the terminal app that `install.sh` installs, the windowed app that `install.sh --app` installs, or a new version that self-update downloads.
 - Homebrew adds the quarantine attribute to apps that casks download, and Homebrew 5.0 removed `--no-quarantine`, so a windowed app installed from the cask gets blocked on first open too. While the app is unsigned, the windowed app ships without a cask, and users install it with `install.sh --app`. This does not affect the terminal app from the formula.
 
