@@ -207,8 +207,11 @@ jobs:
             ls -l dist
             exit 0
           fi
-          # Windows users and Scoop expect a zip. It holds the same Toolup folder as NSH's tar.gz.
-          python ../.github/scripts/zip-folder.py out Toolup "dist/toolup-tui-$version-$PLATFORM.zip" \
+          # Windows users and Scoop expect a zip. It holds what NSH's tar.gz holds, unpacked afresh:
+          # the check above ran the app from out/Toolup, and the core wrote WinGet's winmd there.
+          mkdir -p out/zip
+          tar -xzf out/Toolup.tar.gz -C out/zip
+          python ../.github/scripts/zip-folder.py out/zip Toolup "dist/toolup-tui-$version-$PLATFORM.zip" \
             Toolup/toolup.exe Toolup/nsh/app.json
           ls -l dist
 
