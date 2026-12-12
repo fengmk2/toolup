@@ -1,6 +1,6 @@
 # RFC 0002: Releasing Toolup, starting with 0.1.0
 
-- Status: in use since 0.1.0. 0.1.0 (2026-12-11) and 0.2.0 (2026-12-12) shipped the windowed app only; the rest is a draft for 0.3.0
+- Status: in use since 0.1.0. 0.1.0 (2026-12-11), 0.2.0 and 0.3.0 (both 2026-12-12) shipped the windowed app only, 0.3.0 with self-update; the rest is a draft for 0.4.0
 - Date: 2026-12-11
 - Related: [product-design.md](../product-design.md) sections 8.8 (how the TUI ships) and 8.9, decision D16, and the open items in section 11 on the repository's location and a Windows code signing certificate; section 2 of [prototypes/README.md](../prototypes/README.md) (TUI packaging); [RFC 0001](0001-catalog-publish-to-npm.md) (publishing the catalog)
 
@@ -10,9 +10,9 @@ Merging the release PR starts a release: the PR changes the version, and a push 
 
 Decided (2026-12-11):
 
-- 0.1.0, published on 2026-12-11, has the windowed app only: unsigned, without self-update, install scripts or an icon. 0.2.0, published on 2026-12-12, is the same with an icon. The full scope in this RFC, every platform with the windowed app and the terminal app, moves to 0.3.0.
-- The Homebrew tap lives in this repository. Nothing goes to homebrew-core. It arrives in 0.3.0, with the terminal app's packages and signing: 0.1.0 and 0.2.0 have no terminal app for the formula, and Gatekeeper blocks an unsigned app from the cask the first time it opens.
-- 0.3.0 includes self-update, in both the windowed app and the terminal app. 0.1.0 and 0.2.0 have none, so their users download 0.3.0 by hand.
+- 0.1.0, published on 2026-12-11, has the windowed app only: unsigned, without self-update, install scripts or an icon. 0.2.0, published on 2026-12-12, is the same with an icon, and 0.3.0, published the same day, adds self-update. The full scope in this RFC, every platform with the windowed app and the terminal app, moves to 0.4.0.
+- The Homebrew tap lives in this repository. Nothing goes to homebrew-core. It arrives in 0.4.0, with the terminal app's packages and signing: 0.1.0 to 0.3.0 have no terminal app for the formula, and Gatekeeper blocks an unsigned app from the cask the first time it opens.
+- 0.3.0 has self-update in the windowed app. The terminal app gets it with its packages. 0.1.0 and 0.2.0 have none, so their users download 0.3.0 or later by hand.
 - The repository is public, since 2026-12-11. Before that, gitleaks scanned 44 commits and found no secrets.
 - The app id is `com.fengmk2.toolup`. Once released, self-update, the settings directory and the operating system all identify the app by it, so it stays fixed.
 - Merging the release PR starts the `release` workflow. It builds only a draft, and a person still publishes it.
@@ -21,10 +21,10 @@ Decided (2026-12-11):
 
 Still for you to decide:
 
-1. **Whether to sign on Windows.** I suggest leaving 0.3.0 unsigned, for the reasons in "Signing and notarization".
+1. **Whether to sign on Windows.** I suggest leaving 0.4.0 unsigned, for the reasons in "Signing and notarization".
 2. **Whether the Scoop bucket also lives in this repository**, like the tap. I suggest it does; see "After publishing".
 
-PR 3 ran the process for the first time, as 0.1.0: `scripts/version.sh` set every version number at once, and merging the PR started `release.yml`, which called `package.yml` to package and then created a draft release. A maintainer published it on 2026-12-11. It has only the windowed app, unsigned, with no self-update, no install scripts and no icon. 0.2.0 went the same way on 2026-12-12, except that its release commit went straight to `main` instead of through a PR.
+PR 3 ran the process for the first time, as 0.1.0: `scripts/version.sh` set every version number at once, and merging the PR started `release.yml`, which called `package.yml` to package and then created a draft release. A maintainer published it on 2026-12-11. It has only the windowed app, unsigned, with no self-update, no install scripts and no icon. 0.2.0 and 0.3.0 went the same way on 2026-12-12, except that their release commits went straight to `main` instead of through a PR. 0.3.0's draft also carried the signed `latest.json`.
 
 "Blockers for all platforms" lists the features to add before the release. Several of its Windows and Linux items are development work, beyond the release process itself.
 
@@ -57,7 +57,7 @@ Facts that bear on releasing, all checked on 2026-12-11:
 - Nobody has looked at the terminal app's screen in a Windows console; CI only confirmed that the program starts and keeps running. Nothing has run on Windows arm64.
 - The macOS terminal app's x86_64 package builds on the `macos-15-intel` runner. GitHub says it is the last x86_64 macOS runner and retires with the macOS 15 image in fall 2027; after that, the build has to cross-compile.
 
-## Scope of 0.3.0
+## Scope of 0.4.0
 
 | Platform | Windowed app | Terminal app |
 |---|---|---|
@@ -65,11 +65,11 @@ Facts that bear on releasing, all checked on 2026-12-11:
 | Linux | x86_64, aarch64; needs GTK 4.14 and glibc 2.39 | x86_64, aarch64, each as a glibc 2.17 build and a musl build |
 | Windows | x86_64, aarch64 | x86_64, aarch64 |
 
-0.1.0 and 0.2.0 have only the windowed app: one universal package on macOS, x86_64 and aarch64 on Linux, and x86_64 on Windows.
+0.1.0 to 0.3.0 have only the windowed app: one universal package on macOS, x86_64 and aarch64 on Linux, and x86_64 on Windows.
 
 The Linux windowed app builds on `ubuntu-24.04` and so needs glibc 2.39. `ubuntu-latest` is now 26.04, and a build there would need glibc 2.43. The windowed app links the system's GTK, and nobody has tried the prototype's zig linking, used for the terminal app, on the windowed app.
 
-The release notes of 0.1.0 and 0.2.0 mark Linux and Windows as previews. I suggest keeping that until tasks on those platforms have run on real users' machines for a round.
+The release notes of 0.1.0 to 0.3.0 mark Linux and Windows as previews. I suggest keeping that until tasks on those platforms have run on real users' machines for a round.
 
 ## Version numbers
 
@@ -84,14 +84,14 @@ File names follow `<name>-<version>-<system>-<arch>.<extension>`, the pattern `n
 
 | File | Contents |
 |---|---|
-| `Toolup-0.3.0-macos-universal.zip` | The `.app`, signed and notarized, with the notarization ticket stapled |
-| `Toolup-0.3.0-linux-{x86_64,aarch64}.tar.gz` | Linux windowed app: the executable, the package and the `.desktop` file |
-| `Toolup-0.3.0-windows-{x86_64,aarch64}.zip` | Windows windowed app: `Toolup.exe` and the package |
-| `Toolup-0.3.0-windows-{x86_64,aarch64}-setup.exe` | Installer for the Windows windowed app: compiled by Inno Setup, installs into `%LOCALAPPDATA%\Programs\`, needs no admin rights |
-| `toolup-tui-0.3.0-macos-{aarch64,x86_64}.tar.gz` | macOS terminal app, signed and notarized |
-| `toolup-tui-0.3.0-linux-{x86_64,aarch64}.tar.gz` | Linux terminal app, glibc 2.17 |
-| `toolup-tui-musl-0.3.0-linux-{x86_64,aarch64}.tar.gz` | Linux terminal app, statically linked with musl |
-| `toolup-tui-0.3.0-windows-{x86_64,aarch64}.zip` | Windows terminal app. NSH produces a `tar.gz`, and the workflow repacks it as a zip |
+| `Toolup-0.4.0-macos-universal.zip` | The `.app`, signed and notarized, with the notarization ticket stapled |
+| `Toolup-0.4.0-linux-{x86_64,aarch64}.tar.gz` | Linux windowed app: the executable, the package and the `.desktop` file |
+| `Toolup-0.4.0-windows-{x86_64,aarch64}.zip` | Windows windowed app: `Toolup.exe` and the package |
+| `Toolup-0.4.0-windows-{x86_64,aarch64}-setup.exe` | Installer for the Windows windowed app: compiled by Inno Setup, installs into `%LOCALAPPDATA%\Programs\`, needs no admin rights |
+| `toolup-tui-0.4.0-macos-{aarch64,x86_64}.tar.gz` | macOS terminal app, signed and notarized |
+| `toolup-tui-0.4.0-linux-{x86_64,aarch64}.tar.gz` | Linux terminal app, glibc 2.17 |
+| `toolup-tui-musl-0.4.0-linux-{x86_64,aarch64}.tar.gz` | Linux terminal app, statically linked with musl |
+| `toolup-tui-0.4.0-windows-{x86_64,aarch64}.zip` | Windows terminal app. NSH produces a `tar.gz`, and the workflow repacks it as a zip |
 | `latest.json`, `latest-tui.json`, `latest-tui-musl.json`, each with a `.sig` | The three update manifests and their signatures |
 | `notes.md`, `notes.zh.md` | Text shown in the update prompt |
 | `SHA256SUMS` | The SHA-256 of each file above |
@@ -120,7 +120,7 @@ Notarization requires a signature with the hardened runtime and a timestamp. NSH
 
 What staying unsigned costs: from macOS 15, users can no longer open a blocked app by Control-clicking it; they have to allow it in System Settings > Privacy & Security. Homebrew 5.0 removed `--no-quarantine` and announced that from 2026-09-01 it disables casks that fail the Gatekeeper check (see References). That rule covers the tap in this repository too.
 
-**Windows.** I suggest leaving 0.3.0 unsigned. The options:
+**Windows.** I suggest leaving 0.4.0 unsigned. The options:
 
 - Azure Artifact Signing: 9.99 US dollars a month, but individual developers must be in the US or Canada; organizations from more countries qualify.
 - An OV certificate: individuals can buy one. The private key has to live on a hardware token or in the CA's cloud signing service, and CI can only sign with the latter.
@@ -143,8 +143,8 @@ Updating the tap and the bucket needs no extra token: both live in this reposito
 
 ### 1. The release PR
 
-- `scripts/version.sh 0.3.0` sets the version and raises `build` by one.
-- `CHANGELOG.md` gets a `## 0.3.0 - <date>` section, in English. The Chinese notes go in `release-notes/0.3.0.zh.md`. The update prompt shows one of the two, by system language.
+- `scripts/version.sh 0.4.0` sets the version and raises `build` by one.
+- `CHANGELOG.md` gets a `## 0.4.0 - <date>` section, in English. The Chinese notes go in `release-notes/0.4.0.zh.md`. The update prompt shows one of the two, by system language.
 - Merge into `main` once CI passes.
 
 ### 2. Build (merging the release PR starts `release.yml`)
@@ -153,7 +153,7 @@ The workflow runs in the environment `release` and accepts only `main`. A push t
 
 - the six files agree on the version, and a run started by hand names that version;
 - `CHANGELOG.md` has a section for it;
-- the tag `v0.3.0` does not exist yet.
+- the tag `v0.4.0` does not exist yet.
 
 If any check fails, it creates nothing. Then it packages in parallel:
 
@@ -171,9 +171,9 @@ In the prototype, a first build took 12 to 18 minutes on Linux and 21 to 35 minu
 ### 3. Draft and smoke tests
 
 - Gather every file and write `SHA256SUMS`.
-- Run `nsh update-manifest --key … --notes notes.md --notes zh=notes.zh.md --base-url https://github.com/<repo>/releases/download/v0.3.0 --out <manifest>` three times, each with one set of files, to produce the three manifests and their signatures. `--base-url` points at this release's own address, which later releases cannot move.
+- Run `nsh update-manifest --key … --notes notes.md --notes zh=notes.zh.md --base-url https://github.com/<repo>/releases/download/v0.4.0 --out <manifest>` three times, each with one set of files, to produce the three manifests and their signatures. `--base-url` points at this release's own address, which later releases cannot move.
 - Generate build attestations while the repository is public.
-- Create the draft with `gh release create v0.3.0 --draft --target <commit>` and upload every file. The body comes from this version's CHANGELOG section.
+- Create the draft with `gh release create v0.4.0 --draft --target <commit>` and upload every file. The body comes from this version's CHANGELOG section.
 - Smoke-test, downloading from the draft:
   - On each platform, install the terminal app with the install script, start it in tmux (a console on Windows), and check the first screen, key presses and quitting. On Linux, install it in several distribution containers with the prototype's `ci-run.sh`.
   - On each platform, start the windowed app once, confirm the process stays alive, and save a screenshot to the job's artifacts. Linux uses xvfb.
@@ -251,13 +251,13 @@ irm https://github.com/<owner>/toolup/releases/latest/download/install.ps1 | iex
 
 This script installs only the terminal app: it extracts into `%LOCALAPPDATA%\toolup\self\`, adds that directory to the user's PATH, and says what it changed. The windowed app installs from the release's `-setup.exe`, which creates its own Start menu shortcut and uninstall entry.
 
-Neither script needs admin rights. Both accept `TOOLUP_VERSION=0.3.0` to pick a version, and running one again reinstalls.
+Neither script needs admin rights. Both accept `TOOLUP_VERSION=0.4.0` to pick a version, and running one again reinstalls.
 
-Downloads from GitHub are slow in mainland China, and 0.3.0 does not address that. Later, the scripts could accept a download URL prefix.
+Downloads from GitHub are slow in mainland China, and 0.4.0 does not address that. Later, the scripts could accept a download URL prefix.
 
 ## Self-update
 
-A version can only update itself with the abilities it shipped with. 0.1.0 and 0.2.0 have none, so their users download 0.3.0 by hand, and everything in this section goes into 0.3.0.
+A version can only update itself with the abilities it shipped with. 0.1.0 and 0.2.0 have none, so their users download 0.3.0 or later by hand. 0.3.0 has what this section describes for the windowed app; the terminal app gets it with its packages.
 
 **Configuration.** `app/nsh.json` has, since 2026-12-12:
 
@@ -290,9 +290,9 @@ A version can only update itself with the abilities it shipped with. 0.1.0 and 0
 
 The executable's path tells the install method: under Homebrew's `Cellar/` means the formula, and under `scoop\apps\` means Scoop.
 
-**Checked on 2026-12-12.** On an Apple silicon Mac, a 0.2.0 build pointed at a local server with a test key asked for `latest.json` and `latest.json.sig` at start. NSH's updater crate, given that build's configuration, refused the manifest when a byte changed after signing and when the signature was missing, took 0.2.1 from the signed one, checked the archive's SHA-256 and installed it over the 0.2.0 build. Nobody has seen the prompt yet, and no update has run on Linux or Windows.
+**Checked on 2026-12-12.** On an Apple silicon Mac, a 0.2.0 build pointed at a local server with a test key asked for `latest.json` and `latest.json.sig` at start. NSH's updater crate, given that build's configuration, refused the manifest when a byte changed after signing and when the signature was missing, took 0.2.1 from the signed one, checked the archive's SHA-256 and installed it over the 0.2.0 build. For 0.3.0 the Release workflow signed `latest.json` with `UPDATE_KEY`. Before publishing, the same crate, given the configuration inside the 0.3.0 app, refused a changed manifest and an unsigned one, offered 0.3.0 to a 0.2.0 configuration on all five platform keys, matched every archive's SHA-256 and installed the macOS archive over the app from the downloadable zip. After publishing, the check passed again with the manifest from `releases/latest/download/` and the archives from the manifest's addresses. Nobody has seen the prompt yet, and no update has run on Linux or Windows.
 
-**To verify.** NSH 0.9.0's terminal host compiles in the update code (`nsh-tui-host` enables the `dev` feature of `nsh-platform-tui`, which includes `updater`), but we have never used the update prompt in a terminal. Before shipping 0.3.0, run one real update; "Before the first release" describes how.
+**To verify.** NSH 0.9.0's terminal host compiles in the update code (`nsh-tui-host` enables the `dev` feature of `nsh-platform-tui`, which includes `updater`), but we have never used the update prompt in a terminal. Before shipping the terminal app, run one real update in it; "Before the first release" describes how.
 
 ## When something fails
 
@@ -306,7 +306,7 @@ The executable's path tells the install method: under Homebrew's `Cellar/` means
 | The Developer ID certificate leaks | Revoke it in Apple's developer portal and get a new one. Gatekeeper will block the published versions, so release them again with the new certificate |
 | The update manifest's private key leaks | Release a new version with a new public key. Installed older apps still trust the old key, and while the key is out, someone else can push updates to them; this scheme cannot stop that |
 
-## Before 0.3.0
+## Before 0.4.0
 
 1. Settle what the summary leaves open.
 2. ~~Before making the repository public, scan the commit history with a tool such as gitleaks.~~ Scanned and made public on 2026-12-11. Every commit's author name and email are now visible.
@@ -314,9 +314,9 @@ The executable's path tells the install method: under Homebrew's `Cellar/` means
 4. ~~Implement WinGet in the core.~~ 0.2.0 has it, and CI installs, updates and uninstalls jq through WinGet. Run real tasks through each source on Linux and Windows runners.
 5. ~~Package the windowed app for all three platforms in CI, start it once and take a screenshot.~~ [package.yml](../.github/workflows/package.yml) does it, and `release.yml` calls it. Signing comes with item 1's decisions.
 6. ~~A version script, a CI check and `CHANGELOG.md`.~~ Added in PR 3.
-7. ~~Generate the update manifest key and wire up self-update in the windowed app~~ (2026-12-12), and in the terminal app.
-8. Write `release.yml` (PR 3 added an unsigned, windowed-only version, started by merging a release PR), `release-published.yml`, `install.sh` and `install.ps1`, and move the prototype's Linux packaging scripts into their permanent place. Set up the environment `release` and its secrets.
-9. Rehearse with two prereleases first: `0.3.0-rc.1` and `0.3.0-rc.2`. A prerelease never becomes `latest`, so neither the install scripts nor installed apps can see it. When packaging rc.1, point its three manifest addresses at rc.2's fixed address (`releases/download/v0.3.0-rc.2/…`), install rc.1 on each platform, and see whether it updates to rc.2. Release 0.3.0 once the rehearsal passes.
+7. ~~Generate the update manifest key and wire up self-update in the windowed app~~ (2026-12-12, shipped in 0.3.0), and in the terminal app.
+8. Write `release.yml` (PR 3 added an unsigned, windowed-only version, started by merging a release PR), `release-published.yml`, `install.sh` and `install.ps1`, and move the prototype's Linux packaging scripts into their permanent place. ~~Set up the environment `release`~~ (2026-12-12: `main` only, with `UPDATE_KEY`), and add the signing secrets when signing comes.
+9. Rehearse with two prereleases first: `0.4.0-rc.1` and `0.4.0-rc.2`. A prerelease never becomes `latest`, so neither the install scripts nor installed apps can see it. When packaging rc.1, point its three manifest addresses at rc.2's fixed address (`releases/download/v0.4.0-rc.2/…`), install rc.1 on each platform, and see whether it updates to rc.2. Release 0.4.0 once the rehearsal passes. 0.3.0 shipped without this rehearsal: its signed manifest and archives were checked before and after publishing, and installed on macOS only (see "Checked on 2026-12-12").
 
 ## Found along the way
 

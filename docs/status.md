@@ -163,14 +163,23 @@ straight to `main`, and the push started the Release workflow, which drafted the
 The same day the catalog went to npm as `toolup-catalog` 2026.1212.51, the first version with provenance. The
 first try failed: npm refused a package whose `package.json` named no repository.
 
+Toolup 0.3.0 came out on 2026-12-12 with self-update. The Release workflow signed `latest.json` with `UPDATE_KEY`,
+the secret of the `release` environment, which only `main` can use. Before publishing, NSH's updater crate took the
+draft the way an installed app would: given the configuration inside the 0.3.0 app, it refused a changed manifest
+and an unsigned one, offered 0.3.0 to a 0.2.0 configuration on all five platform keys, matched each archive's
+SHA-256, and installed the macOS archive over the app from the downloadable zip, which `codesign --verify --deep`
+then accepted. After publishing it passed again with the manifest from `releases/latest/download/` and the
+archives from the manifest's addresses. The catalog went to npm the same day as `toolup-catalog` 2026.1212.435,
+with provenance, the first with the source `unavailable` (Homebrew on Windows). 0.2.0 and earlier read that recipe
+as needing a newer Toolup.
+
 Self-update came after 0.2.0 (2026-12-12). `nsh.json` names the repository and the public key, the app checks at
 start and once a day, and the settings show its version with a button that checks by hand. On an Apple silicon Mac
 a 0.2.0 build pointed at a local server with a test key asked for the manifest and its signature at start, and NSH's
 updater crate, given that build's configuration, refused a changed manifest and an unsigned one, took the signed
 0.2.1, checked the archive's SHA-256 and installed it. It refused the `ditto` zip that people download, whose
 unpacked bundle fails `codesign --verify`, so the release signs NSH's own `.tar.gz` update archives. Nobody has
-seen the update prompt, the Release workflow has not signed a manifest yet, and no update has run on Linux or
-Windows.
+seen the update prompt, and no update has run on Linux or Windows.
 
 The app's icon came after 0.1.0, which shows the system's generic icon. All three systems take `app/icon.png`, a
 tile with a transparent margin on the grid of macOS app icons. On macOS 27, Finder draws a bundle with that icon at the
