@@ -274,7 +274,7 @@ A version can only update itself with the abilities it shipped with. 0.1.0 and 0
 
 **The manifest.** With an `updater`, `nsh package` writes beside each package the archive an installed app updates from, named `Toolup-<version>-<os>-<arch>`. `package.yml` keeps it in `dist/update`. `release.yml` signs `latest.json` over these archives with `nsh update-manifest --base-url https://github.com/fengmk2/toolup/releases/download/v<version>`, and uploads the archives, the manifest and its signature with the packages. Two things decided the details, both seen on 2026-12-12 with NSH 0.9.0 on an Apple silicon Mac:
 
-- The app takes the archive of its `<os>-<arch>`, `macos-aarch64` or `macos-x86_64`, and NSH 0.9.0 has no key for a universal build. The universal build's archive goes on the release under both names.
+- The app takes the archive of its `<os>-<arch>`, `macos-aarch64` or `macos-x86_64`. For the universal build `nsh package` writes the same archive under both names, 22 MB each. On Linux and Windows the update archive has the name of the package people download, and `release.yml` checks that the two are the same file.
 - The updater refuses the `ditto` zip that people download: unpacked by the updater, the bundle fails `codesign --verify` ("a sealed resource is missing or invalid"). NSH's own `.tar.gz` installs, and `codesign` accepts the result.
 
 **How to update.** When a new version exists, NSH's update prompt asks the user. Once they agree, the app downloads it, checks the signature and the SHA-256, and replaces itself:

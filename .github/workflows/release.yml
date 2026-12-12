@@ -163,28 +163,26 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       # Beside each package, nsh package wrote the archive an installed app updates itself from
-      # (Package's dist/update). The app asks for the one of its `<os>-<arch>`: a Mac asks for
-      # `macos-aarch64` or `macos-x86_64`, and NSH 0.9.0 does not take `universal` for both, so
-      # the universal build's archive goes on the release under both names. A Linux or Windows
-      # archive may carry the name of the package itself: then the two have to be the same file.
+      # (Package's dist/update). The app asks for the one of its `<os>-<arch>`. For the
+      # universal build NSH 0.9.0 writes it twice, as `macos-aarch64` and `macos-x86_64`; one
+      # macOS archive under another name goes on the release under both. A Linux or Windows
+      # archive carries the name of the package itself, and the two have to be the same file.
       - name: Collect the update archives
         run: |
           mkdir updates
           find artifacts -type f -path '*/update/*' -name "Toolup-$VERSION-*" -exec cp {} updates/ \;
           mac=$(find updates -name "Toolup-$VERSION-macos-*")
-          if [ "$(printf '%s\n' "$mac" | grep -c .)" -ne 1 ]; then
-            echo "::error::Expected one macOS update archive, found: ${mac:-none}"
-            exit 1
+          if [ "$(printf '%s\n' "$mac" | grep -c .)" -eq 1 ]; then
+            rest=${mac#updates/Toolup-"$VERSION"-macos-}
+            for arch in aarch64 x86_64; do
+              target="updates/Toolup-$VERSION-macos-$arch.${rest#*.}"
+              [ "$mac" = "$target" ] || cp "$mac" "$target"
+            done
+            case "$mac" in
+              updates/Toolup-"$VERSION"-macos-aarch64.* | updates/Toolup-"$VERSION"-macos-x86_64.*) ;;
+              *) rm "$mac" ;;
+            esac
           fi
-          rest=${mac#updates/Toolup-"$VERSION"-macos-}
-          for arch in aarch64 x86_64; do
-            target="updates/Toolup-$VERSION-macos-$arch.${rest#*.}"
-            [ "$mac" = "$target" ] || cp "$mac" "$target"
-          done
-          case "$mac" in
-            updates/Toolup-"$VERSION"-macos-aarch64.* | updates/Toolup-"$VERSION"-macos-x86_64.*) ;;
-            *) rm "$mac" ;;
-          esac
           for platform in macos-aarch64 macos-x86_64 linux-x86_64 linux-aarch64 windows-x86_64; do
             found=$(find updates -name "Toolup-$VERSION-$platform.*")
             if [ "$(printf '%s\n' "$found" | grep -c .)" -ne 1 ]; then
