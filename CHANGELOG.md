@@ -3,6 +3,14 @@
 Toolup's releases, newest first. Versions follow [Semantic Versioning](https://semver.org): before 1.0, a minor
 version may change what the one before it did. The Release workflow takes a version's notes from its section here.
 
+## 0.4.0-rc.3 - 2026-12-12
+
+A prerelease that tries the terminal app's packages and the Homebrew tap. Releases from this one on also carry the
+terminal app, `toolup-tui-<version>-<system>-<arch>.tar.gz`, for macOS (aarch64 and x86_64) and Linux (x86_64 and
+aarch64). Unpack it and run `toolup` with the `nsh` folder beside it. The Linux build needs glibc 2.17 or newer. The
+Homebrew tap, with the terminal app as a formula and the desktop app as a cask, starts with 0.4.0. Nothing else
+changed since 0.3.0.
+
 ## 0.4.0-rc.2 - 2026-12-12
 
 The second prerelease of the self-update rehearsal: 0.4.0-rc.1 updates itself to this version. Like 0.3.0, it looks
