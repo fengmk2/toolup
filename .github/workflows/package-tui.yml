@@ -1,12 +1,14 @@
 name: Package the terminal app
 
 # Packages the terminal app the way a release will (rfcs/0002): the executable with the app's
-# bundle beside it, for macOS and Linux on both processors. The Homebrew formula installs these
-# files. `nsh package --target tui` builds only for the machine it runs on, so each platform has
-# a runner of its own. On Linux, zig links the executable against glibc 2.17, CentOS 7's, so it
-# runs on that and every newer distribution (prototypes/README.md). Each job starts the package
-# in a pseudo-terminal and waits for its first screen. The files get their release names, such as
-# toolup-tui-0.4.0-linux-x86_64.tar.gz. The Release workflow runs this one beside Package.
+# bundle beside it, for macOS and Linux on both processors and for Windows on x86_64. The
+# Homebrew formula installs the macOS and Linux files. `nsh package --target tui` builds only for
+# the machine it runs on, so each platform has a runner of its own. On Linux, zig links the
+# executable against glibc 2.17, CentOS 7's, so it runs on that and every newer distribution
+# (prototypes/README.md). Each job starts the package and waits for its first screen: in a
+# pseudo-terminal on macOS and Linux, in a console of its own on Windows. The files get their
+# release names, such as toolup-tui-0.4.0-linux-x86_64.tar.gz; Windows gets a zip in place of
+# NSH's tar.gz. The Release workflow runs this one beside Package.
 on:
   push:
     branches: [main]
@@ -67,6 +69,12 @@ jobs:
             platform: linux-aarch64
             os: ubuntu-24.04-arm
             arch: aarch64
+          # Windows on arm64 waits (rfcs/0002, "Scope of 0.5.0"). A first build here takes 20 to
+          # 35 minutes, and its cache compresses to about 1 GB of the repository's 10 GB.
+          - name: Windows (x86_64)
+            platform: windows-x86_64
+            os: windows-latest
+            arch: x86_64
     defaults:
       run:
         shell: bash
@@ -98,9 +106,17 @@ jobs:
           restore-keys: tui-1-${{ matrix.os }}-rust-${{ env.RUST_TOOLCHAIN }}-nsh-${{ env.NSH_VERSION }}-
 
       - name: Install NSH
+        if: runner.os != 'Windows'
         run: |
           curl -fsSL https://nsh.dev/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install NSH (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          irm https://nsh.dev/install.ps1 | iex
+          "$env:LOCALAPPDATA\nsh\bin" >> $env:GITHUB_PATH
 
       # cargo-zigbuild runs zig as a C compiler and linker; the ziglang package brings zig along.
       - name: Install zig
@@ -133,6 +149,22 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: |
           tar -tzf out/Toolup.tar.gz
+          ls -l out/Toolup
+          if [ "$RUNNER_OS" = Windows ]; then
+            exe=out/Toolup/toolup.exe
+            if [ ! -f "$exe" ]; then
+              echo "::error::The package has no $exe"
+              exit 1
+            fi
+            du -h "$exe" out/Toolup.tar.gz
+            # The machine field of the PE header: 8664 is x86_64.
+            pe=$(od -An -tu4 -j 60 -N4 "$exe" | tr -d ' ')
+            machine=$(od -An -tx2 -j $((pe + 4)) -N2 "$exe" | tr -d ' ')
+            echo "PE machine $machine"
+            test "$ARCH" = x86_64
+            test "$machine" = 8664
+            exit 0
+          fi
           exe=out/Toolup/toolup
           file "$exe"
           du -h "$exe" out/Toolup.tar.gz
@@ -150,6 +182,7 @@ jobs:
           fi
 
       - name: Start it in a terminal
+        if: runner.os != 'Windows'
         run: |
           if ! command -v ruby > /dev/null; then
             sudo apt-get update
@@ -157,13 +190,26 @@ jobs:
           fi
           ruby ../.github/scripts/tui-first-screen.rb out/Toolup/toolup
 
+      # A Windows console has no pseudo-terminal to read: the check reads the console's screen.
+      - name: Start it in a console (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ../.github/scripts/tui-first-screen.ps1 out/Toolup/toolup.exe
+
       - name: Name the file for a release
         env:
           PLATFORM: ${{ matrix.platform }}
         run: |
           version=$(../scripts/version.sh)
           mkdir -p dist
-          cp out/Toolup.tar.gz "dist/toolup-tui-$version-$PLATFORM.tar.gz"
+          if [ "$RUNNER_OS" != Windows ]; then
+            cp out/Toolup.tar.gz "dist/toolup-tui-$version-$PLATFORM.tar.gz"
+            ls -l dist
+            exit 0
+          fi
+          # Windows users and Scoop expect a zip. It holds the same Toolup folder as NSH's tar.gz.
+          python ../.github/scripts/zip-folder.py out Toolup "dist/toolup-tui-$version-$PLATFORM.zip" \
+            Toolup/toolup.exe Toolup/nsh/app.json
           ls -l dist
 
       - name: Upload

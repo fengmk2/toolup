@@ -10,7 +10,7 @@ name: Release
 # Nobody else sees the draft. A maintainer reads it and publishes it by hand, and that creates
 # the tag.
 #
-# The installed apps update themselves from `latest.json` of the latest release, signed with
+# The installed windowed apps update themselves from `latest.json` of the latest release, signed with
 # the secret key of the `release` environment (`UPDATE_KEY`, from `nsh keygen`). An app takes
 # only a manifest signed with the key whose public half its nsh.json holds.
 #
@@ -152,7 +152,8 @@ jobs:
             "toolup-tui-$VERSION-macos-aarch64.tar.gz" \
             "toolup-tui-$VERSION-macos-x86_64.tar.gz" \
             "toolup-tui-$VERSION-linux-x86_64.tar.gz" \
-            "toolup-tui-$VERSION-linux-aarch64.tar.gz"; do
+            "toolup-tui-$VERSION-linux-aarch64.tar.gz" \
+            "toolup-tui-$VERSION-windows-x86_64.zip"; do
             found=$(find artifacts -type f -name "$file" -not -path '*/update/*')
             if [ "$(printf '%s\n' "$found" | grep -c .)" -ne 1 ]; then
               echo "::error::Expected one $file in the packages, found: ${found:-none}"
