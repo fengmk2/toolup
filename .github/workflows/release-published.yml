@@ -1,0 +1,215 @@
+name: After publishing
+
+# Runs when a maintainer publishes a release (rfcs/0002, "After publishing"), or by hand with
+# `gh workflow run release-published.yml -f version=0.4.0`. From the release's SHA256SUMS it
+# writes the Homebrew tap's formula (the terminal app) and cask (the desktop app), installs them
+# through Homebrew on each system they cover, and starts what Homebrew installed. For a regular
+# release it then commits the two files to main, where `brew update` finds them. A pre-release,
+# such as 0.4.0-rc.3, stops after the installs: the tap keeps the latest release.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: A published version, such as 0.4.0
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-published
+  cancel-in-progress: false
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+  HOMEBREW_NO_INSTALL_CLEANUP: "1"
+  HOMEBREW_NO_ANALYTICS: "1"
+  HOMEBREW_NO_ENV_HINTS: "1"
+
+jobs:
+  tap:
+    name: Write the tap's files
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.files.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Write them from the release
+        id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version || github.event.release.tag_name }}
+        run: |
+          version=${VERSION#v}
+          gh release download "v$version" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir "$RUNNER_TEMP"
+          .github/scripts/homebrew.sh "$version" "$RUNNER_TEMP/SHA256SUMS" tap
+          cat tap/Formula/toolup.rb tap/Casks/toolup.rb
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: brew style
+        run: |
+          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          brew style tap/Formula/toolup.rb tap/Casks/toolup.rb
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: homebrew-tap
+          path: tap/
+          retention-days: 5
+
+  install:
+    name: Install with Homebrew (${{ matrix.name }})
+    needs: tap
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS aarch64
+            os: macos-latest
+          - name: macOS x86_64
+            os: macos-15-intel
+          - name: Linux x86_64
+            os: ubuntu-24.04
+          - name: Linux aarch64
+            os: ubuntu-24.04-arm
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: homebrew-tap
+          path: ${{ runner.temp }}/tap
+
+      - name: Homebrew
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            brew=/home/linuxbrew/.linuxbrew/bin/brew
+            if [ ! -x "$brew" ]; then
+              NONINTERACTIVE=1 bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+            fi
+            "$brew" shellenv | sed -n 's/^export \(HOMEBREW_[A-Z_]*\)="\(.*\)";$/\1=\2/p' >> "$GITHUB_ENV"
+            dirname "$brew" >> "$GITHUB_PATH"
+          fi
+
+      # The files as a tap of their own, since the release is not on main yet, or never will be.
+      - name: A tap with the release's files
+        run: |
+          brew --version
+          brew tap-new --no-git toolup/try
+          tap=$(brew --repository toolup/try)
+          mkdir -p "$tap/Formula" "$tap/Casks"
+          cp "$RUNNER_TEMP/tap/Formula/toolup.rb" "$tap/Formula/"
+          cp "$RUNNER_TEMP/tap/Casks/toolup.rb" "$tap/Casks/"
+
+      - name: Install the terminal app
+        run: |
+          brew install toolup/try/toolup
+          brew list --verbose toolup/try/toolup
+          exe=$(brew --prefix)/bin/toolup
+          ls -l "$exe"
+          brew test --verbose toolup/try/toolup
+          # Through the link on PATH, as a user starts it.
+          if ! command -v ruby > /dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ruby
+          fi
+          ruby .github/scripts/tui-first-screen.rb toolup
+          brew uninstall toolup/try/toolup
+          if [ -e "$exe" ]; then echo "::error::$exe is still there"; exit 1; fi
+
+      - name: Install the desktop app
+        if: runner.os == 'macOS'
+        env:
+          VERSION: ${{ needs.tap.outputs.version }}
+        run: |
+          app=/Applications/Toolup.app
+          brew install --cask toolup/try/toolup
+          zip=$(brew --cache --cask toolup/try/toolup)
+          echo "Homebrew's download: $(xattr -p com.apple.quarantine "$zip" 2>/dev/null || echo "no quarantine")"
+          if xattr -lr "$app" | grep -q com.apple.quarantine; then
+            echo "::error::$app is in quarantine, and Gatekeeper would stop it"
+            exit 1
+          fi
+          codesign --verify --deep --strict "$app"
+          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
+          if [ "$version" != "$VERSION" ]; then echo "::error::The cask installed $version, not $VERSION"; exit 1; fi
+
+          swiftc -O .github/scripts/macos-windows-of.swift -o "$RUNNER_TEMP/windows-of"
+          swiftc -O .github/scripts/macos-quit.swift -o "$RUNNER_TEMP/quit"
+          "$app/Contents/MacOS/Toolup" > "$RUNNER_TEMP/app.log" 2>&1 &
+          pid=$!
+          for _ in $(seq 90); do
+            sleep 1
+            kill -0 "$pid" 2>/dev/null || { echo "::error::The app exited before it showed a window"; cat "$RUNNER_TEMP/app.log"; exit 1; }
+            if "$RUNNER_TEMP/windows-of" "$pid" > /dev/null; then shown=1; break; fi
+          done
+          if [ -z "${shown:-}" ]; then echo "::error::No window after 90 seconds"; kill "$pid"; exit 1; fi
+          echo "The app from the cask shows a window"
+          "$RUNNER_TEMP/quit" "$pid"
+          wait "$pid" || true
+
+          brew uninstall --cask toolup/try/toolup
+          if [ -e "$app" ]; then echo "::error::$app is still there"; exit 1; fi
+
+  commit:
+    name: Update the tap on main
+    needs: [tap, install]
+    # A pre-release, such as 0.4.0-rc.3, leaves the tap on the latest release.
+    if: ${{ !contains(needs.tap.outputs.version, '-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # The commit to main.
+      contents: write
+    env:
+      VERSION: ${{ needs.tap.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: homebrew-tap
+          path: ${{ runner.temp }}/tap
+
+      # A run started by hand for an older release leaves a newer tap alone.
+      - name: Commit and push
+        run: |
+          current=$(sed -n 's/^  version "\(.*\)"$/\1/p' Formula/toolup.rb 2>/dev/null || true)
+          if [ -n "$current" ] && [ "$(printf '%s\n%s\n' "$current" "$VERSION" | sort -V | tail -1)" != "$VERSION" ]; then
+            echo "The tap holds $current, newer than $VERSION: nothing to do"
+            exit 0
+          fi
+          mkdir -p Formula Casks
+          cp "$RUNNER_TEMP/tap/Formula/toolup.rb" Formula/
+          cp "$RUNNER_TEMP/tap/Casks/toolup.rb" Casks/
+          git add Formula/toolup.rb Casks/toolup.rb
+          if git diff --cached --quiet; then
+            echo "The tap already holds $VERSION"
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -m "Update the Homebrew tap to $VERSION"
+          # main may move while this runs.
+          for attempt in 1 2 3; do
+            if git push origin HEAD:main; then exit 0; fi
+            echo "The push failed (attempt $attempt): rebasing on main"
+            git pull --rebase origin main
+          done
+          echo "::error::Could not push the tap's update to main"
+          exit 1

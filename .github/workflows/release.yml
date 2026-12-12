@@ -4,8 +4,9 @@ name: Release
 # version in app/nsh.json, and a push to main that changes the version starts a release. A run
 # started by hand, on the Actions page with "Run workflow" or with
 # `gh workflow run release.yml -f version=0.1.0`, builds the draft again after a failed run.
-# It checks the version, packages the windowed app with the Package workflow, and puts the
-# files, their SHA-256 sums, the update manifest and the CHANGELOG section on a draft release.
+# It checks the version, packages the windowed app with the Package workflow and the terminal
+# app with Package the terminal app, and puts the files, their SHA-256 sums, the update manifest
+# and the CHANGELOG section on a draft release.
 # Nobody else sees the draft. A maintainer reads it and publishes it by hand, and that creates
 # the tag.
 #
@@ -105,9 +106,15 @@ jobs:
     if: needs.check.outputs.release == 'true'
     uses: ./.github/workflows/package.yml
 
+  package-tui:
+    name: Package the terminal app
+    needs: check
+    if: needs.check.outputs.release == 'true'
+    uses: ./.github/workflows/package-tui.yml
+
   draft:
     name: Draft the release
-    needs: [check, package]
+    needs: [check, package, package-tui]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # The secret key that signs the update manifest. The environment takes main alone.
@@ -128,6 +135,11 @@ jobs:
           pattern: app-*
           path: artifacts
 
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: tui-*
+          path: artifacts
+
       - name: Collect the files
         run: |
           mkdir dist
@@ -136,7 +148,11 @@ jobs:
             "Toolup-$VERSION-linux-x86_64.tar.gz" \
             "Toolup-$VERSION-linux-aarch64.tar.gz" \
             "Toolup-$VERSION-windows-x86_64.zip" \
-            "Toolup-$VERSION-windows-x86_64-setup.exe"; do
+            "Toolup-$VERSION-windows-x86_64-setup.exe" \
+            "toolup-tui-$VERSION-macos-aarch64.tar.gz" \
+            "toolup-tui-$VERSION-macos-x86_64.tar.gz" \
+            "toolup-tui-$VERSION-linux-x86_64.tar.gz" \
+            "toolup-tui-$VERSION-linux-aarch64.tar.gz"; do
             found=$(find artifacts -type f -name "$file" -not -path '*/update/*')
             if [ "$(printf '%s\n' "$found" | grep -c .)" -ne 1 ]; then
               echo "::error::Expected one $file in the packages, found: ${found:-none}"
@@ -232,7 +248,9 @@ jobs:
 
       - uses: actions/attest-build-provenance@v4
         with:
-          subject-path: dist/Toolup-*
+          subject-path: |
+            dist/Toolup-*
+            dist/toolup-tui-*
 
       - name: Create the draft
         env:

@@ -1,0 +1,195 @@
+name: Package the terminal app
+
+# Packages the terminal app the way a release will (rfcs/0002): the executable with the app's
+# bundle beside it, for macOS and Linux on both processors. The Homebrew formula installs these
+# files. `nsh package --target tui` builds only for the machine it runs on, so each platform has
+# a runner of its own. On Linux, zig links the executable against glibc 2.17, CentOS 7's, so it
+# runs on that and every newer distribution (prototypes/README.md). Each job starts the package
+# in a pseudo-terminal and waits for its first screen. The files get their release names, such as
+# toolup-tui-0.4.0-linux-x86_64.tar.gz. The Release workflow runs this one beside Package.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - ".github/workflows/package-tui.yml"
+      - ".github/scripts/**"
+      - "scripts/version.sh"
+  pull_request:
+    paths:
+      - "app/**"
+      - ".github/workflows/package-tui.yml"
+      - ".github/scripts/**"
+      - "scripts/version.sh"
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+# Run by the Release workflow, `github.workflow` is "Release", as for Package: "tui" keeps the two
+# apart, so neither cancels the other.
+concurrency:
+  group: ${{ github.workflow }}-tui-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The same Rust and NSH as Package.
+  RUST_TOOLCHAIN: "1.100.1"
+  NSH_VERSION: v0.9.0
+  CARGO_INCREMENTAL: "0"
+  # The glibc the Linux executable asks for at most.
+  GLIBC: "2.17"
+
+jobs:
+  package:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS (aarch64)
+            platform: macos-aarch64
+            os: macos-latest
+            arch: arm64
+          # GitHub's last Intel image.
+          - name: macOS (x86_64)
+            platform: macos-x86_64
+            os: macos-15-intel
+            arch: x86_64
+          - name: Linux (x86_64)
+            platform: linux-x86_64
+            os: ubuntu-24.04
+            arch: x86_64
+          - name: Linux (aarch64)
+            platform: linux-aarch64
+            os: ubuntu-24.04-arm
+            arch: aarch64
+    defaults:
+      run:
+        shell: bash
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
+          rustup default "$RUST_TOOLCHAIN"
+
+      # A cache of its own: the terminal host shares no build with the windowed app, and on Linux
+      # another linker builds every crate again.
+      - name: Restore the build cache
+        id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            app/.nsh
+            app/target
+            app/ext/toolup-native/target
+          key: tui-1-${{ matrix.os }}-rust-${{ env.RUST_TOOLCHAIN }}-nsh-${{ env.NSH_VERSION }}-${{ hashFiles('app/nsh.json', 'app/nsh.lock', 'app/ext/toolup-native/Cargo.lock', 'Cargo.lock') }}
+          restore-keys: tui-1-${{ matrix.os }}-rust-${{ env.RUST_TOOLCHAIN }}-nsh-${{ env.NSH_VERSION }}-
+
+      - name: Install NSH
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # cargo-zigbuild runs zig as a C compiler and linker; the ziglang package brings zig along.
+      - name: Install zig
+        if: runner.os == 'Linux'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/pip" install --quiet "cargo-zigbuild==0.24.1" "ziglang==0.17.1"
+          echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
+
+      - name: Versions
+        run: |
+          nsh --version
+          rustc --version
+          if [ "$RUNNER_OS" = Linux ]; then cargo-zigbuild --version; fi
+
+      # Cargo reads the linker of a target from CARGO_TARGET_<TRIPLE>_LINKER, and the cargo that
+      # NSH starts inherits it. -v shows cargo's output.
+      - name: Package
+        timeout-minutes: 90
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            triple=$(uname -m | tr '[:lower:]' '[:upper:]')_UNKNOWN_LINUX_GNU
+            export "CARGO_TARGET_${triple}_LINKER=$GITHUB_WORKSPACE/.github/scripts/zig-link.sh"
+            export TOOLUP_GLIBC="$GLIBC"
+          fi
+          nsh package . --target tui -o out -v
+
+      - name: What the package holds
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          tar -tzf out/Toolup.tar.gz
+          exe=out/Toolup/toolup
+          file "$exe"
+          du -h "$exe" out/Toolup.tar.gz
+          if [ "$RUNNER_OS" = macOS ]; then
+            test "$(lipo -archs "$exe")" = "$ARCH"
+            otool -l "$exe" | grep -A3 LC_BUILD_VERSION | grep minos
+          else
+            test "$(uname -m)" = "$ARCH"
+            newest=$(objdump -T "$exe" | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/^GLIBC_//' | sort -uV | tail -1)
+            echo "The executable asks for glibc $newest"
+            if [ "$(printf '%s\n%s\n' "$newest" "$GLIBC" | sort -V | tail -1)" != "$GLIBC" ]; then
+              echo "::error::The executable asks for glibc $newest, newer than $GLIBC"
+              exit 1
+            fi
+          fi
+
+      - name: Start it in a terminal
+        run: |
+          if ! command -v ruby > /dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ruby
+          fi
+          ruby ../.github/scripts/tui-first-screen.rb out/Toolup/toolup
+
+      - name: Name the file for a release
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          version=$(../scripts/version.sh)
+          mkdir -p dist
+          cp out/Toolup.tar.gz "dist/toolup-tui-$version-$PLATFORM.tar.gz"
+          ls -l dist
+
+      - name: Upload
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: tui-${{ matrix.platform }}
+          path: app/dist/*
+          retention-days: 5
+          if-no-files-found: warn
+
+      - name: Size of the build output
+        if: always()
+        run: du -sh .nsh target ext/toolup-native/target ~/.cargo/registry 2>/dev/null || true
+
+      # A job that failed or timed out keeps what it built under a key of its own, so the next
+      # run goes on from there.
+      - name: Save the build cache
+        if: ${{ always() && steps.cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            app/.nsh
+            app/target
+            app/ext/toolup-native/target
+          key: ${{ job.status == 'success' && steps.cache.outputs.cache-primary-key || format('{0}-partial-{1}', steps.cache.outputs.cache-primary-key, github.run_id) }}

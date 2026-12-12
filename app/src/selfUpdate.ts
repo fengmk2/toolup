@@ -12,7 +12,7 @@ export function appVersion(): { version: string; build: number | null } | null {
   return shell.version ? { version: shell.version, build: shell.build ?? null } : null;
 }
 
-/** Whether this app updates itself: a packaged windowed app. The release has no terminal app yet. */
+/** Whether this app updates itself: a packaged windowed app. Homebrew installs and updates the terminal app. */
 export const updatesItself = () => platform.idiom !== "terminal" && appVersion() !== null;
 
 /** The user asked: the prompt says what it found, an update, none or a failure. */
