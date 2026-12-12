@@ -1,0 +1,170 @@
+name: Update rehearsal
+
+# Installs a published release the way a user does, lets it update itself, and checks that the
+# next release is on disk and starts (rfcs/0002, "Before 0.4.0"). For the prereleases of the
+# rehearsal, `from` is built to read the manifest of `to` (its nsh.json `updater.url`): an app
+# that reads `releases/latest` never sees a prerelease.
+#
+# NSH's update prompt asks the user, and nobody here can answer it. With "Automatically
+# download and install updates" chosen, which NSH keeps in the app's data directory, the
+# app's check at start downloads the update and installs it as the app quits. Each job chooses
+# that, starts the app, waits for the log to say the update waits for the quit, quits the app
+# the way a user does, and reads the version on disk. The prompt itself is left to a person.
+#
+#   gh workflow run update-rehearsal.yml -f from=0.4.0-rc.1 -f to=0.4.0-rc.2
+
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: The release to install, such as 0.4.0-rc.1
+        required: true
+        type: string
+      to:
+        description: The release it updates to, such as 0.4.0-rc.2
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  rehearse:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS, runner: macos-latest, file: macos-universal.zip }
+          - { name: Linux (x86_64), runner: ubuntu-24.04, file: linux-x86_64.tar.gz }
+          - { name: Linux (aarch64), runner: ubuntu-24.04-arm, file: linux-aarch64.tar.gz }
+          - { name: Windows (installer), runner: windows-latest, file: windows-x86_64-setup.exe }
+          - { name: Windows (zip), runner: windows-latest, file: windows-x86_64.zip }
+    env:
+      FROM: ${{ inputs.from }}
+      TO: ${{ inputs.to }}
+      # The updater's steps are info lines: the log names each one.
+      RUST_LOG: info
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download ${{ inputs.from }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILE: Toolup-${{ inputs.from }}-${{ matrix.file }}
+        run: |
+          gh release download "v$FROM" --repo "$GITHUB_REPOSITORY" --pattern "$FILE" --dir "$RUNNER_TEMP/download"
+          ls -l "$RUNNER_TEMP/download"
+
+      - name: Install GTK and a virtual display
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev xvfb
+          Xvfb :99 -screen 0 1280x800x24 &
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
+          # GTK asks the accessibility bus first; the runner has none, and the wait is long.
+          echo "GTK_A11Y=none" >> "$GITHUB_ENV"
+
+      - name: Update (macOS, Linux)
+        if: runner.os != 'Windows'
+        env:
+          FILE: Toolup-${{ inputs.from }}-${{ matrix.file }}
+        run: .github/scripts/update-rehearsal.sh "$RUNNER_TEMP/download/$FILE"
+
+      - name: Update (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          FILE: Toolup-${{ inputs.from }}-${{ matrix.file }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $file = Join-Path $env:RUNNER_TEMP "download\$env:FILE"
+          $logs = New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'rehearsal-logs')
+          $installer = $env:FILE -like '*-setup.exe'
+          if ($installer) {
+            $setup = Start-Process -FilePath $file -PassThru -Wait -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$logs\setup.log"
+            if ($setup.ExitCode -ne 0) { throw "The installer exited with $($setup.ExitCode)" }
+            $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter Toolup.exe | Select-Object -First 1
+            if (-not $exe) { throw "The installer put no Toolup.exe under $env:LOCALAPPDATA\Programs" }
+          } else {
+            Expand-Archive -Path $file -DestinationPath "$env:RUNNER_TEMP\apps"
+            $exe = Get-Item "$env:RUNNER_TEMP\apps\Toolup\Toolup.exe"
+          }
+          $root = $exe.Directory.FullName
+          $config = Join-Path $root 'nsh\assets\nsh-updater.json'
+          function Get-Version { (Get-Content -Raw $config | ConvertFrom-Json).version }
+          $data = Join-Path $env:APPDATA 'com.fengmk2.toolup'
+          $log = Join-Path $data 'logs\app.log'
+          function Test-Log([string]$text) { (Test-Path $log) -and (Select-String -Path $log -SimpleMatch -Quiet -Pattern $text) }
+          # Starts the app, waits up to 90 seconds for its window, and returns the process.
+          function Start-Toolup([string]$name) {
+            $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput "$logs\$name.log" -RedirectStandardError "$logs\$name.err.log"
+            $deadline = (Get-Date).AddSeconds(90)
+            while ((Get-Date) -lt $deadline -and -not $p.HasExited) {
+              Start-Sleep -Seconds 1
+              $p.Refresh()
+              if ($p.MainWindowHandle -ne 0) { return $p }
+            }
+            throw "The app showed no window"
+          }
+          # Closes the main window, as the user's close does, and waits up to a minute for the exit.
+          function Stop-Toolup($p) {
+            [void]$p.CloseMainWindow()
+            if (-not $p.WaitForExit(60000)) { Stop-Process -Id $p.Id -Force; throw "The app did not quit within a minute" }
+          }
+
+          try {
+            $installed = Get-Version
+            "Installed $installed at $root"
+            if ($installed -ne $env:FROM) { throw "The package holds version $installed, not $env:FROM" }
+
+            New-Item -ItemType Directory -Force (Join-Path $data 'updates') | Out-Null
+            Set-Content -Path (Join-Path $data 'updates\prompt.json') -Value '{"automatic":true}'
+
+            $p = Start-Toolup 'first'
+            $staged = $false
+            $deadline = (Get-Date).AddSeconds(180)
+            while ((Get-Date) -lt $deadline) {
+              if ($p.HasExited) { throw "The app exited on its own" }
+              if (Test-Log "version $env:TO installs as the app quits") { $staged = $true; break }
+              if ((Test-Log 'updater: check:') -or (Test-Log 'cannot install version')) { break }
+              Start-Sleep -Seconds 1
+            }
+            if (Test-Path $log) { Select-String -Path $log -SimpleMatch -Pattern 'updater' | ForEach-Object Line }
+            if (-not $staged) { Stop-Process -Id $p.Id -Force; throw "$env:FROM did not download $env:TO to install as it quits" }
+
+            Stop-Toolup $p
+            if (-not (Test-Log "installed version $env:TO as the app quit")) { throw "The app quit without installing $env:TO" }
+            $now = Get-Version
+            "On disk after the quit: $now"
+            if ($now -ne $env:TO) { throw "The app on disk is $now, not $env:TO" }
+            # The installer's uninstaller stays beside the app, for Installed apps to remove it.
+            if ($installer) {
+              $uninstaller = Get-ChildItem $root -Filter 'unins*.exe'
+              if (-not $uninstaller) { throw "The update removed the uninstaller" }
+              "Kept $($uninstaller.Name)"
+            }
+
+            # The new version starts, runs its own check and quits.
+            $p = Start-Toolup 'second'
+            Start-Sleep -Seconds 20
+            if ($p.HasExited) { throw "$env:TO exited on its own after the update" }
+            Stop-Toolup $p
+            "$env:FROM updated itself to $env:TO, which starts"
+          } finally {
+            if (Test-Path $log) { Copy-Item $log "$logs\app.log" }
+          }
+
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: rehearsal-${{ runner.os }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/rehearsal-logs
+          retention-days: 7
