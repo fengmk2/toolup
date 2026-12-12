@@ -11,7 +11,7 @@ Merging the release PR starts a release: the PR changes the version, and a push 
 Decided (2026-12-11):
 
 - 0.1.0, published on 2026-12-11, has the windowed app only: unsigned, without self-update, install scripts or an icon. 0.2.0, published on 2026-12-12, is the same with an icon, and 0.3.0, published the same day, adds self-update. The full scope in this RFC, every platform with the windowed app and the terminal app, moves to 0.4.0.
-- The Homebrew tap lives in this repository. Nothing goes to homebrew-core. It arrives in 0.4.0, with the terminal app's packages and signing: 0.1.0 to 0.3.0 have no terminal app for the formula, and Gatekeeper blocks an unsigned app from the cask the first time it opens.
+- The Homebrew tap lives in this repository. Nothing goes to homebrew-core. It arrives in 0.4.0 with the terminal app's packages, still unsigned: 0.1.0 to 0.3.0 have no terminal app for the formula. The cask removes the quarantine attribute after install, so Gatekeeper does not stop the unsigned app the first time it opens (decided 2026-12-12).
 - 0.3.0 has self-update in the windowed app. The terminal app gets it with its packages. 0.1.0 and 0.2.0 have none, so their users download 0.3.0 or later by hand.
 - The repository is public, since 2026-12-11. Before that, gitleaks scanned 44 commits and found no secrets.
 - The app id is `com.fengmk2.toolup`. Once released, self-update, the settings directory and the operating system all identify the app by it, so it stays fixed.
@@ -107,7 +107,7 @@ The first manifest run has to show whether the `universal` zip can serve both th
 
 - A zip downloaded in a browser has the quarantine attribute, and Gatekeeper blocks the extracted `.app` the first time it opens. From macOS 15, the user clicks "Open Anyway" in System Settings > Privacy & Security, or runs `xattr -dr com.apple.quarantine /Applications/Toolup.app`. The README's Install section spells out this step. The release notes of 0.1.0 did too, and from 0.2.0 they leave it out.
 - Files downloaded with `curl` have no quarantine attribute. Gatekeeper does not block the terminal app that `install.sh` installs, the windowed app that `install.sh --app` installs, or a new version that self-update downloads.
-- Homebrew adds the quarantine attribute to apps that casks download, and Homebrew 5.0 removed `--no-quarantine`, so a windowed app installed from the cask gets blocked on first open too. While the app is unsigned, the windowed app ships without a cask, and users install it with `install.sh --app`. This does not affect the terminal app from the formula.
+- Homebrew adds the quarantine attribute to apps that casks download, and Homebrew 5.0 removed `--no-quarantine`, so Gatekeeper would block a windowed app from the cask on first open too. The cask in this repository removes the attribute after install, in `postflight_steps` (the form Homebrew 7 requires in place of a `postflight` block), so the app opens like one from `install.sh --app`. Homebrew checks the zip's SHA-256 before that step runs. The terminal app from the formula never gets the attribute.
 
 **macOS, once we sign.** Join the Apple Developer Program (99 US dollars a year) and get a Developer ID Application certificate. The workflow takes four steps:
 
@@ -118,7 +118,7 @@ The first manifest run has to show whether the `universal` zip can serve both th
 
 Notarization requires a signature with the hardened runtime and a timestamp. NSH's signing code lives in the `nsh` command, and I have not seen the arguments it passes, so the first packaging run has to check this. If the signature falls short, the workflow re-signs with `codesign` itself. The terminal app's executables get signed with the same certificate and go to notarization in a zip.
 
-What staying unsigned costs: from macOS 15, users can no longer open a blocked app by Control-clicking it; they have to allow it in System Settings > Privacy & Security. Homebrew 5.0 removed `--no-quarantine` and announced that from 2026-09-01 it disables casks that fail the Gatekeeper check (see References). That rule covers the tap in this repository too.
+What staying unsigned costs: from macOS 15, users can no longer open a blocked app by Control-clicking it; they have to allow it in System Settings > Privacy & Security. Homebrew 5.0 removed `--no-quarantine` and announced that from 2026-09-01 it disables casks that fail the Gatekeeper check (see References). That rule covers Homebrew's own casks: in Homebrew 7.0.21, `brew audit` runs the signing check only for official taps or with `--signing`, and no style rule stops a third-party cask from removing the attribute.
 
 **Windows.** I suggest leaving 0.4.0 unsigned. The options:
 
@@ -160,10 +160,10 @@ If any check fails, it creates nothing. Then it packages in parallel:
 | Job | Runner | What it does |
 |---|---|---|
 | macOS windowed app | `macos-latest` (arm64) | Package with `--arch universal`, sign, notarize, staple, zip |
-| macOS terminal app, arm64 | `macos-latest` | `nsh package --target tui`, sign, notarize |
+| macOS terminal app, arm64 | `macos-latest` | `nsh package --target tui`, later signed and notarized |
 | macOS terminal app, x86_64 | `macos-15-intel` | The same. `nsh package --target tui` builds only for the host |
 | Linux windowed app | `ubuntu-24.04`, `ubuntu-24.04-arm` | Install `libgtk-4-dev`, then `nsh package --target linux` |
-| Linux terminal app | `ubuntu-latest`, `ubuntu-24.04-arm` | The prototype's `relink.sh` (glibc 2.17) and `musl.sh` |
+| Linux terminal app | `ubuntu-24.04`, `ubuntu-24.04-arm` | `nsh package --target tui` with zig as the linker (glibc 2.17); later also the prototype's `musl.sh` |
 | Windows windowed app and terminal app | `windows-latest`, `windows-11-arm` | `nsh package --target windows` and `--target tui`. When Inno Setup 6 is on the machine, `nsh package` also writes `Toolup.iss` and compiles it into `Toolup-setup.exe` (`PrivilegesRequired=lowest`). `windows-latest` comes with Inno Setup; `windows-11-arm` needs checking |
 
 In the prototype, a first build took 12 to 18 minutes on Linux and 21 to 35 minutes on Windows; with a restored cache, it took 1.5 to 3.5 minutes on Linux and 3 minutes on Windows. Each platform's build directory compresses to about 1 GB, and GitHub caps each repository's cache at 10 GB, so with more jobs we have to choose what to cache.
@@ -193,7 +193,7 @@ We never delete a published version. If it has a problem, release a patch versio
 
 ### 5. After publishing (`release-published.yml`, started by the release event)
 
-From the release's `SHA256SUMS`, the workflow generates these files and commits them to `main` in this repository:
+From the release's `SHA256SUMS`, the workflow generates these files and commits them to `main` in this repository. Since 2026-12-12 it writes the two Homebrew files with `.github/scripts/homebrew.sh`; the Scoop manifests wait for the Windows terminal app:
 
 | File | Contents |
 |---|---|
@@ -202,7 +202,7 @@ From the release's `SHA256SUMS`, the workflow generates these files and commits 
 | `bucket/toolup.json` | Windows terminal app, command `toolup` |
 | `bucket/toolup-app.json` | Windows windowed app: creates a Start menu shortcut and stays off PATH |
 
-Before committing, the workflow checks the generated Ruby files with `brew style`. The workflow's `permissions` grant `contents: write`. Commits pushed with `GITHUB_TOKEN` do not start CI. If `main` later requires PRs, this step opens a PR instead.
+Before committing, the workflow checks the generated Ruby files with `brew style`, puts them in a tap of their own on each runner, and installs through Homebrew on macOS (`macos-latest` and `macos-15-intel`) and Linux (`ubuntu-24.04` and `ubuntu-24.04-arm`): the formula, `brew test` and the `toolup` on PATH everywhere, and on macOS the cask, which must leave no quarantine attribute and open a window. A pre-release, such as 0.4.0-rc.3, stops after these installs, so the tap keeps the latest release. A run started by hand for an older version leaves a newer tap alone. The workflow's `permissions` grant `contents: write`. Commits pushed with `GITHUB_TOKEN` do not start CI. If `main` later requires PRs, this step opens a PR instead.
 
 Users install like this:
 
@@ -284,7 +284,7 @@ A version can only update itself with the abilities it shipped with. 0.1.0 and 0
 | The install script, or a zip or installer from a release | The app replaces itself: the whole `.app` on macOS, the whole directory on Linux, and the directory's files one by one on Windows (NSH's approach, since Windows does not allow renaming the directory of a running program) |
 | The Inno Setup installer (Windows windowed app) | The same. The version that the uninstall entry shows under the system's "Installed apps" stays the same until the next install from an installer |
 | Homebrew cask (windowed app) | The app replaces itself. The cask declares `auto_updates true`, so Homebrew does not compete with it |
-| Homebrew formula (terminal app) | No replacement; the app suggests `brew upgrade toolup` |
+| Homebrew formula (terminal app) | No replacement: the terminal app never looks for an update, and `brew upgrade toolup` installs the next version |
 | Scoop | No replacement; the app suggests `scoop update toolup` or `scoop update toolup-app` |
 | A location the user cannot write to | No replacement; the app links to the download page. NSH handles this case itself |
 
@@ -317,7 +317,7 @@ The executable's path tells the install method: under Homebrew's `Cellar/` means
 5. ~~Package the windowed app for all three platforms in CI, start it once and take a screenshot.~~ [package.yml](../.github/workflows/package.yml) does it, and `release.yml` calls it. Signing comes with item 1's decisions.
 6. ~~A version script, a CI check and `CHANGELOG.md`.~~ Added in PR 3.
 7. ~~Generate the update manifest key and wire up self-update in the windowed app~~ (2026-12-12, shipped in 0.3.0), and in the terminal app.
-8. Write `release.yml` (PR 3 added an unsigned, windowed-only version, started by merging a release PR), `release-published.yml`, `install.sh` and `install.ps1`, and move the prototype's Linux packaging scripts into their permanent place. ~~Set up the environment `release`~~ (2026-12-12: `main` only, with `UPDATE_KEY`), and add the signing secrets when signing comes.
+8. Write `release.yml` (PR 3 added an unsigned, windowed-only version, started by merging a release PR), ~~`release-published.yml`~~ (2026-12-12, for Homebrew), `install.sh` and `install.ps1`, and move the prototype's Linux packaging scripts into their permanent place (`zig-link.sh` moved to `.github/scripts` on 2026-12-12; `musl.sh` waits for the install scripts). ~~Package the terminal app for macOS and Linux~~ ([package-tui.yml](../.github/workflows/package-tui.yml), 2026-12-12); Windows waits. ~~Set up the environment `release`~~ (2026-12-12: `main` only, with `UPDATE_KEY`), and add the signing secrets when signing comes.
 9. ~~Rehearse with two prereleases first: `0.4.0-rc.1` and `0.4.0-rc.2`.~~ Done for the windowed app on 2026-12-12; see "The rehearsal" under Self-update. Run it again for the terminal app once its packages exist. A prerelease never becomes `latest`, so neither the install scripts nor installed apps can see it. When packaging rc.1, point its three manifest addresses at rc.2's fixed address (`releases/download/v0.4.0-rc.2/…`), install rc.1 on each platform, and see whether it updates to rc.2. Release 0.4.0 once the rehearsal passes. 0.3.0 shipped without this rehearsal: its signed manifest and archives were checked before and after publishing, and installed on macOS only (see "Checked on 2026-12-12").
 
 ## Found along the way

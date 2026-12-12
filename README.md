@@ -78,14 +78,39 @@ Download the desktop app for your system from the [latest release](https://githu
 
 The Linux app needs GTK 4.14 or newer: Ubuntu 24.04, Debian 13, Fedora 40 or later.
 
+From 0.4.0-rc.3, each release also has the terminal app, `toolup-tui-<version>-<system>-<arch>.tar.gz`, for macOS
+(aarch64 and x86_64) and Linux (x86_64 and aarch64). Unpack it and run `toolup`, with the `nsh` folder beside it. The
+Linux build needs glibc 2.17 or newer, so it runs on CentOS 7 and later.
+
+### Homebrew
+
+From 0.4.0, the repository is also a Homebrew tap with both apps, on macOS and Linux:
+
+```bash
+brew tap fengmk2/toolup https://github.com/fengmk2/toolup
+```
+
+```bash
+brew install toolup
+```
+
+```bash
+brew install --cask toolup
+```
+
+The first command needs the URL because the repository's name does not start with `homebrew-`. `brew install toolup`
+installs the terminal app as `toolup`, and `brew upgrade` updates it. `--cask` installs the desktop app on macOS,
+which updates itself. The cask removes the quarantine attribute after install, so macOS does not stop the unsigned
+app the first time it opens.
+
 The files are not signed. macOS stops the app the first time you open it: open System Settings, Privacy & Security,
 and click "Open Anyway", or run `xattr -dr com.apple.quarantine /Applications/Toolup.app`. Windows SmartScreen stops
 the installer: click "More info", then "Run anyway". `SHA256SUMS` in the release holds each file's SHA-256, and
 `gh attestation verify <file> --repo fengmk2/toolup` checks that the Release workflow built a file.
 
 0.2.0 and earlier do not update themselves: download a new release the same way. Later versions look for one at start
-and once a day, and install only an update signed with the key of Toolup's releases. The terminal app has no
-release; build it from source.
+and once a day, and install only an update signed with the key of Toolup's releases. The terminal app does not update
+itself: install it with Homebrew, or download the next release.
 
 ## Build from source
 
@@ -200,8 +225,13 @@ with headless Chrome.
   narrower than 900, and keeps the files under their
   release names (`Toolup-<version>-<platform>`), a screenshot and the app's output as the run's artifacts for five
   days. The packages are not signed.
+- [package-tui.yml](.github/workflows/package-tui.yml) packages the terminal app on the same changes, for macOS
+  (Apple silicon on `macos-latest`, Intel on `macos-15-intel`) and Linux (x86_64 and aarch64, linked by zig against
+  glibc 2.17). Each job starts the package in a pseudo-terminal, waits for the first tab and quits it with SIGTERM.
 - [release.yml](.github/workflows/release.yml) builds a release as a draft when a push to `main` changes the
   version: see Releasing below.
+- [release-published.yml](.github/workflows/release-published.yml) runs when a release is published: see
+  Releasing below.
 - [update-rehearsal.yml](.github/workflows/update-rehearsal.yml) installs a published release on each platform,
   lets it update itself to the next one and starts the result. Only a person starts it.
 - [workflows.yml](.github/workflows/workflows.yml) runs actionlint, with shellcheck, when a workflow file changes.
@@ -210,7 +240,8 @@ with headless Chrome.
 
 ### Releasing
 
-[RFC 0002](rfcs/0002-release-process.md) describes the process. For now it covers the windowed app, unsigned.
+[RFC 0002](rfcs/0002-release-process.md) describes the process. For now it covers the windowed app and the terminal
+app, unsigned, and the Homebrew tap.
 
 1. On a branch, run `scripts/version.sh 0.1.0`. It sets the version in `app/nsh.json` (with the version it
    requires of the native module), `app/nsh.lock`, both `Cargo.toml` and both `Cargo.lock`, and raises `build` in
@@ -218,16 +249,20 @@ with headless Chrome.
    neither `releases/latest` nor installed apps see.
 2. Add a `## 0.1.0 - <date>` section to [CHANGELOG.md](CHANGELOG.md). The release's notes come from it.
 3. Open a PR, and merge it when CI passes.
-4. The merge changes the version on `main`, and that starts the Release workflow. It packages the app on every
-   platform, opens each package's window once, and creates a draft release with the files, `SHA256SUMS` and build
-   attestations. It also signs `latest.json`, the manifest the installed apps update from, with `UPDATE_KEY`, a
-   secret of the `release` environment. After a failed run, delete any draft it left and start the workflow again
+4. The merge changes the version on `main`, and that starts the Release workflow. It packages the windowed app on
+   every platform and the terminal app on macOS and Linux, starts each package once, and creates a draft release
+   with the files, `SHA256SUMS` and build attestations. It also signs `latest.json`, the manifest the installed apps
+   update from, with `UPDATE_KEY`, a secret of the `release` environment. After a failed run, delete any draft it left and start the workflow again
    by hand:
 
    ```bash
    gh workflow run release.yml -f version=0.1.0
    ```
-5. Read the draft on GitHub and publish it. Publishing creates the tag `v0.1.0`.
+5. Read the draft on GitHub and publish it. Publishing creates the tag `v0.1.0` and starts
+   [release-published.yml](.github/workflows/release-published.yml). It writes the Homebrew formula and cask from the
+   release's `SHA256SUMS`, installs both through Homebrew on macOS (both processors) and Linux (both processors), and
+   starts what Homebrew installed. For a regular release it then commits `Formula/toolup.rb` and `Casks/toolup.rb` to
+   `main`; a pre-release stops after the installs.
 
 ## Project layout
 
