@@ -80,7 +80,8 @@ The Linux app needs GTK 4.14 or newer: Ubuntu 24.04, Debian 13, Fedora 40 or lat
 
 From 0.4.0-rc.3, each release also has the terminal app, `toolup-tui-<version>-<system>-<arch>.tar.gz`, for macOS
 (aarch64 and x86_64) and Linux (x86_64 and aarch64). Unpack it and run `toolup`, with the `nsh` folder beside it. The
-Linux build needs glibc 2.17 or newer, so it runs on CentOS 7 and later.
+Linux build needs glibc 2.17 or newer, so it runs on CentOS 7 and later. From 0.5.0, Windows x86_64 has it too, as
+`toolup-tui-<version>-windows-x86_64.zip`: unzip it and run `Toolup\toolup.exe` in a terminal.
 
 The files are not signed. macOS stops the app the first time you open it: open System Settings, Privacy & Security,
 and click "Open Anyway", or run `xattr -dr com.apple.quarantine /Applications/Toolup.app`. Windows SmartScreen stops
@@ -231,7 +232,9 @@ with headless Chrome.
   days. The packages are not signed.
 - [package-tui.yml](.github/workflows/package-tui.yml) packages the terminal app on the same changes, for macOS
   (Apple silicon on `macos-latest`, Intel on `macos-15-intel`) and Linux (x86_64 and aarch64, linked by zig against
-  glibc 2.17). Each job starts the package in a pseudo-terminal, waits for the first tab and quits it with SIGTERM.
+  glibc 2.17) and Windows (x86_64). Each job starts the package and waits for the first tab: in a pseudo-terminal on
+  macOS and Linux, then quits it with SIGTERM, and in a console of its own on Windows, whose screen the check reads
+  before it presses Ctrl+C. Windows gets a zip in place of NSH's tar.gz.
 - [release.yml](.github/workflows/release.yml) builds a release as a draft when a push to `main` changes the
   version: see Releasing below.
 - [release-published.yml](.github/workflows/release-published.yml) runs when a release is published: see
@@ -254,7 +257,7 @@ app, unsigned, and the Homebrew tap.
 2. Add a `## 0.1.0 - <date>` section to [CHANGELOG.md](CHANGELOG.md). The release's notes come from it.
 3. Open a PR, and merge it when CI passes.
 4. The merge changes the version on `main`, and that starts the Release workflow. It packages the windowed app on
-   every platform and the terminal app on macOS and Linux, starts each package once, and creates a draft release
+   every platform and the terminal app on macOS, Linux and Windows x86_64, starts each package once, and creates a draft release
    with the files, `SHA256SUMS` and build attestations. It also signs `latest.json`, the manifest the installed apps
    update from, with `UPDATE_KEY`, a secret of the `release` environment. After a failed run, delete any draft it left and start the workflow again
    by hand:

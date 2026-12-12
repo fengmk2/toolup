@@ -5,6 +5,8 @@ version may change what the one before it did. The Release workflow takes a vers
 
 ## Unreleased
 
+- Each release carries the terminal app for Windows x86_64, `toolup-tui-<version>-windows-x86_64.zip`. Unzip it
+  and run `Toolup\toolup.exe` in a terminal.
 - The update check says when Homebrew does not trust the tap a formula came from, and shows the `brew trust`
   command to run. Homebrew 7 leaves such a formula out of `brew outdated`, and Toolup used to call it up to date.
 
