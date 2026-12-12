@@ -105,30 +105,40 @@ jobs:
             dirname "$brew" >> "$GITHUB_PATH"
           fi
 
-      # The files as a tap of their own, since the release is not on main yet, or never will be.
-      - name: A tap with the release's files
+      # The README's commands, on a Git repository of the release's files in place of this one:
+      # the release is not on main yet, or never will be. Homebrew 7 loads formulae and casks
+      # by their short names only from a tap someone trusted.
+      - name: Tap and trust the release's files
         run: |
           brew --version
-          brew tap-new --no-git toolup/try
-          tap=$(brew --repository toolup/try)
-          mkdir -p "$tap/Formula" "$tap/Casks"
-          cp "$RUNNER_TEMP/tap/Formula/toolup.rb" "$tap/Formula/"
-          cp "$RUNNER_TEMP/tap/Casks/toolup.rb" "$tap/Casks/"
+          repo="$RUNNER_TEMP/tap-repo"
+          mkdir -p "$repo/Formula" "$repo/Casks"
+          cp "$RUNNER_TEMP/tap/Formula/toolup.rb" "$repo/Formula/"
+          cp "$RUNNER_TEMP/tap/Casks/toolup.rb" "$repo/Casks/"
+          git -C "$repo" init -q
+          git -C "$repo" add .
+          git -C "$repo" -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "The tap of the release"
+          brew tap toolup/try "$repo"
+          echo "Before brew trust:"
+          brew info --formula toolup 2>&1 | head -3 || true
+          brew trust toolup/try
+          brew tap-info toolup/try
 
       - name: Install the terminal app
         run: |
-          brew install toolup/try/toolup
-          brew list --verbose toolup/try/toolup
+          brew install toolup
+          brew list --verbose toolup
           exe=$(brew --prefix)/bin/toolup
           ls -l "$exe"
-          brew test --verbose toolup/try/toolup
+          brew test --verbose toolup
           # Through the link on PATH, as a user starts it.
           if ! command -v ruby > /dev/null; then
             sudo apt-get update
             sudo apt-get install -y --no-install-recommends ruby
           fi
           ruby .github/scripts/tui-first-screen.rb toolup
-          brew uninstall toolup/try/toolup
+          brew uninstall toolup
           if [ -e "$exe" ]; then echo "::error::$exe is still there"; exit 1; fi
 
       - name: Install the desktop app
@@ -137,8 +147,8 @@ jobs:
           VERSION: ${{ needs.tap.outputs.version }}
         run: |
           app=/Applications/Toolup.app
-          brew install --cask toolup/try/toolup
-          zip=$(brew --cache --cask toolup/try/toolup)
+          brew install --cask toolup
+          zip=$(brew --cache --cask toolup)
           echo "Homebrew's download: $(xattr -p com.apple.quarantine "$zip" 2>/dev/null || echo "no quarantine")"
           if xattr -lr "$app" | grep -q com.apple.quarantine; then
             echo "::error::$app is in quarantine, and Gatekeeper would stop it"
@@ -162,7 +172,7 @@ jobs:
           "$RUNNER_TEMP/quit" "$pid"
           wait "$pid" || true
 
-          brew uninstall --cask toolup/try/toolup
+          brew uninstall --cask toolup
           if [ -e "$app" ]; then echo "::error::$app is still there"; exit 1; fi
 
   commit:

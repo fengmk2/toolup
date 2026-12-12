@@ -82,12 +82,25 @@ From 0.4.0-rc.3, each release also has the terminal app, `toolup-tui-<version>-<
 (aarch64 and x86_64) and Linux (x86_64 and aarch64). Unpack it and run `toolup`, with the `nsh` folder beside it. The
 Linux build needs glibc 2.17 or newer, so it runs on CentOS 7 and later.
 
+The files are not signed. macOS stops the app the first time you open it: open System Settings, Privacy & Security,
+and click "Open Anyway", or run `xattr -dr com.apple.quarantine /Applications/Toolup.app`. Windows SmartScreen stops
+the installer: click "More info", then "Run anyway". `SHA256SUMS` in the release holds each file's SHA-256, and
+`gh attestation verify <file> --repo fengmk2/toolup` checks that the Release workflow built a file.
+
+0.2.0 and earlier do not update themselves: download a new release the same way. Later versions look for one at start
+and once a day, and install only an update signed with the key of Toolup's releases. The terminal app does not update
+itself: install it with Homebrew, or download the next release.
+
 ### Homebrew
 
 From 0.4.0, the repository is also a Homebrew tap with both apps, on macOS and Linux:
 
 ```bash
 brew tap fengmk2/toolup https://github.com/fengmk2/toolup
+```
+
+```bash
+brew trust fengmk2/toolup
 ```
 
 ```bash
@@ -98,19 +111,10 @@ brew install toolup
 brew install --cask toolup
 ```
 
-The first command needs the URL because the repository's name does not start with `homebrew-`. `brew install toolup`
-installs the terminal app as `toolup`, and `brew upgrade` updates it. `--cask` installs the desktop app on macOS,
-which updates itself. The cask removes the quarantine attribute after install, so macOS does not stop the unsigned
-app the first time it opens.
-
-The files are not signed. macOS stops the app the first time you open it: open System Settings, Privacy & Security,
-and click "Open Anyway", or run `xattr -dr com.apple.quarantine /Applications/Toolup.app`. Windows SmartScreen stops
-the installer: click "More info", then "Run anyway". `SHA256SUMS` in the release holds each file's SHA-256, and
-`gh attestation verify <file> --repo fengmk2/toolup` checks that the Release workflow built a file.
-
-0.2.0 and earlier do not update themselves: download a new release the same way. Later versions look for one at start
-and once a day, and install only an update signed with the key of Toolup's releases. The terminal app does not update
-itself: install it with Homebrew, or download the next release.
+The first command needs the URL because the repository's name does not start with `homebrew-`. Homebrew 7 loads
+formulae and casks only from taps you trust, hence the second. `brew install toolup` installs the terminal app as
+`toolup`, and `brew upgrade` updates it. `--cask` installs the desktop app on macOS, which updates itself. The cask
+removes the quarantine attribute after install, so macOS does not stop the unsigned app the first time it opens.
 
 ## Build from source
 
