@@ -1,7 +1,7 @@
-# .github/scripts/homebrew.sh wrote this file for Toolup 0.4.0. Each release replaces it.
+# .github/scripts/homebrew.sh wrote this file for Toolup 0.5.0. Each release replaces it.
 cask "toolup" do
-  version "0.4.0"
-  sha256 "562d5809cb2c05d2d8caea93db65b34582bdc0e7dd0d6bcd0ece72370e96f8b3"
+  version "0.5.0"
+  sha256 "d43ffe17dc2eb1214a42c29bba6e95f41ad80badd12bb22a5ae9c4ffcd77d5c1"
 
   url "https://github.com/fengmk2/toolup/releases/download/v#{version}/Toolup-#{version}-macos-universal.zip"
   name "Toolup"
