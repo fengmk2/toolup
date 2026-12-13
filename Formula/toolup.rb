@@ -1,31 +1,31 @@
-# .github/scripts/homebrew.sh wrote this file for Toolup 0.5.0. Each release replaces it.
+# .github/scripts/homebrew.sh wrote this file for Toolup 0.5.1. Each release replaces it.
 class Toolup < Formula
   desc "Install, update and remove developer command-line tools"
   homepage "https://github.com/fengmk2/toolup"
-  version "0.5.0"
+  version "0.5.1"
   license "MIT"
 
   on_macos do
     depends_on macos: :sonoma
 
     on_arm do
-      url "https://github.com/fengmk2/toolup/releases/download/v0.5.0/toolup-tui-0.5.0-macos-aarch64.tar.gz"
-      sha256 "942c924ecbce39a8f9d0f7224dc1176945dd219e1ac1427436cefa8e531f056b"
+      url "https://github.com/fengmk2/toolup/releases/download/v0.5.1/toolup-tui-0.5.1-macos-aarch64.tar.gz"
+      sha256 "3e73009fbb3ca72a3224ee2a45c4df461f602a6bf7d338cb0bb7d43e99f49db5"
     end
     on_intel do
-      url "https://github.com/fengmk2/toolup/releases/download/v0.5.0/toolup-tui-0.5.0-macos-x86_64.tar.gz"
-      sha256 "8eeef5cc83795ec0717e682fba5d4b6dc959fd095804b3ed84f690d835c1c6a9"
+      url "https://github.com/fengmk2/toolup/releases/download/v0.5.1/toolup-tui-0.5.1-macos-x86_64.tar.gz"
+      sha256 "0bacad612a821e5e97e7492feb881d9d3db4262bea3e076e00f29eadbd467864"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/fengmk2/toolup/releases/download/v0.5.0/toolup-tui-0.5.0-linux-aarch64.tar.gz"
-      sha256 "7b007a7a2ed6e187a27502b5c80170dd234abdc5218842ca921eb84c30e67ae2"
+      url "https://github.com/fengmk2/toolup/releases/download/v0.5.1/toolup-tui-0.5.1-linux-aarch64.tar.gz"
+      sha256 "9c3d58bdbd448afafd94272a9925881a6c8ef7c05a7273d1268ea15f449edf04"
     end
     on_intel do
-      url "https://github.com/fengmk2/toolup/releases/download/v0.5.0/toolup-tui-0.5.0-linux-x86_64.tar.gz"
-      sha256 "55ff8a5221213ef36ebfeb8d1619dadb4b4067be300fea7bd39de1d04edc62af"
+      url "https://github.com/fengmk2/toolup/releases/download/v0.5.1/toolup-tui-0.5.1-linux-x86_64.tar.gz"
+      sha256 "42a662ac00688587f81a35ba5eea3faf9f7f0820d5adb8d2091981efec5b418a"
     end
   end
 
