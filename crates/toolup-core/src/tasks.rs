@@ -992,12 +992,11 @@ fn verify(
         return Ok(());
     };
     // A Vite+ shim would run, and first download, the version a project directory asks for:
-    // `vp env` gave the scan its version.
+    // `vp env current` gave the scan its version.
     let version = match new.source {
-        SourceKind::VitePlus => new
-            .version
-            .clone()
-            .ok_or_else(|| format!("`vp env list` shows no {name} that Vite+ downloaded.{kept}"))?,
+        SourceKind::VitePlus => new.version.clone().ok_or_else(|| {
+            format!("`vp env current` did not say which {name} Vite+ downloaded.{kept}")
+        })?,
         _ => {
             let output = process::run(path, &tool.version_args, VERIFY_LIMIT);
             let version = output.and_then(|output| {

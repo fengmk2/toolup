@@ -40,6 +40,18 @@ pub struct Report {
     /// another installation has, and a tool installed more than once (`diagnose`).
     #[serde(default)]
     pub findings: Vec<Finding>,
+    /// The tools whose Vite+ shim would download a version at its next run, by id. Such a shim
+    /// is no installation.
+    #[serde(default)]
+    pub pending: Vec<Pending>,
+}
+
+/// A version of Node.js or a package manager that Vite+'s shim runs from the home directory, and
+/// that Vite+ has not downloaded yet: the default follows the newest release, and one came out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pending {
+    pub tool: String,
+    pub version: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -141,12 +153,13 @@ pub fn scan(catalog: &Catalog, machine: &Machine) -> Report {
             winget::packages(catalog, &installed)
         });
         let packages = sources::records(&layout);
-        let (tools, packages) = find(catalog, machine, &layout, packages, || {
+        let (tools, packages, pending) = find(catalog, machine, &layout, packages, || {
             let mut late = npm.join().unwrap_or_default();
             late.extend(winget.join().unwrap_or_default());
             late
         });
         let mut report = finish(catalog, machine, tools, packages, started);
+        report.pending = pending;
         // The update check says so when the rules do not read.
         let _ = rules::apply(&mut report, machine);
         report
@@ -161,7 +174,7 @@ fn find(
     layout: &Layout,
     mut packages: Vec<Package>,
     late: impl FnOnce() -> Vec<Package>,
-) -> (Vec<ToolReport>, Vec<Package>) {
+) -> (Vec<ToolReport>, Vec<Package>, Vec<Pending>) {
     let mut found_tools: Vec<(&Tool, Vec<Instance>)> = Vec::new();
     for tool in catalog.tools() {
         let methods: Vec<&Method> = tool
@@ -262,9 +275,9 @@ fn find(
         found_tools.push((tool, instances));
     }
 
-    // Vite+ says which versions it keeps. A shim it did not download anything for is no
+    // Vite+ says which versions its shims run. A shim whose version it did not download is no
     // installation yet.
-    keep_vite_plus(&mut found_tools, machine);
+    let pending = keep_vite_plus(&mut found_tools, machine);
 
     // Ask the tools whose version no record gave, while the slow sources finish. A Vite+ shim
     // would download a version first: `vp env` answers for those. So would a shim of Corepack,
@@ -384,59 +397,100 @@ fn find(
     }
 
     tools.sort_by_key(|tool| tool.name.to_lowercase());
-    (tools, packages)
+    (tools, packages, pending)
 }
 
-/// The installations of Node.js and the package managers that Vite+ keeps: their versions and
-/// whether the user set an exact default, as `vp env` says. A shim with nothing downloaded behind
-/// it goes, and so the tool is not installed. Vite+'s `npm` without an npm of Vite+'s own runs
-/// the npm that comes with Vite+'s Node.js: that one belongs to the Node.js. While the shims run
-/// another Node.js first (`vp env off node`), the next installation on PATH is the one that runs.
-fn keep_vite_plus(found_tools: &mut [(&Tool, Vec<Instance>)], machine: &Machine) {
+/// The installations of Node.js and the package managers that Vite+ keeps: the version its shim
+/// runs from the home directory, once Vite+ has downloaded it, and whether the user set an exact
+/// default, as `vp env` says. A shim whose version is not downloaded goes, and so the tool is not
+/// installed: the report says which version it would download. Vite+'s `npm` without an npm of
+/// Vite+'s own runs the npm that comes with Vite+'s Node.js: that one belongs to the Node.js.
+/// While the shims run another Node.js first (`vp env off node`), the next installation on PATH
+/// is the one that runs.
+fn keep_vite_plus(found_tools: &mut [(&Tool, Vec<Instance>)], machine: &Machine) -> Vec<Pending> {
+    let kept = |instance: &Instance| instance.source == SourceKind::VitePlus;
     let shim = found_tools.iter().find_map(|(_, instances)| {
-        let kept = instances
-            .iter()
-            .find(|instance| instance.source == SourceKind::VitePlus);
-        kept?.path.clone()
+        let found = instances.iter().find(|instance| kept(instance));
+        found?.path.clone()
     });
     let Some(shim) = shim else {
-        return;
+        return Vec::new();
     };
+    // Vite+ answers for the tools whose shim the scan found, and for Node.js, whose npm Vite+'s
+    // `npm` may run.
+    let mut components = vec![Component::Node];
+    for (tool, instances) in found_tools.iter() {
+        let component = component(tool, machine.platform);
+        if let Some(component) = component.filter(|_| instances.iter().any(kept))
+            && !components.contains(&component)
+        {
+            components.push(component);
+        }
+    }
     // `None` when `vp` does not answer: the installations stay, of an unknown version.
-    let state = vite_plus::beside(machine, &shim).and_then(|vp| vite_plus::state(&vp, machine));
+    let Some(state) = vite_plus::beside(machine, &shim)
+        .and_then(|vp| vite_plus::state(&vp, machine, &components))
+    else {
+        return Vec::new();
+    };
+    let mut pending = Vec::new();
     for (tool, instances) in found_tools.iter_mut() {
         let Some(component) = component(tool, machine.platform) else {
             continue;
         };
-        let Some(state) = &state else {
+        if !instances.iter().any(kept) {
             continue;
+        }
+        let current = state.current(component);
+        let node = state.current(Component::Node);
+        let bundled = match current {
+            Some(current) => current.bundled(),
+            None => state.listed(component).is_empty(),
         };
-        let kept = |instance: &Instance| instance.source == SourceKind::VitePlus;
-        let with_node = state
-            .current
-            .as_ref()
-            .filter(|_| component == Component::Npm && !state.system_first())
-            .and_then(vite_plus::Current::npm);
-        if state.listed(component).is_empty()
-            && let Some(version) = with_node
-        {
-            for instance in instances.iter_mut().filter(|instance| kept(instance)) {
-                instance.source = SourceKind::Manager;
-                instance.manager = Some(NODE.to_string());
-                instance.version = Some(version.clone());
+        if component == Component::Npm && bundled {
+            let with_node = node
+                .filter(|_| !state.system_first())
+                .and_then(vite_plus::Current::npm);
+            match with_node {
+                Some(version) => {
+                    for instance in instances.iter_mut().filter(|instance| kept(instance)) {
+                        instance.source = SourceKind::Manager;
+                        instance.manager = Some(NODE.to_string());
+                        instance.version = Some(version.clone());
+                    }
+                }
+                None => drop_shims(instances),
             }
             continue;
         }
-        if state.listed(component).is_empty() {
-            instances.retain(|instance| !kept(instance));
-            if let Some(first) = instances.iter_mut().find(|instance| instance.on_path) {
-                first.active = true;
+        match current {
+            Some(current) if current.installed => {}
+            // The shim would download this version first.
+            Some(current) => {
+                let runs = match component {
+                    Component::Node => !state.system_first(),
+                    _ => current.mode != "system_first",
+                };
+                if runs && current.version != "unknown" {
+                    pending.push(Pending {
+                        tool: tool.id.clone(),
+                        version: current.version.clone(),
+                    });
+                }
+                drop_shims(instances);
+                continue;
             }
-            continue;
+            // Without an answer, a shim with nothing downloaded behind it is no installation.
+            None if state.listed(component).is_empty() => {
+                drop_shims(instances);
+                continue;
+            }
+            None => {}
         }
+        let version = current.map(|current| current.version.clone());
         let mut handed_over = false;
         for instance in instances.iter_mut().filter(|instance| kept(instance)) {
-            instance.version = state.version(component);
+            instance.version = version.clone();
             instance.held = state.held(component);
             if component == Component::Node && state.system_first() && instance.active {
                 instance.active = false;
@@ -455,6 +509,16 @@ fn keep_vite_plus(found_tools: &mut [(&Tool, Vec<Instance>)], machine: &Machine)
                 }
             }
         }
+    }
+    pending.sort_by(|a, b| a.tool.cmp(&b.tool));
+    pending
+}
+
+/// Takes Vite+'s shims out of a tool's installations: the next one on PATH runs.
+fn drop_shims(instances: &mut Vec<Instance>) {
+    instances.retain(|instance| instance.source != SourceKind::VitePlus);
+    if let Some(first) = instances.iter_mut().find(|instance| instance.on_path) {
+        first.active = true;
     }
 }
 
@@ -497,6 +561,7 @@ fn finish(
         elapsed_ms: started.elapsed().as_millis() as u64,
         checked: false,
         problems: Vec::new(),
+        pending: Vec::new(),
     }
 }
 
@@ -874,7 +939,7 @@ mod tests {
             reported("BurntSushi.ripgrep.MSVC", None),
         ];
         let catalog = Catalog::builtin();
-        let (tools, _) = find(catalog, &machine, &Layout::of(&machine), Vec::new(), || {
+        let (tools, _, _) = find(catalog, &machine, &Layout::of(&machine), Vec::new(), || {
             winget::packages(catalog, &installed)
         });
         let found = |id: &str| -> Vec<(SourceKind, Option<String>, Option<PathBuf>)> {

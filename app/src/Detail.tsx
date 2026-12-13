@@ -124,6 +124,8 @@ export function Detail(props: {
   // What `vp env` calls the tool, as the catalog's Vite+ method names it: `node`, `pnpm`, `bun`.
   const component = () => props.entry?.recipes.find((recipe) => recipe.method.source === "vite-plus")?.method.component ?? id();
   const refused = () => refusedText(install()?.refused, props.scanned);
+  // The version Vite+'s shim would download at its next run: the shim alone is no installation.
+  const pending = () => props.scanned.report.pending?.find((pending) => pending.tool === id());
   const where = (instance: Instance) => {
     if (instance.active) return t("detail.active");
     return instance.path && instance.on_path !== false ? t("detail.shadowed") : t("detail.not_on_path");
@@ -286,6 +288,11 @@ export function Detail(props: {
             </RadioGroup>
           </View>
         )}
+        {pending() ? (
+          <Text class="text-foreground" testID="pending">
+            {t("detail.pending", { tool: name(), version: pending()!.version, command: props.entry?.bins[0] ?? id() })}
+          </Text>
+        ) : null}
         <RecipeNote recipe={recipe()} file={props.entry ? catalogFile(props.entry.id) : null} picked={choices() !== null} />
         {install()?.offer && !switches() && (
           <View style={{ flexDirection: "row" }}>

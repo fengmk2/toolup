@@ -7,7 +7,7 @@ mod common;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use common::{executable, formula, link, vite_plus, write};
+use common::{executable, formula, link, manager_current, vite_plus, vite_plus_with, write};
 
 use toolup_core::diagnose::{Finding, Kind};
 use toolup_core::machine::Arch;
@@ -134,6 +134,12 @@ fn fixture() -> Fixture {
         brew,
         report,
     }
+}
+
+/// The tools whose Vite+ shim would download a version first, with that version.
+fn pending(report: &Report) -> Vec<(&str, &str)> {
+    let all = report.pending.iter();
+    all.map(|p| (p.tool.as_str(), p.version.as_str())).collect()
 }
 
 fn instances<'a>(report: &'a Report, id: &str) -> &'a [Instance] {
@@ -710,9 +716,16 @@ fn vite_plus_says_which_node_and_pnpm_it_keeps() {
         pathext: Vec::new(),
         env: BTreeMap::from([("HOMEBREW_PREFIX".to_string(), brew.display().to_string())]),
     };
-    let lay_out = |list: &str, current: &str| {
+    let lay_out = |list: &str, current: &str, pnpm: &str| {
         let _ = std::fs::remove_dir_all(&data);
-        vite_plus(&data.join("current/bin/vp"), "1.10.0", list, current);
+        let managers = [("pnpm", pnpm)];
+        vite_plus_with(
+            &data.join("current/bin/vp"),
+            "1.10.0",
+            list,
+            current,
+            &managers,
+        );
         for bin in ["vp", "node", "npm", "npx", "pnpm"] {
             link(&data.join("current/bin/vp"), &data.join("bin").join(bin));
         }
@@ -737,7 +750,8 @@ fn vite_plus_says_which_node_and_pnpm_it_keeps() {
             r#"{{"node": {{"version": "24.24.0", "source": "default", "installed": true, "mode": "{mode}"}}}}"#
         )
     };
-    let report = lay_out(list, &current("managed"));
+    let pnpm = manager_current("pnpm", "12.29.0", "default", true);
+    let report = lay_out(list, &current("managed"), &pnpm);
     assert_eq!(
         seen(&report, "node"),
         [
@@ -751,23 +765,86 @@ fn vite_plus_says_which_node_and_pnpm_it_keeps() {
     );
 
     // `vp env off node`: the shims run the Node.js found on PATH after them.
-    let report = lay_out(list, &current("system_first"));
+    let report = lay_out(list, &current("system_first"), &pnpm);
     let active: Vec<bool> = instances(&report, "node")
         .iter()
         .map(|i| i.active)
         .collect();
     assert_eq!(active, [false, true]);
 
-    // Following the newest LTS, Vite+ has downloaded none yet: a shim alone is no installation.
+    // Following the newest LTS and npm's newest pnpm, Vite+ has downloaded neither yet: a shim
+    // alone is no installation. The report says what the shims would download.
+    let fresh = r#"{"node": {"version": "26.15.0", "source": "lts", "installed": false, "mode": "managed"}}"#;
+    let latest = manager_current("pnpm", "12.29.0", "registry fallback", false);
     let report = lay_out(
         r#"{"node": [], "package_managers": {"pnpm": []}}"#,
-        r#"{"node": {"version": "26.15.0", "source": "lts", "installed": false, "mode": "managed"}}"#,
+        fresh,
+        &latest,
     );
     assert_eq!(
         seen(&report, "node"),
         [(Homebrew, version("25.2.1"), false, true, OtherSource)]
     );
     assert!(report.tools.iter().all(|tool| tool.id != "pnpm"));
+    assert_eq!(pending(&report), [("node", "26.15.0"), ("pnpm", "12.29.0")]);
+
+    // Vite+'s install script keeps a Node.js and a pnpm of its own, to install Vite+'s package.
+    // `vp env list` shows them beside the user's, and the shims run neither.
+    let report = lay_out(
+        r#"{"node": [{"version": "24.23.0", "current": false, "default": false}],
+            "package_managers": {"pnpm": [{"version": "10.34.9", "current": false, "default": false}]}}"#,
+        fresh,
+        &latest,
+    );
+    assert_eq!(
+        seen(&report, "node"),
+        [(Homebrew, version("25.2.1"), false, true, OtherSource)]
+    );
+    assert!(report.tools.iter().all(|tool| tool.id != "pnpm"));
+    assert_eq!(pending(&report), [("node", "26.15.0"), ("pnpm", "12.29.0")]);
+
+    // The user downloaded the newest LTS and pnpm. Another LTS and another pnpm came out since:
+    // the shims would download those, so Toolup shows what they would download.
+    let report = lay_out(
+        r#"{"node": [{"version": "24.23.0", "current": false, "default": false}, {"version": "26.15.0", "current": false, "default": false}],
+            "package_managers": {"pnpm": [{"version": "10.34.9", "current": false, "default": false}, {"version": "12.29.0", "current": false, "default": false}]}}"#,
+        r#"{"node": {"version": "26.16.0", "source": "lts", "installed": false, "mode": "managed"}}"#,
+        &manager_current("pnpm", "12.30.1", "registry fallback", false),
+    );
+    assert!(report.tools.iter().all(|tool| tool.id != "pnpm"));
+    assert_eq!(pending(&report), [("node", "26.16.0"), ("pnpm", "12.30.1")]);
+
+    // Downloaded, they are installations of the version the shims run.
+    let report = lay_out(
+        r#"{"node": [{"version": "24.23.0", "current": false, "default": false}, {"version": "26.16.0", "current": true, "default": false}],
+            "package_managers": {"pnpm": [{"version": "10.34.9", "current": false, "default": false}, {"version": "12.30.1", "current": false, "default": false}]}}"#,
+        r#"{"node": {"version": "26.16.0", "source": "lts", "installed": true, "mode": "managed"}}"#,
+        &manager_current("pnpm", "12.30.1", "registry fallback", true),
+    );
+    assert_eq!(
+        seen(&report, "node"),
+        [
+            (VitePlus, version("26.16.0"), false, true, Recommended),
+            (Homebrew, version("25.2.1"), false, false, OtherSource)
+        ]
+    );
+    assert_eq!(
+        seen(&report, "pnpm"),
+        [(VitePlus, version("12.30.1"), false, true, Recommended)]
+    );
+    assert!(pending(&report).is_empty());
+
+    // Without the registry, `vp env current pnpm` does not answer: the pnpm Vite+ keeps is of an
+    // unknown version.
+    let report = lay_out(
+        r#"{"node": [], "package_managers": {"pnpm": [{"version": "12.30.1", "current": false, "default": false}]}}"#,
+        fresh,
+        "not JSON",
+    );
+    assert_eq!(
+        seen(&report, "pnpm"),
+        [(VitePlus, None, false, true, Recommended)]
+    );
 }
 
 #[test]
@@ -861,7 +938,29 @@ fn vite_plus_keeps_npm_yarn_and_bun_and_a_node_keeps_its_own() {
         pathext: Vec::new(),
         env: BTreeMap::from([("HOMEBREW_PREFIX".to_string(), brew.display().to_string())]),
     };
-    let lay_out = |managers: &str, installed: bool, mode: &str| {
+    // What `vp env current` says of each package manager: the version the shims run, and whether
+    // Vite+ downloaded it. An npm of Vite+'s own runs only as the default.
+    let kept = |npm: bool, yarn: bool, bun: bool| -> Vec<(&str, String)> {
+        let npm = match npm {
+            true => manager_current("npm", "12.2.3", "default", true),
+            false => manager_current("npm", "unknown", "Node.js bundled npm", false),
+        };
+        vec![
+            ("npm", npm),
+            (
+                "yarn",
+                manager_current("yarn", "4.19.0", "registry fallback", yarn),
+            ),
+            (
+                "bun",
+                match bun {
+                    true => manager_current("bun", "1.4.5", "default", true),
+                    false => manager_current("bun", "1.4.5", "registry fallback", false),
+                },
+            ),
+        ]
+    };
+    let lay_out = |managers: &str, currents: Vec<(&str, String)>, installed: bool, mode: &str| {
         let list = format!(
             r#"{{"node": [{{"version": "26.15.0", "current": true, "default": false}}], "package_managers": {managers}}}"#
         );
@@ -870,7 +969,14 @@ fn vite_plus_keeps_npm_yarn_and_bun_and_a_node_keeps_its_own() {
             node.join("bin/node").display()
         );
         let _ = std::fs::remove_dir_all(data.join("bin"));
-        vite_plus(&data.join("current/bin/vp"), "1.10.0", &list, &current);
+        let currents: Vec<(&str, &str)> = currents.iter().map(|(m, a)| (*m, a.as_str())).collect();
+        vite_plus_with(
+            &data.join("current/bin/vp"),
+            "1.10.0",
+            &list,
+            &current,
+            &currents,
+        );
         for bin in ["vp", "node", "npm", "npx", "pnpm", "yarn", "bun", "bunx"] {
             link(&data.join("current/bin/vp"), &data.join("bin").join(bin));
         }
@@ -910,6 +1016,7 @@ fn vite_plus_keeps_npm_yarn_and_bun_and_a_node_keeps_its_own() {
             "pnpm": [],
             "yarn": [{"version": "4.19.0", "current": false, "default": false}],
             "bun": [{"version": "1.4.5", "current": false, "default": true}]}"#,
+        kept(true, true, true),
         true,
         "managed",
     );
@@ -932,11 +1039,12 @@ fn vite_plus_keeps_npm_yarn_and_bun_and_a_node_keeps_its_own() {
         ]
     );
     assert!(report.tools.iter().all(|tool| tool.id != "pnpm"));
+    assert!(pending(&report).is_empty());
 
     // Vite+ keeps no npm and no Yarn. Its `npm` runs the npm of its Node.js, which belongs to that
     // Node.js. Its `yarn` would download a Yarn: Corepack's runs.
     let none = r#"{"npm": [], "pnpm": [], "yarn": [], "bun": []}"#;
-    let report = lay_out(none, true, "managed");
+    let report = lay_out(none, kept(false, false, false), true, "managed");
     assert_eq!(
         seen(&report, "npm"),
         [(Manager, node_js(), text("11.21.3"), false, true, ReadOnly)]
@@ -949,11 +1057,14 @@ fn vite_plus_keeps_npm_yarn_and_bun_and_a_node_keeps_its_own() {
         seen(&report, "bun"),
         [(Npm, None, text("1.4.4"), false, true, OtherSource)]
     );
+    // Vite+'s `yarn` and `bun` would download the version `vp env current` names. Its `npm` runs
+    // the npm of its Node.js.
+    assert_eq!(pending(&report), [("bun", "1.4.5"), ("yarn", "4.19.0")]);
 
     // Its Node.js is not downloaded yet, or the shims run another Node.js first: its `npm` runs
     // no npm of Vite+'s.
     for (installed, mode) in [(false, "managed"), (true, "system_first")] {
-        let report = lay_out(none, installed, mode);
+        let report = lay_out(none, kept(false, false, false), installed, mode);
         assert!(report.tools.iter().all(|tool| tool.id != "npm"), "{mode}");
     }
 }

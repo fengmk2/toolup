@@ -4,6 +4,11 @@
 //! the version the directory it runs in asks for, and downloads that version first when it is
 //! missing. So Toolup never runs a shim to learn a version: it asks `vp env`, from the home
 //! directory, where Vite+ uses its global default.
+//!
+//! `vp env current` says which version the shims run there and whether Vite+ downloaded it. Toolup
+//! goes by that. `vp env list` shows every version Vite+ keeps, the Node.js and pnpm its install
+//! script used for Vite+'s own package among them, and does not say how each one came
+//! (voidzero-dev/vite-plus#3847): Toolup reads only the user's exact defaults from it.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -97,9 +102,14 @@ pub struct Listed {
     pub default: bool,
 }
 
-/// The Node.js `vp env current` says the home directory runs.
+/// The `source` of `vp env current npm` when the user set no npm of Vite+'s own: Vite+'s `npm`
+/// runs the npm that comes with its Node.js.
+const BUNDLED_NPM: &str = "Node.js bundled npm";
+
+/// What `vp env current` says the home directory runs of Node.js or a package manager.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Current {
+    /// `unknown` for the npm that comes with a Node.js Vite+ has not downloaded.
     pub version: String,
     /// Downloaded already. A shim downloads it at its next run when it is not.
     #[serde(default)]
@@ -108,12 +118,20 @@ pub struct Current {
     /// PATH first, as `vp env off node` asks.
     #[serde(default)]
     pub mode: String,
-    /// Where that Node.js's `node` lies, downloaded or not.
+    /// Why this version: `lts`, `default`, `registry fallback`, or [`BUNDLED_NPM`].
+    #[serde(default)]
+    pub source: String,
+    /// Where that Node.js's `node` lies, downloaded or not. A package manager has none.
     #[serde(default)]
     pub bin_path: Option<PathBuf>,
 }
 
 impl Current {
+    /// The npm that comes with Vite+'s Node.js, and no npm of Vite+'s own.
+    pub fn bundled(&self) -> bool {
+        self.source == BUNDLED_NPM
+    }
+
     /// The version of the npm that comes with this Node.js, once it is downloaded. Vite+'s `npm`
     /// runs that one while the user has no npm of Vite+'s own.
     pub fn npm(&self) -> Option<String> {
@@ -138,7 +156,9 @@ pub struct State {
     pub pnpm: Vec<Listed>,
     pub yarn: Vec<Listed>,
     pub bun: Vec<Listed>,
-    pub current: Option<Current>,
+    /// What `vp env current` said of each component the scan asked about. One it left out did
+    /// not answer.
+    pub current: Vec<(Component, Current)>,
 }
 
 impl State {
@@ -152,21 +172,10 @@ impl State {
         }
     }
 
-    /// The version of `component` that the home directory runs: for Node.js the one
-    /// `vp env current` names once it is downloaded, else the newest one downloaded.
-    pub fn version(&self, component: Component) -> Option<String> {
-        if component == Component::Node
-            && let Some(current) = self.current.as_ref().filter(|current| current.installed)
-        {
-            return Some(current.version.clone());
-        }
-        let listed = self.listed(component).iter().map(|listed| &listed.version);
-        listed
-            .max_by(|a, b| match crate::version::newer(a, b) {
-                true => std::cmp::Ordering::Greater,
-                false => std::cmp::Ordering::Less,
-            })
-            .cloned()
+    /// What the home directory runs of `component`, as `vp env current` said.
+    pub fn current(&self, component: Component) -> Option<&Current> {
+        let found = self.current.iter().find(|(asked, _)| *asked == component);
+        found.map(|(_, current)| current)
     }
 
     /// The user set an exact default, which Toolup leaves as it is.
@@ -176,8 +185,7 @@ impl State {
 
     /// The shims run another Node.js found on PATH before Vite+'s.
     pub fn system_first(&self) -> bool {
-        self.current
-            .as_ref()
+        self.current(Component::Node)
             .is_some_and(|current| current.mode == "system_first")
     }
 }
@@ -206,8 +214,9 @@ fn ask<T: for<'de> Deserialize<'de>>(
     })
 }
 
-/// What Vite+ keeps, as `vp env list` and `vp env current` say. `None` when `vp` does not answer.
-pub fn state(vp: &Path, machine: &Machine) -> Option<State> {
+/// What Vite+ keeps, as `vp env list` says, and what `vp env current` says the home directory
+/// runs of each of `components`. `None` when `vp env list` does not answer.
+pub fn state(vp: &Path, machine: &Machine, components: &[Component]) -> Option<State> {
     #[derive(Deserialize)]
     struct List {
         #[serde(default)]
@@ -226,7 +235,23 @@ pub fn state(vp: &Path, machine: &Machine) -> Option<State> {
         #[serde(default)]
         bun: Vec<Listed>,
     }
-    let list: List = ask(vp, machine, &["list"]).ok()?;
+    // Each answer may wait on a registry: they come at once.
+    let (list, current) = std::thread::scope(|scope| {
+        let asked: Vec<_> = components
+            .iter()
+            .map(|&component| {
+                let answer = scope.spawn(move || current_of(vp, machine, component));
+                (component, answer)
+            })
+            .collect();
+        let list: Option<List> = ask(vp, machine, &["list"]).ok();
+        let current: Vec<(Component, Current)> = asked
+            .into_iter()
+            .filter_map(|(component, answer)| Some((component, answer.join().ok()?.ok()?)))
+            .collect();
+        (list, current)
+    });
+    let list = list?;
     let managers = list.package_managers;
     Some(State {
         node: list.node,
@@ -234,16 +259,30 @@ pub fn state(vp: &Path, machine: &Machine) -> Option<State> {
         pnpm: managers.pnpm,
         yarn: managers.yarn,
         bun: managers.bun,
-        current: current(vp, machine).ok(),
+        current,
     })
 }
 
 /// The Node.js the home directory runs, as `vp env current` says. Its version is the newest one
 /// the default allows: with the default `lts`, the newest LTS, downloaded or not.
 pub fn current(vp: &Path, machine: &Machine) -> Result<Current, String> {
+    current_of(vp, machine, Component::Node)
+}
+
+/// What the home directory runs of `component`, as `vp env current` says. A package manager
+/// follows npm's newest release unless the user set a default: Vite+ asks the registry.
+pub fn current_of(vp: &Path, machine: &Machine, component: Component) -> Result<Current, String> {
     #[derive(Deserialize)]
-    struct Answer {
+    struct Node {
         node: Current,
     }
-    ask::<Answer>(vp, machine, &["current"]).map(|answer| answer.node)
+    #[derive(Deserialize)]
+    struct Manager {
+        package_manager: Current,
+    }
+    match component {
+        Component::Node => ask::<Node>(vp, machine, &["current"]).map(|answer| answer.node),
+        other => ask::<Manager>(vp, machine, &["current", other.as_str()])
+            .map(|answer| answer.package_manager),
+    }
 }

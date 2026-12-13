@@ -1,6 +1,6 @@
 # RFC 0003: Node.js and pnpm through Vite+, or a second method
 
-- Status: accepted, implemented for 0.5.0. Extended to npm, Yarn and Bun on 2026-12-13 (see "Addendum")
+- Status: accepted, implemented for 0.5.0. Extended to npm, Yarn and Bun on 2026-12-13, and the scan goes by `vp env current` since the same day (see "Addendum")
 - Date: 2026-12-13
 - Related: [product-design.md](../product-design.md) sections 7.1 (the rules for choosing a method), 7.3 (installations from another source) and 10 (v1 leaves out "letting the user pick an install method"), decision D1; [catalog/README.md](../catalog/README.md) "Recipes" and "Compatibility"; [RFC 0002](0002-release-process.md) "Scope of 0.6.0"
 
@@ -135,8 +135,12 @@ Only `vite-plus` recipes queue their prerequisite this way in 0.5.0. Other recip
 
 The scan runs no Vite+ shim: a shim downloads the version it resolves when that version is missing, so `node --version` could start a download of Node.js. The scan asks `vp`, from the home directory, where Vite+ uses the global default:
 
-- Node.js: `vp env list --json` lists the installed versions. With none, Node.js through Vite+ is not installed. With some, the installed version is the one `vp env current --json` names when it says `"installed": true`, and otherwise the newest one listed.
-- pnpm: the same list under `package_managers.pnpm`, and the newest version listed.
+- `vp env current --json` names the Node.js the shims run there and says whether Vite+ has downloaded it; `vp env current pnpm --json` does the same for pnpm. Once Vite+ has downloaded that version, it is the installation's version.
+- Until then the shim alone is no installation, and the tool is not installed. The report names the version the shim would download at its next run, and the tool's page shows it beside the install button.
+- When `vp env current` does not answer, an installation that `vp env list --json` lists stays, of an unknown version, and one it does not list goes.
+- `vp env list --json` gives only the exact defaults (see the update check). It lists every version Vite+ keeps, and does not say how each one came (see the addendum).
+
+Until 2026-12-13 the scan took the installed versions from `vp env list --json`, the newest one when `vp env current` named one not downloaded.
 
 With source `vite-plus`, the existing rules apply. When the offered method is Vite+, an installation of Node.js from Homebrew is not the recommended source, and its page offers the switch: the plan runs the Vite+ recipe's install, then `brew uninstall node`. Homebrew refuses while other formulae depend on `node`; the task then fails at that step and the Homebrew installation stays, beside the new one. Which one runs depends on PATH order, and the diagnostics page already shows it.
 
@@ -147,13 +151,13 @@ When `vp env current --json` reports `system_first` and another Node.js is on PA
 For a `vite-plus` installation, the check reads the same `vp env list --json`:
 
 - A version marked `"default": true` is an exact default the user set, such as `24.24.0`. The installation counts as held, like a uv tool installed with a version constraint: Toolup offers no update and says why.
-- With no version marked, the default is an alias (`lts`, `latest`) or none, and Vite+ follows new releases itself. For Node.js, the latest version is the one `vp env current --json` names. For pnpm, it is the npm registry's, as `[latest]` in `pnpm.toml` says today. The installation is outdated when the latest version is newer than the installed one, and the update downloads it now instead of at the next run.
+- With no version marked, the default is an alias (`lts`, `latest`) or none, and Vite+ follows new releases itself. For Node.js, the latest version is the one `vp env current --json` names. For pnpm, it is the npm registry's, as `[latest]` in `pnpm.toml` says today. The installation is outdated when the latest version is newer than the installed one, and the update downloads it now instead of at the next run. Since the scan goes by `vp env current`, a new release of Node.js shows as a pending version of a tool that is not installed, and the install downloads it.
 
 ### The interface
 
 The tool page and the install confirmation show the offered methods when there are two or more: each with its source and reason, the recommended one first and selected. The windowed app uses a radio group; the terminal app a list the arrow keys move through. With one method, both look as they do today.
 
-A Node.js or pnpm that Vite+ provides shows "Vite+ manages this Node.js", an update when the check finds one, and no uninstall, with the two ways out of decision 6.
+A Node.js or pnpm that Vite+ provides shows "Vite+ manages this Node.js", an update when the check finds one, and no uninstall, with the two ways out of decision 6. A shim whose version Vite+ has not downloaded leaves the tool not installed, and its page says which version the shim would download and that the install downloads it now.
 
 ### Compatibility
 
@@ -202,11 +206,17 @@ What Vite+ 1.10.0 did in a temporary home, with nothing configured:
 - Its install script left Node.js 24.23.0 and pnpm 10.34.9 in `vp env list --json`: the installer used them to
   install Vite+'s own `vite-plus` package (its installation runtime, and the `packageManager` that
   `current/package.json` pins). `vp env current --json` named Node.js 26.15.0 as not installed, and the pnpm shim
-  ran 12.29.0, which it downloaded at that run. The scan section above assumed empty lists on a fresh install. With
-  Vite+ alone, Toolup therefore shows Node.js 24.23.0 and pnpm 10.34.9 through Vite+, each with an update. The JSON
-  has nothing that tells these copies from the user's, and Toolup leaves this as it is:
-  [voidzero-dev/vite-plus#3847](https://github.com/voidzero-dev/vite-plus/issues/3847) asks `vp env list` to leave
-  them out or mark them.
+  ran 12.29.0, which it downloaded at that run. The scan section first assumed empty lists on a fresh install, so
+  with Vite+ alone Toolup 0.5.0 shows Node.js 24.23.0 and pnpm 10.34.9 through Vite+, each with an update.
+  [voidzero-dev/vite-plus#3847](https://github.com/voidzero-dev/vite-plus/issues/3847) asked `vp env list` to leave
+  them out or mark them. The pull request that answers it,
+  [voidzero-dev/vite-plus#3848](https://github.com/voidzero-dev/vite-plus/pull/3848) (open on 2026-12-13), changes
+  only the documentation: the list shows every version Vite+ keeps and does not record how each came, and
+  `vp env current --json` says whether the selected version is installed. The scan has gone by `vp env current`
+  since.
+- `vp env current <manager> --json` answers under `package_manager` with `name`, `version`, `source`, `installed`
+  and `mode`. On the fresh install it named pnpm 12.29.0, Yarn 4.19.0 and Bun 1.4.5 (`registry fallback`), none
+  installed, and npm as `unknown`, with the source `Node.js bundled npm`.
 - `vp env install npm` downloaded npm 12.2.3, and the `npm` shim still ran 11.21.3, the npm of Vite+'s Node.js.
   `vp env default npm@latest` made it run 12.2.3. So npm's install runs `vp env on npm`, `vp env install npm`, then
   `vp env default npm@latest`. A default that follows releases marks no version `default` in the list, so the

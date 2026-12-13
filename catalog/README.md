@@ -123,9 +123,10 @@ A package manager's recipe has no commands of its own. Toolup runs the package m
 Without Vite+, the install of a `vite-plus` recipe installs Vite+ first by its own recipe, and runs the `vp` that
 recipe puts in place. Without a default, Vite+'s `npm` runs the npm that comes with its Node.js, so the install of npm
 sets the default `latest`. Toolup never runs a Vite+ shim (`node`, `npm`, `pnpm`) to learn a version, because a shim
-downloads the version it runs first when it is missing. It asks `vp env list --json` and `vp env current --json` from
-the home directory instead. A version the user set as Vite+'s default (`vp env default 24.24.0`) is held: the update
-check skips it.
+downloads the version it runs first when it is missing. It asks `vp env current --json` (`vp env current pnpm --json`
+for a package manager) from the home directory instead, and counts that version as installed once Vite+ has
+downloaded it. A version the user set as Vite+'s default (`vp env default 24.24.0`), which `vp env list --json`
+marks, is held: the update check skips it.
 
 `cargo install` takes `--locked` when the recipe says `locked = true`. An update or an uninstall of an npm package
 adds `--prefix` with the prefix the package sits in: the npm on PATH may belong to another Node.js. Toolup offers no

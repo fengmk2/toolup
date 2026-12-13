@@ -3,6 +3,15 @@
 Toolup's releases, newest first. Versions follow [Semantic Versioning](https://semver.org): before 1.0, a minor
 version may change what the one before it did. The Release workflow takes a version's notes from its section here.
 
+## Unreleased
+
+- With Vite+, a Node.js or package manager counts as installed once Vite+ has downloaded the version
+  `vp env current` says its shim runs from your home directory. Until then the tool's page names that version, and
+  installing downloads it now. With Vite+ alone, Toolup no longer lists the Node.js and pnpm that Vite+'s installer
+  keeps for itself ([voidzero-dev/vite-plus#3847](https://github.com/voidzero-dev/vite-plus/issues/3847)). When
+  Vite+'s default follows the newest release and a new one comes out, the tool shows as not installed until you
+  install it or run its command.
+
 ## 0.5.0 - 2026-12-13
 
 Toolup installs Node.js and the JavaScript package managers through Vite+, the settings switch the language and the

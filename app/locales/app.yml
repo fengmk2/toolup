@@ -402,6 +402,9 @@ detail:
   with_node:
     en: "This %{tool} came with Node.js. It updates and goes away with that Node.js."
     zh: "这个 %{tool} 随 Node.js 而来，跟着那个 Node.js 更新和卸载。"
+  pending:
+    en: "Vite+ manages %{tool} and has not downloaded %{version} yet. Running `%{command}` downloads it first, or install it now."
+    zh: "%{tool} 由 Vite+ 管理，%{version} 还没下载。第一次运行 `%{command}` 时会先下载，也可以现在安装。"
   no_recipe:
     en: Toolup has no install method for this tool on this platform yet.
     zh: Toolup 在本平台还没有这个工具的装法。

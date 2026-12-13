@@ -2241,7 +2241,8 @@ fn rules_that_do_not_read_are_reported_and_left_as_they_are() {
 
 /// Vite+ as far as these tests care: `vp env install` downloads, and `vp env list` and
 /// `vp env current` say what it has. `lts` in its directory holds the newest LTS, and
-/// `<manager>-default` marks an exact default of a package manager.
+/// `<manager>-default` marks an exact default of a package manager. Without an npm of its own,
+/// its `npm` runs the npm of its Node.js.
 const VP: &str = r#"dir="${0%/bin/*}"
 echo "${0##*/} $*" >> "$dir/calls"
 lts=$(cat "$dir/lts" 2>/dev/null || echo 26.15.0)
@@ -2273,6 +2274,12 @@ case "$*" in
     installed=false
     [ "$(cat "$dir/node-installed" 2>/dev/null)" = "$lts" ] && installed=true
     echo "{\"node\": {\"version\": \"$lts\", \"source\": \"lts\", \"installed\": $installed, \"mode\": \"managed\"}}" ;;
+  "env current npm --json"|"env current pnpm --json"|"env current yarn --json"|"env current bun --json")
+    pm=$3 installed=false source="registry fallback" v=$(version "$3")
+    [ -e "$dir/$pm-installed" ] && installed=true
+    [ -e "$dir/$pm-default" ] && source=default
+    [ "$pm" = npm ] && [ "$installed" = false ] && v=unknown source="Node.js bundled npm"
+    echo "{\"package_manager\": {\"name\": \"$pm\", \"version\": \"$v\", \"source\": \"$source\", \"installed\": $installed, \"mode\": \"managed\"}}" ;;
   "ls -g --json --depth=0")
     echo "ran in $PWD" >> "$dir/calls"
     echo '{"dependencies": {"npm": {"version": "11.21.3"}}}' ;;
@@ -2420,6 +2427,10 @@ fn node_and_pnpm_install_through_vite_plus_or_another_method() {
     let asked = [
         "vp env list --json",
         "vp env current --json",
+        "vp env current npm --json",
+        "vp env current pnpm --json",
+        "vp env current yarn --json",
+        "vp env current bun --json",
         "vp --version",
         "npm ls -g --json --depth=0",
         listed.as_str(),
@@ -2467,18 +2478,36 @@ fn node_and_pnpm_install_through_vite_plus_or_another_method() {
         Err(Refusal::KeptByVitePlus)
     );
 
-    // A newer LTS: `vp env current` names it before it is downloaded.
+    // A newer LTS: `vp env current` names it before it is downloaded, and the shims would
+    // download it at their next run. Installing it downloads it now.
     std::fs::write(data.join("lts"), "26.16.0").unwrap();
     let report = fixture.scan();
-    let checked = latest::check(report, catalog, &fixture.machine, &Pages(&[]));
-    let node = &found(&checked, "node").instances[0];
+    assert!(report.tools.iter().all(|tool| tool.id != "node"));
+    let pending: Vec<_> = report
+        .pending
+        .iter()
+        .map(|p| (p.tool.as_str(), p.version.as_str()))
+        .collect();
+    // The shims of the package managers would download theirs too.
     assert_eq!(
-        (
-            node.version.as_deref(),
-            node.latest.as_deref(),
-            node.outdated
-        ),
-        (Some("26.15.0"), Some("26.16.0"), true)
+        pending,
+        [
+            ("bun", "1.4.5"),
+            ("node", "26.16.0"),
+            ("pnpm", "12.29.0"),
+            ("yarn", "4.19.0")
+        ]
+    );
+    let again = plan(catalog, &fixture.machine, &report, &install("node", None)).unwrap();
+    assert_eq!(lines(&again), ["vp env on node", "vp env install lts"]);
+    let id = tasks.start(again, fixture.machine.clone());
+    let told = follow(&tasks).remove(&id).unwrap();
+    assert_eq!(told.statuses.last(), Some(&Status::Succeeded), "{told:?}");
+    let report = fixture.scan();
+    let node = &found(&report, "node").instances[0];
+    assert_eq!(
+        (node.source, node.version.as_deref()),
+        (VitePlus, Some("26.16.0"))
     );
 
     // pnpm through Vite+ follows npm's newest pnpm, unless the user set an exact default.

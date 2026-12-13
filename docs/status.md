@@ -30,8 +30,10 @@ The app runs on macOS as a window and in a terminal.
   Vite+ is missing: Vite+, installed first by its own script, or Homebrew's `node` on macOS and Linux and pnpm's
   own script. Windows installs Node.js through Vite+ alone. With Vite+ installed, Vite+ is the only method, and the
   page of a Homebrew `node` offers the switch. Toolup never runs Vite+'s `node`, `npm` or `pnpm` shims to learn a
-  version, because a shim downloads its version first when it is missing: it asks `vp env list` and
-  `vp env current` from the home directory. An update runs `vp env install`. There is no uninstall.
+  version, because a shim downloads its version first when it is missing: it asks `vp env current` from the home
+  directory, which names the version the shims run there and says whether Vite+ has downloaded it. Until Vite+ has,
+  the tool is not installed, and its page names the version the shim would download. An update runs
+  `vp env install`. There is no uninstall.
 - npm and Yarn install through Vite+ alone, and Bun through Vite+ or its own script. npm's install also runs
   `vp env default npm@latest`: without a default, Vite+'s `npm` runs the npm of its Node.js. The npm that comes with
   a Node.js and Corepack's shims show with the source Node.js and stay read-only, and the scan does not run a
@@ -132,6 +134,12 @@ with a wheel made by hand. No task has installed through a mirror or a proxy on 
 The Diagnostics view has run on one Mac, in a window and in a terminal, and listed three tools installed more
 than once. CI's Windows runner has Git three times, and the view opens on that one finding there, headless and
 in the terminal app. A command that runs an older version has shown up only on the machines the tests build.
+
+The tests of Vite+ run `vp` as a shell script. The core's `scan` example met the real Vite+ 1.10.0 in a temporary
+home on a Mac (2026-12-13). Right after its install script it listed neither Node.js nor pnpm, and named Node.js
+26.15.0, pnpm 12.29.0, Yarn 4.19.0 and Bun 1.4.5 as versions the shims would download. After `vp env install lts` and
+`vp env install pnpm` it listed Node.js 26.15.0 and pnpm 12.29.0 through Vite+, and npm 11.21.3 as Node.js's. Nobody
+has looked at the tool page's note about a pending version in the app.
 
 The tests of the catalog's delivery publish packages on two registries that are tables in memory, npm's and a
 mirror. One test fetches from a listener on its own machine with the app's HTTPS client. `npm pack` made the

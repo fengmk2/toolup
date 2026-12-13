@@ -956,6 +956,29 @@ test("a Node.js that Vite+ provides says how to use another one, and offers no u
   expect(chinese.texts()).toContain("Toolup 在本平台的装法：Vite+");
 });
 
+test("a Node.js that Vite+ has not downloaded is not installed, and its page says what the shim would download", async () => {
+  // Vite+ follows the newest LTS, and one came out after the user's last download.
+  const vp = "/Users/dev/.local/share/vite-plus/bin/vp";
+  const vitePlusItself = { ...instance, source: "script" as const, version: "1.10.0", bin: "vp", path: vp, real_path: vp, standing: "recommended" as const };
+  const tools = [
+    { id: "vite-plus", name: "Vite+", category: "build", recipe_source: "script" as const, instances: [vitePlusItself] },
+    ...report.tools.filter((tool) => tool.id !== "node"),
+  ];
+  const pending = [{ tool: "node", version: "26.16.0" }];
+  const scan = () => JSON.stringify({ ...report, tools, findings: [], pending });
+  const app = await launch({ catalog: withVitePlus, scan }).app;
+  await app.press("Not installed 3");
+  await app.press("text:Node.js");
+  await app.waitUntil(() => app.shows("id:pending") && app.shows("id:install"));
+  expect(app.texts()).toContain("Vite+ manages Node.js and has not downloaded 26.16.0 yet. Running `node` downloads it first, or install it now.");
+
+  const chinese = await launch({ catalog: withVitePlus, scan, locale: "zh-CN" }).app;
+  await chinese.press("未安装 3");
+  await chinese.press("text:Node.js");
+  await chinese.waitUntil(() => chinese.shows("id:pending"));
+  expect(chinese.texts()).toContain("Node.js 由 Vite+ 管理，26.16.0 还没下载。第一次运行 `node` 时会先下载，也可以现在安装。");
+});
+
 test("cancels a running task", async () => {
   const { app: opening, cancelled } = launch({ slow: true });
   const app = await opening;

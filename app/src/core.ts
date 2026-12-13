@@ -99,6 +99,9 @@ export type ToolReport = {
 
 export type OtherPackage = { source: Source; name: string; version: string | null; bins: string[] };
 
+/** A version that Vite+'s shim runs from the home directory and that Vite+ has not downloaded yet. */
+export type Pending = { tool: string; version: string };
+
 export type Report = {
   platform: Platform;
   /** The user's home directory. */
@@ -112,6 +115,8 @@ export type Report = {
   problems?: string[];
   /** What is wrong with the installations. The commands PATH resolves to an older version come first. */
   findings?: Finding[];
+  /** The tools whose Vite+ shim would download a version at its next run. Such a shim is no installation. */
+  pending?: Pending[];
 };
 
 /**
