@@ -3,7 +3,9 @@
 Toolup's releases, newest first. Versions follow [Semantic Versioning](https://semver.org): before 1.0, a minor
 version may change what the one before it did. The Release workflow takes a version's notes from its section here.
 
-## Unreleased
+## 0.5.1 - 2026-12-13
+
+A patch for the scan with Vite+: 0.5.0 counted versions that Vite+ had not downloaded for you.
 
 - With Vite+, a Node.js or package manager counts as installed once Vite+ has downloaded the version
   `vp env current` says its shim runs from your home directory. Until then the tool's page names that version, and
@@ -11,6 +13,21 @@ version may change what the one before it did. The Release workflow takes a vers
   keeps for itself ([voidzero-dev/vite-plus#3847](https://github.com/voidzero-dev/vite-plus/issues/3847)). When
   Vite+'s default follows the newest release and a new one comes out, the tool shows as not installed until you
   install it or run its command.
+
+Packages:
+
+- macOS: one universal desktop app for Apple silicon and Intel, and the terminal app for each of them.
+- Linux: the desktop app and the terminal app for x86_64 and aarch64. The desktop app needs GTK 4.14 or newer:
+  Ubuntu 24.04, Debian 13, Fedora 40 or later.
+- Windows: the desktop app for x86_64, as a zip and as an installer that needs no administrator rights, and the
+  terminal app for x86_64, `toolup-tui-<version>-windows-x86_64.zip`. Unzip it and run `Toolup\toolup.exe` in a
+  terminal.
+
+Linux and Windows are still previews: the app has not run an install, an update or a removal on them.
+
+`SHA256SUMS` holds each file's SHA-256. `gh attestation verify <file> --repo fengmk2/toolup` checks that a file was
+built by this repository's Release workflow. `latest.json` and `latest.json.sig` are the signed manifest the desktop
+app updates from. The desktop app 0.3.0 and later offers this version on its own.
 
 ## 0.5.0 - 2026-12-13
 
