@@ -1,6 +1,6 @@
 # RFC 0002: Releasing Toolup, starting with 0.1.0
 
-- Status: in use since 0.1.0. 0.1.0 (2026-12-11), 0.2.0 and 0.3.0 (both 2026-12-12) shipped the windowed app only, 0.3.0 with self-update; 0.4.0 (2026-12-12) added the terminal app for macOS and Linux and the Homebrew tap; the rest is a draft for 0.5.0
+- Status: in use since 0.1.0. 0.1.0 (2026-12-11), 0.2.0 and 0.3.0 (both 2026-12-12) shipped the windowed app only, 0.3.0 with self-update; 0.4.0 (2026-12-12) added the terminal app for macOS and Linux and the Homebrew tap; 0.5.0 (2026-12-13) adds the terminal app for Windows x86_64; the rest is a draft for 0.6.0
 - Date: 2026-12-11
 - Related: [product-design.md](../product-design.md) sections 8.8 (how the TUI ships) and 8.9, decision D16, and the open items in section 11 on the repository's location and a Windows code signing certificate; section 2 of [prototypes/README.md](../prototypes/README.md) (TUI packaging); [RFC 0001](0001-catalog-publish-to-npm.md) (publishing the catalog)
 
@@ -10,7 +10,7 @@ Merging the release PR starts a release: the PR changes the version, and a push 
 
 Decided (2026-12-11):
 
-- 0.1.0, published on 2026-12-11, has the windowed app only: unsigned, without self-update, install scripts or an icon. 0.2.0, published on 2026-12-12, is the same with an icon, and 0.3.0, published the same day, adds self-update. 0.4.0, published the same day after three prereleases, adds the terminal app for macOS and Linux and the Homebrew tap. The rest of this RFC's scope moves to 0.5.0: the terminal app on Windows, the musl build, the install scripts and Scoop. Signing waits.
+- 0.1.0, published on 2026-12-11, has the windowed app only: unsigned, without self-update, install scripts or an icon. 0.2.0, published on 2026-12-12, is the same with an icon, and 0.3.0, published the same day, adds self-update. 0.4.0, published the same day after three prereleases, adds the terminal app for macOS and Linux and the Homebrew tap. The rest of this RFC's scope moved to 0.5.0: the terminal app on Windows, the musl build, the install scripts and Scoop. On 2026-12-13, 0.5.0 took the terminal app on Windows and features from outside this RFC, and the rest moved on to 0.6.0. Signing waits.
 - The Homebrew tap lives in this repository. Nothing goes to homebrew-core. It arrives in 0.4.0 with the terminal app's packages, still unsigned: 0.1.0 to 0.3.0 have no terminal app for the formula. The cask removes the quarantine attribute after install, so Gatekeeper does not stop the unsigned app the first time it opens (decided 2026-12-12).
 - 0.3.0 has self-update in the windowed app. 0.1.0 and 0.2.0 have none, so their users download 0.3.0 or later by hand. The terminal app does not update itself, however it was installed (decided 2026-12-12): Homebrew and Scoop update it, and running the install script again does too. Its settings page shows the command for the way it was installed. A release therefore signs one update manifest, `latest.json`, for the windowed app.
 - The repository is public, since 2026-12-11. Before that, gitleaks scanned 44 commits and found no secrets.
@@ -20,9 +20,9 @@ Decided (2026-12-11):
 - No Apple Developer Program for now: the macOS packages carry only an ad hoc signature and are not notarized. Users download from GitHub, not the App Store. "Signing and notarization" covers the consequences.
 - Windows stays unsigned too (decided 2026-12-12). SmartScreen stops a program or installer downloaded in a browser until the user clicks "More info" and then "Run anyway".
 - The Scoop bucket lives in this repository, in `bucket/`, like the tap (decided 2026-12-12).
-- 0.5.0 has the terminal app on Windows x86_64, the musl build, `install.sh` and `install.ps1`, and the Scoop bucket. It also adds three features the apps lack on Windows: tasks through Scoop, official binaries that come as zip archives, and the PATH setting (decided 2026-12-12). Windows arm64 waits. "Scope of 0.5.0" has the details.
+- 0.5.0 has the terminal app on Windows x86_64. 0.6.0 has the musl build, `install.sh` and `install.ps1`, and the Scoop bucket. It also adds three features the apps lack on Windows: tasks through Scoop, official binaries that come as zip archives, and the PATH setting (decided 2026-12-12 for 0.5.0, moved to 0.6.0 on 2026-12-13). Windows arm64 waits. "Scope of 0.6.0" has the details.
 
-Nothing is left to decide for 0.5.0: Windows signing and the place of the Scoop bucket were settled on 2026-12-12.
+Nothing is left to decide for 0.6.0: Windows signing and the place of the Scoop bucket were settled on 2026-12-12.
 
 PR 3 ran the process for the first time, as 0.1.0: `scripts/version.sh` set every version number at once, and merging the PR started `release.yml`, which called `package.yml` to package and then created a draft release. A maintainer published it on 2026-12-11. It has only the windowed app, unsigned, with no self-update, no install scripts and no icon. 0.2.0 and 0.3.0 went the same way on 2026-12-12, except that their release commits went straight to `main` instead of through a PR. 0.3.0's draft also carried the signed `latest.json`.
 
@@ -57,7 +57,7 @@ Facts that bear on releasing, all checked on 2026-12-11:
 - Only CI has seen the terminal app in a Windows console. On 2026-12-12 `package-tui.yml` started it in a console of its own on the `windows-2025` image and read that console's screen ([run 48995699059](https://github.com/fengmk2/toolup/actions/runs/48995699059)): the title, the row of tabs and the empty tool list while the first scan ran, with the box-drawing characters intact. Ctrl+C, put into the console's input, ended it with exit code 0. Nobody has used it in Windows Terminal or over SSH, and nothing has run on Windows arm64.
 - The macOS terminal app's x86_64 package builds on the `macos-15-intel` runner. GitHub says it is the last x86_64 macOS runner and retires with the macOS 15 image in fall 2027; after that, the build has to cross-compile.
 
-## Scope of 0.5.0
+## Scope of 0.6.0
 
 | Platform | Windowed app | Terminal app |
 |---|---|---|
@@ -65,9 +65,9 @@ Facts that bear on releasing, all checked on 2026-12-11:
 | Linux | x86_64, aarch64; needs GTK 4.14 and glibc 2.39 | x86_64, aarch64, each as a glibc 2.17 build and a musl build |
 | Windows | x86_64 | x86_64 |
 
-0.1.0 to 0.3.0 have only the windowed app: one universal package on macOS, x86_64 and aarch64 on Linux, and x86_64 on Windows. 0.4.0 adds the terminal app for macOS and for Linux with glibc 2.17. 0.5.0 adds it on Windows, and the musl build for Linux. Windows arm64 waits: nobody has run NSH there, and `windows-11-arm` would need a first build of its own and another cache.
+0.1.0 to 0.3.0 have only the windowed app: one universal package on macOS, x86_64 and aarch64 on Linux, and x86_64 on Windows. 0.4.0 adds the terminal app for macOS and for Linux with glibc 2.17. 0.5.0 adds it on Windows, and 0.6.0 adds the musl build for Linux. Windows arm64 waits: nobody has run NSH there, and `windows-11-arm` would need a first build of its own and another cache.
 
-0.5.0 also adds three features the apps need on Windows, development work beyond the release process:
+0.6.0 also adds three features the apps need on Windows, development work beyond the release process:
 
 - Install, update and uninstall through Scoop, one of the Windows sources in section 10 of the product design. No catalog recipe uses Scoop yet.
 - Official binaries that come as zip archives, as most Windows releases do. Direct installs read only `.tar.gz` today.
@@ -201,7 +201,7 @@ We never delete a published version. If it has a problem, release a patch versio
 
 ### 5. After publishing (`release-published.yml`, started by the release event)
 
-From the release's `SHA256SUMS`, the workflow generates these files and commits them to `main` in this repository. Since 2026-12-12 it writes the two Homebrew files with `.github/scripts/homebrew.sh`; the Scoop manifests, in this repository like the tap (decided 2026-12-12), wait for the Windows terminal app:
+From the release's `SHA256SUMS`, the workflow generates these files and commits them to `main` in this repository. Since 2026-12-12 it writes the two Homebrew files with `.github/scripts/homebrew.sh`; the Scoop manifests, in this repository like the tap (decided 2026-12-12), come with 0.6.0:
 
 | File | Contents |
 |---|---|
@@ -263,9 +263,9 @@ irm https://github.com/<owner>/toolup/releases/latest/download/install.ps1 | iex
 
 This script installs only the terminal app: it extracts into `%LOCALAPPDATA%\toolup\self\`, adds that directory to the user's PATH, and says what it changed. The windowed app installs from the release's `-setup.exe`, which creates its own Start menu shortcut and uninstall entry.
 
-Neither script needs admin rights. Both accept `TOOLUP_VERSION=0.5.0` to pick a version. Running one again installs the latest version over the old one, which is how a terminal app from a script updates: it does not update itself.
+Neither script needs admin rights. Both accept `TOOLUP_VERSION=0.6.0` to pick a version. Running one again installs the latest version over the old one, which is how a terminal app from a script updates: it does not update itself.
 
-Downloads from GitHub are slow in mainland China, and 0.5.0 does not address that. Later, the scripts could accept a download URL prefix.
+Downloads from GitHub are slow in mainland China, and 0.6.0 does not address that. Later, the scripts could accept a download URL prefix.
 
 ## Self-update
 
@@ -321,9 +321,9 @@ The executable's path tells the install method: under Homebrew's `Cellar/` means
 | The Developer ID certificate leaks | Revoke it in Apple's developer portal and get a new one. Gatekeeper will block the published versions, so release them again with the new certificate |
 | The update manifest's private key leaks | Release a new version with a new public key. Installed older apps still trust the old key, and while the key is out, someone else can push updates to them; this scheme cannot stop that |
 
-## Before 0.5.0
+## Before 0.6.0
 
-This list started as "Before 0.4.0". 0.4.0 shipped on 2026-12-12 with items 7 to 9 done for macOS and Linux; what remains is for 0.5.0.
+This list started as "Before 0.4.0". 0.4.0 shipped on 2026-12-12 with items 7 to 9 done for macOS and Linux. 0.5.0 (2026-12-13) takes the Windows terminal app of item 8; what remains is for 0.6.0.
 
 1. ~~Settle what the summary leaves open.~~ Settled on 2026-12-12.
 2. ~~Before making the repository public, scan the commit history with a tool such as gitleaks.~~ Scanned and made public on 2026-12-11. Every commit's author name and email are now visible.
@@ -334,7 +334,7 @@ This list started as "Before 0.4.0". 0.4.0 shipped on 2026-12-12 with items 7 to
 7. ~~Generate the update manifest key and wire up self-update in the windowed app~~ (2026-12-12, shipped in 0.3.0), ~~and in the terminal app~~ (dropped on 2026-12-12: the terminal app does not update itself).
 8. Write `release.yml` (PR 3 added an unsigned, windowed-only version, started by merging a release PR), ~~`release-published.yml`~~ (2026-12-12, for Homebrew), `install.sh` and `install.ps1`, and move the prototype's Linux packaging scripts into their permanent place (`zig-link.sh` moved to `.github/scripts` on 2026-12-12; `musl.sh` waits for the install scripts). ~~Package the terminal app for macOS and Linux~~ ([package-tui.yml](../.github/workflows/package-tui.yml), 2026-12-12) ~~and Windows x86_64~~ (2026-12-12, as a zip). A first Windows build took 19 minutes, and one from the cache 2.5. The zip holds a fresh copy of NSH's tar.gz: the core writes WinGet's `Microsoft.Management.Deployment.winmd` beside the program before its first WinGet read, so the folder the check ran the app from has one more file. ~~Set up the environment `release`~~ (2026-12-12: `main` only, with `UPDATE_KEY`), and add the signing secrets when signing comes.
 9. ~~Rehearse with two prereleases first: `0.4.0-rc.1` and `0.4.0-rc.2`.~~ Done for the windowed app on 2026-12-12; see "The rehearsal" under Self-update. The terminal app needs none, since it does not update itself. A prerelease never becomes `latest`, so neither the install scripts nor installed apps can see it. When packaging rc.1, point its three manifest addresses at rc.2's fixed address (`releases/download/v0.4.0-rc.2/…`), install rc.1 on each platform, and see whether it updates to rc.2. Release 0.4.0 once the rehearsal passes. 0.3.0 shipped without this rehearsal: its signed manifest and archives were checked before and after publishing, and installed on macOS only (see "Checked on 2026-12-12").
-10. Add the Windows features of "Scope of 0.5.0" to the apps: tasks through Scoop, zip archives for official binaries, and the PATH setting on Windows. Show the command that updates the terminal app on its settings page.
+10. Add the Windows features of "Scope of 0.6.0" to the apps: tasks through Scoop, zip archives for official binaries, and the PATH setting on Windows. Show the command that updates the terminal app on its settings page.
 
 ## Found along the way
 

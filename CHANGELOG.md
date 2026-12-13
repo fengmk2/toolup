@@ -3,7 +3,10 @@
 Toolup's releases, newest first. Versions follow [Semantic Versioning](https://semver.org): before 1.0, a minor
 version may change what the one before it did. The Release workflow takes a version's notes from its section here.
 
-## Unreleased
+## 0.5.0 - 2026-12-13
+
+Toolup installs Node.js and the JavaScript package managers through Vite+, the settings switch the language and the
+appearance, and Windows gets the terminal app.
 
 - Settings switch the language (English, 中文) and the appearance (light, dark). Both follow the system until you
   pick one. The desktop app and the terminal app share the choice.
@@ -14,17 +17,34 @@ version may change what the one before it did. The Release workflow takes a vers
 - The Node.js and pnpm that Vite+ provides now show with the source Vite+, and Toolup updates them with
   `vp env install`. It offers no uninstall: Vite+ downloads them again on the next run. A version you set as Vite+'s
   default is held.
-- The catalog's format 2 allows several install methods for one platform. Toolup 0.4.0 keeps its own files for
-  Node.js and pnpm.
 - The catalog adds npm, Yarn and Bun. npm and Yarn install through Vite+, and Bun through Vite+ or its own script.
   Installing npm also sets Vite+'s npm default to `latest`, since Vite+ otherwise runs the npm of its Node.js.
 - The npm that comes with a Node.js, and Corepack's `yarn` and `pnpm`, show with the source Node.js. Toolup leaves
   them to that Node.js: removing one through Homebrew would remove Node.js. The scan no longer runs a Corepack
   shim, which may download a package manager first.
-- Each release carries the terminal app for Windows x86_64, `toolup-tui-<version>-windows-x86_64.zip`. Unzip it
-  and run `Toolup\toolup.exe` in a terminal.
+- The catalog's format 2 allows several install methods for one platform. Toolup 0.4.0 keeps its own files for
+  Node.js and pnpm.
 - The update check says when Homebrew does not trust the tap a formula came from, and shows the `brew trust`
   command to run. Homebrew 7 leaves such a formula out of `brew outdated`, and Toolup used to call it up to date.
+
+Packages:
+
+- macOS: one universal desktop app for Apple silicon and Intel, and the terminal app for each of them.
+- Linux: the desktop app and the terminal app for x86_64 and aarch64. The desktop app needs GTK 4.14 or newer:
+  Ubuntu 24.04, Debian 13, Fedora 40 or later.
+- Windows: the desktop app for x86_64, as a zip and as an installer that needs no administrator rights, and the
+  terminal app for x86_64, `toolup-tui-<version>-windows-x86_64.zip`. Unzip it and run `Toolup\toolup.exe` in a
+  terminal.
+
+With Vite+ 1.10.0 alone, Toolup lists Node.js 24.23.0 and pnpm 10.34.9 as installed through Vite+. Vite+'s installer
+keeps them to install Vite+ itself, and `vp env list` reports them like the versions you install
+([voidzero-dev/vite-plus#3847](https://github.com/voidzero-dev/vite-plus/issues/3847)).
+
+Linux and Windows are still previews: the app has not run an install, an update or a removal on them.
+
+`SHA256SUMS` holds each file's SHA-256. `gh attestation verify <file> --repo fengmk2/toolup` checks that a file was
+built by this repository's Release workflow. `latest.json` and `latest.json.sig` are the signed manifest the desktop
+app updates from.
 
 ## 0.4.0 - 2026-12-12
 

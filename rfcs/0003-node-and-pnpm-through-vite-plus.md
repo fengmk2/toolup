@@ -2,7 +2,7 @@
 
 - Status: accepted, implemented for 0.5.0. Extended to npm, Yarn and Bun on 2026-12-13 (see "Addendum")
 - Date: 2026-12-13
-- Related: [product-design.md](../product-design.md) sections 7.1 (the rules for choosing a method), 7.3 (installations from another source) and 10 (v1 leaves out "letting the user pick an install method"), decision D1; [catalog/README.md](../catalog/README.md) "Recipes" and "Compatibility"; [RFC 0002](0002-release-process.md) "Scope of 0.5.0"
+- Related: [product-design.md](../product-design.md) sections 7.1 (the rules for choosing a method), 7.3 (installations from another source) and 10 (v1 leaves out "letting the user pick an install method"), decision D1; [catalog/README.md](../catalog/README.md) "Recipes" and "Compatibility"; [RFC 0002](0002-release-process.md) "Scope of 0.6.0"
 
 ## Summary
 
