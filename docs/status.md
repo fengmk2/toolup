@@ -138,8 +138,9 @@ in the terminal app. A command that runs an older version has shown up only on t
 The tests of Vite+ run `vp` as a shell script. The core's `scan` example met the real Vite+ 1.10.0 in a temporary
 home on a Mac (2026-12-13). Right after its install script it listed neither Node.js nor pnpm, and named Node.js
 26.15.0, pnpm 12.29.0, Yarn 4.19.0 and Bun 1.4.5 as versions the shims would download. After `vp env install lts` and
-`vp env install pnpm` it listed Node.js 26.15.0 and pnpm 12.29.0 through Vite+, and npm 11.21.3 as Node.js's. Nobody
-has looked at the tool page's note about a pending version in the app.
+`vp env install pnpm` it listed Node.js 26.15.0 and pnpm 12.29.0 through Vite+, and npm 11.21.3 as Node.js's. In a
+macOS window, with that fresh install and in English and Chinese, the app put Node.js under "Not installed" and its
+page named 26.15.0 as the version the `node` shim would download, above the Install button.
 
 The tests of the catalog's delivery publish packages on two registries that are tables in memory, npm's and a
 mirror. One test fetches from a listener on its own machine with the app's HTTPS client. `npm pack` made the

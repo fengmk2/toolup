@@ -209,9 +209,9 @@ What Vite+ 1.10.0 did in a temporary home, with nothing configured:
   ran 12.29.0, which it downloaded at that run. The scan section first assumed empty lists on a fresh install, so
   with Vite+ alone Toolup 0.5.0 shows Node.js 24.23.0 and pnpm 10.34.9 through Vite+, each with an update.
   [voidzero-dev/vite-plus#3847](https://github.com/voidzero-dev/vite-plus/issues/3847) asked `vp env list` to leave
-  them out or mark them. The pull request that answers it,
-  [voidzero-dev/vite-plus#3848](https://github.com/voidzero-dev/vite-plus/pull/3848) (open on 2026-12-13), changes
-  only the documentation: the list shows every version Vite+ keeps and does not record how each came, and
+  them out or mark them. Vite+ closed it on 2026-12-13 with
+  [voidzero-dev/vite-plus#3848](https://github.com/voidzero-dev/vite-plus/pull/3848), which changes only the
+  documentation: the list shows every version Vite+ keeps and does not record how each came, and
   `vp env current --json` says whether the selected version is installed. The scan has gone by `vp env current`
   since.
 - `vp env current <manager> --json` answers under `package_manager` with `name`, `version`, `source`, `installed`
