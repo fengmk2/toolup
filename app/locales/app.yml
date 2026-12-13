@@ -478,6 +478,27 @@ detail:
     en: Catalog file
     zh: 目录配置
 settings:
+  display:
+    en: Language and appearance
+    zh: 语言和外观
+  language:
+    en: Language
+    zh: 语言
+  appearance:
+    en: Appearance
+    zh: 外观
+  system:
+    en: Follow the system
+    zh: 跟随系统
+  light:
+    en: Light
+    zh: 浅色
+  dark:
+    en: Dark
+    zh: 深色
+  display_why:
+    en: Following the system, Toolup changes when the system's language or appearance changes. The desktop app and the terminal app share this setting.
+    zh: 跟随系统时，系统的语言或外观一改，Toolup 跟着改。桌面版和终端版共用这项设置。
   proxy:
     en: Proxy
     zh: 代理

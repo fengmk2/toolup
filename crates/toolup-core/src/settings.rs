@@ -1,6 +1,6 @@
 //! What the user set in the app, kept in `settings.json` of Toolup's data directory: a proxy,
-//! mirrors for the registries the package managers install from, and the answer to the offer to
-//! put the bin directory on PATH.
+//! mirrors for the registries the package managers install from, the answer to the offer to put
+//! the bin directory on PATH, and the language and appearance the app shows.
 //!
 //! The proxy goes to the commands a task runs, as the environment variables they read, and to
 //! Toolup's own requests. A mirror goes to one command as arguments or as variables, and the plan
@@ -8,7 +8,7 @@
 
 use std::path::PathBuf;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::catalog::SourceKind;
 use crate::machine::Machine;
@@ -24,6 +24,50 @@ pub struct Settings {
     pub proxy: String,
     pub mirrors: Mirrors,
     pub catalog: CatalogUpdates,
+    pub language: Language,
+    pub appearance: Appearance,
+}
+
+/// The language the app shows. `System`: the system's, the one the app has translations in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    #[default]
+    System,
+    En,
+    Zh,
+}
+
+/// The appearance the app shows. `System`: the system's, and it follows a change there.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Appearance {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+// A value this version does not know, which a newer one may write, reads as the system's: the
+// other settings in the file stay.
+impl<'de> Deserialize<'de> for Language {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Language, D::Error> {
+        Ok(match serde_json::Value::deserialize(from)?.as_str() {
+            Some("en") => Language::En,
+            Some("zh") => Language::Zh,
+            _ => Language::System,
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for Appearance {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Appearance, D::Error> {
+        Ok(match serde_json::Value::deserialize(from)?.as_str() {
+            Some("light") => Appearance::Light,
+            Some("dark") => Appearance::Dark,
+            _ => Appearance::System,
+        })
+    }
 }
 
 /// How the app comes by a catalog newer than the one built into it.

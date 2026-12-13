@@ -1,6 +1,8 @@
 // What the core hands over as JSON (`crates/toolup-core`: `catalog.rs`, `delivery.rs`, `scan.rs`,
 // `tasks.rs`, `diagnose.rs`, `history.rs`, `rules.rs`, `settings.rs`, `shell.rs`), and the calls
 // into it.
+import { setColorScheme } from "nsh";
+import { setLocale } from "nsh/i18n";
 import { Toolup } from "toolup-native";
 
 export type Platform = "macos" | "linux" | "windows";
@@ -278,8 +280,21 @@ export async function setRule(report: Report, tool: string, instance: number, ru
 /** The mirror preset: `on` for all registries, and one switch per registry to leave it out. `asked`: the user answered the question about mirrors. */
 export type Mirrors = { on: boolean; asked: boolean; npm: boolean; homebrew: boolean; cargo: boolean; uv: boolean };
 
+/** The language the app shows. `system`: the system's. */
+export type Language = "system" | "en" | "zh";
+
+/** The appearance the app shows. `system`: the system's, following a change there. */
+export type Appearance = "system" | "light" | "dark";
+
 /** `proxy`: `http://host:port`, or empty for none of Toolup's own. `catalog.auto`: the app looks for a newer catalog at start and once a day. */
-export type Settings = { path_declined: boolean; proxy: string; mirrors: Mirrors; catalog: { auto: boolean; url: string } };
+export type Settings = {
+  path_declined: boolean;
+  proxy: string;
+  mirrors: Mirrors;
+  catalog: { auto: boolean; url: string };
+  language: Language;
+  appearance: Appearance;
+};
 
 /**
  * The catalog the app works with, and its last look for a newer one. Times are seconds since 1970.
@@ -341,6 +356,22 @@ export async function lookForCatalog(ask: "start" | "daily" | "manual"): Promise
   const looked = JSON.parse(await Toolup.refresh(ask));
   for (const fn of lookers) fn(looked.preferences);
   return looked;
+}
+
+/** The locale tag the app shows for each language. */
+const LOCALES: Record<Exclude<Language, "system">, string> = { en: "en-US", zh: "zh-CN" };
+
+/** Shows the app in the language and the appearance of `settings`. */
+export function show(settings: Pick<Settings, "language" | "appearance">) {
+  setLocale(settings.language === "system" ? null : LOCALES[settings.language]);
+  setColorScheme(settings.appearance);
+}
+
+/** Keeps the language and the appearance, and shows the app in them. */
+export async function display(language: Language, appearance: Appearance): Promise<Preferences> {
+  const kept = preferencesOf(await Toolup.display(language, appearance));
+  show(kept.settings);
+  return kept;
 }
 
 /** Adds the line that puts the bin directory on PATH to the configuration of the user's shell, or takes it out. */

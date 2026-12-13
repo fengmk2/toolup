@@ -1,18 +1,33 @@
-// The Settings view: the proxy, the mirrors of the package registries, the catalog the app
-// works with, and where the bin directory of official binaries stands with PATH. A change is
-// kept at once, in the file the view names at its end.
+// The Settings view: the language and the appearance, the proxy, the mirrors of the package
+// registries, the catalog the app works with, and where the bin directory of official binaries
+// stands with PATH. A change is kept at once, in the file the view names at its end.
 import { cleanup, platform, Scroll, signal, Text, View } from "nsh";
-import { Button, Checkbox, Input } from "nsh/base";
+import { Button, Checkbox, Input, Radio, RadioGroup } from "nsh/base";
 import { t } from "nsh/i18n";
-import { configure, lookForCatalog, onLook, preferences, setPath } from "./core";
-import type { CatalogStatus, Mirror, Mirrors, Preferences } from "./core";
-import { mark } from "./Check";
+import { configure, display, lookForCatalog, onLook, preferences, setPath } from "./core";
+import type { Appearance, CatalogStatus, Language, Mirror, Mirrors, Preferences } from "./core";
+import { dot, mark } from "./Check";
 import { appVersion, checkForUpdate, updatesItself } from "./selfUpdate";
 import { buttonClass, inputClass, mono, short, when } from "./text";
 
 const terminal = platform.idiom === "terminal";
 // A part of the settings under the one before it: a hairline apart in a window.
 const part = terminal ? {} : { borderTopWidth: 1, paddingTop: 16 };
+
+/** One option of a choice, and its name as the app shows it now. */
+type Option<T extends string> = { value: T; name: () => string };
+
+// Each language by its own name, so a user who cannot read the language shown still finds theirs.
+const LANGUAGES: Option<Language>[] = [
+  { value: "system", name: () => t("settings.system") },
+  { value: "en", name: () => "English" },
+  { value: "zh", name: () => "中文" },
+];
+const APPEARANCES: Option<Appearance>[] = [
+  { value: "system", name: () => t("settings.system") },
+  { value: "light", name: () => t("settings.light") },
+  { value: "dark", name: () => t("settings.dark") },
+];
 
 /** What went wrong, without the name of the error's kind. */
 export const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -25,6 +40,7 @@ export function Settings(props: { home: string; onChanged: () => void }) {
   const pathFailure = signal<string | null>(null);
   const looking = signal(false);
   const catalogFailure = signal<string | null>(null);
+  const displayFailure = signal<string | null>(null);
 
   const took = (next: Preferences) => {
     prefs.set(next);
@@ -73,6 +89,17 @@ export function Settings(props: { home: string; onChanged: () => void }) {
       looking.set(false);
     }
   }
+  // What the user is still typing into the proxy box stays there.
+  async function setDisplay(change: { language?: Language; appearance?: Appearance }) {
+    const now = prefs()?.settings;
+    if (!now) return;
+    displayFailure.set(null);
+    try {
+      prefs.set(await display(change.language ?? now.language, change.appearance ?? now.appearance));
+    } catch (error) {
+      displayFailure.set(reason(error));
+    }
+  }
   async function path(add: boolean) {
     pathFailure.set(null);
     try {
@@ -86,6 +113,27 @@ export function Settings(props: { home: string; onChanged: () => void }) {
     <Text class="text-foreground" style={{ fontSize: 15, fontWeight: "600" }}>{text}</Text>
   );
   const muted = (text: string) => <Text class="text-muted-foreground">{text}</Text>;
+  // A row of radios after its label: `id` names the group, and `id-<value>` each radio.
+  const choice = <T extends string>(label: string, id: string, options: Option<T>[], now: T, pick: (value: T) => void) => (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: terminal ? 1 : 16 }}>
+      <Text class="text-foreground" style={{ minWidth: 96 }}>{label}</Text>
+      <RadioGroup axis="horizontal" accessibilityLabel={label} class="flex-row" style={{ gap: terminal ? 2 : 20 }} testID={id}>
+        {options.map((option) => (
+          <Radio
+            checked={now === option.value}
+            onChange={() => pick(option.value)}
+            class="flex-row items-center"
+            style={{ gap: terminal ? 0 : 8 }}
+            testID={`${id}-${option.value}`}
+          >
+            {/* A terminal draws its own mark. */}
+            {terminal ? null : dot(now === option.value)}
+            <Text class="text-foreground">{option.name()}</Text>
+          </Radio>
+        ))}
+      </RadioGroup>
+    </View>
+  );
   const mirror = (entry: Mirror, mirrors: Mirrors) => (
     <Checkbox
       checked={mirrors[entry.source]}
@@ -131,7 +179,15 @@ export function Settings(props: { home: string; onChanged: () => void }) {
       {prefs() ? (
         // A column a line of the explanations fits in.
         <View style={{ gap: 16, maxWidth: terminal ? undefined : 720 }}>
-          <View style={{ gap: terminal ? 0 : 6 }}>
+          <View style={{ gap: terminal ? 0 : 8 }} testID="display">
+            {heading(t("settings.display"))}
+            {choice(t("settings.language"), "language", LANGUAGES, prefs()!.settings.language, (language) => void setDisplay({ language }))}
+            {choice(t("settings.appearance"), "appearance", APPEARANCES, prefs()!.settings.appearance, (appearance) => void setDisplay({ appearance }))}
+            {displayFailure() ? <Text class="text-destructive" style={{ userSelect: "text" }}>{displayFailure()!}</Text> : null}
+            {muted(t("settings.display_why"))}
+          </View>
+
+          <View class="border-border" style={{ ...part, gap: terminal ? 0 : 6 }}>
             {heading(t("settings.proxy"))}
             <View style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
               <Input

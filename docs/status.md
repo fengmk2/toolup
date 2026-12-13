@@ -63,6 +63,8 @@ The app runs on macOS as a window and in a terminal.
   tool's installations, where the user updates or uninstalls one through its source. An installation whose
   version the scan could not read is neither older nor newer than another. An older version a version manager
   keeps in front on purpose shows too: the view states what PATH resolves to, and changes nothing.
+- Its settings switch the language (English or Chinese) and the appearance (light or dark). Both follow the system
+  until the user picks one, and a change shows at once. The desktop app and the terminal app share the choice.
 - It takes a proxy in its settings: `http://`, `https://`, `socks5://` or `socks5h://`. Each command of a task gets
   the address as `HTTPS_PROXY`, `HTTP_PROXY` and `ALL_PROXY`, in capitals and in small letters. Toolup's own
   downloads and version checks go through it too. Without one, they use the proxy of the environment Toolup

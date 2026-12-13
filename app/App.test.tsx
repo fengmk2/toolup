@@ -6,7 +6,7 @@
 // Stand-ins work in headless runs only: `machine.test.tsx` is the file to run on a platform
 // (`--target`).
 import { expect, open, test } from "nsh/test";
-import type { CatalogStatus, Finding, Mirror, Mirrors, Past, PathLine, PathState, Plan, Preferences, Recipe, Report, Request, Rule, Settings, Status, Step, TaskEvent, Tool } from "./src/core";
+import type { Appearance, CatalogStatus, Finding, Mirror, Mirrors, Past, PathLine, PathState, Plan, Preferences, Recipe, Report, Language, Request, Rule, Settings, Status, Step, TaskEvent, Tool } from "./src/core";
 
 const text = (en: string, zh: string) => ({ en, zh });
 
@@ -410,6 +410,8 @@ function launch(
     mirrors?: Partial<Mirrors>;
     shell?: Partial<PathState>;
     inheritedProxy?: string;
+    /** The language and the appearance the settings file has at the start. */
+    display?: { language: Language; appearance: Appearance };
   } = {},
 ) {
   // The settings, and what the app asked to keep.
@@ -418,7 +420,10 @@ function launch(
     proxy: "",
     mirrors: { ...noMirrors, ...options.mirrors },
     catalog: { auto: options.delivery?.auto ?? true, url: "" },
+    language: options.display?.language ?? "system",
+    appearance: options.display?.appearance ?? "system",
   };
+  const displayed: string[] = [];
   // The catalog the app works with, what its registry has, and why the registry gives nothing.
   let tools = options.catalog ?? catalog;
   const address: { newer: Newer | null; error: string | null } = { newer: options.delivery?.newer ?? null, error: null };
@@ -583,6 +588,12 @@ function launch(
       }
       return preferences();
     },
+    "Toolup.display": (language: Language, appearance: Appearance) => {
+      displayed.push(`${language} ${appearance}`);
+      settings.language = language;
+      settings.appearance = appearance;
+      return preferences();
+    },
     "Toolup.path": (add: boolean) => {
       pathSet.push(add);
       shell.added = add;
@@ -592,7 +603,7 @@ function launch(
     },
   };
   const app = open("./App.tsx", { locale: options.locale ?? "en-US", width: 1280, height: 720, modules: { "toolup-native": core }, ...(options.clock ? { clock: {} } : {}) });
-  return { app, started, cancelled, ruled, kept, pathSet, scans: () => scans, looks, autoSet, address };
+  return { app, started, cancelled, ruled, kept, pathSet, scans: () => scans, looks, autoSet, address, displayed };
 }
 
 type App = Awaited<ReturnType<typeof launch>["app"]>;
@@ -1624,6 +1635,62 @@ test("the user sets whether the app looks for a catalog by itself, and asks by h
   expect(app.shows(`The check at ${when(NOW)} gave no catalog: ${failure}`)).toBe(false);
   expect(app.shows(hint)).toBe(false);
   await app.waitUntil(() => scans() === 2);
+});
+
+test("the settings switch the language and the appearance, which follow the system until then", async () => {
+  const { app: opening, displayed } = launch();
+  const app = await opening;
+  await app.waitUntil(() => app.shows("Updates 3"));
+  await app.press("Settings");
+  await app.waitUntil(() => app.shows("id:display"));
+  const checked = (radio: string) => String(app.accessibility(`id:${radio}`)?.checked) === "true";
+  expect(checked("language-system") && checked("appearance-system")).toBe(true);
+  // Each language by its own name.
+  const texts = app.texts();
+  const from = texts.indexOf("Language");
+  expect(texts.slice(from, from + 4)).toEqual(["Language", "Follow the system", "English", "中文"]);
+  // "English" reads the same in either language.
+  const ink = () => app.spanStyle("id:display >> text:English").color;
+  const light = ink();
+  await app.setColorScheme("dark");
+  await app.waitUntil(() => ink() !== light);
+  const dark = ink();
+  await app.setColorScheme("light");
+  await app.waitUntil(() => ink() === light);
+
+  await app.press("id:language-zh");
+  await app.waitUntil(() => app.shows("语言和外观"));
+  expect(app.texts()).toContain("跟随系统时，系统的语言或外观一改，Toolup 跟着改。桌面版和终端版共用这项设置。");
+  expect(app.shows("可更新 3")).toBe(true);
+  expect(checked("language-zh")).toBe(true);
+  // The appearance picked stays whatever the system's does.
+  await app.press("id:appearance-dark");
+  await app.waitUntil(() => ink() === dark);
+  await app.setColorScheme("light");
+  await app.wait(50);
+  expect(ink()).toBe(dark);
+  await app.press("id:appearance-light");
+  await app.waitUntil(() => ink() === light);
+  await app.setColorScheme("dark");
+  await app.wait(50);
+  expect(ink()).toBe(light);
+
+  await app.press("id:language-system");
+  await app.waitUntil(() => app.shows("Language and appearance"));
+  await app.press("id:appearance-system");
+  await app.waitUntil(() => ink() === dark);
+  expect(displayed).toEqual(["zh system", "zh dark", "zh light", "system light", "system system"]);
+});
+
+test("the app starts in the language and the appearance the settings keep", async () => {
+  const app = await launch({ display: { language: "zh", appearance: "dark" } }).app;
+  await app.waitUntil(() => app.shows("可更新 3"));
+  await app.press("设置");
+  await app.waitUntil(() => app.shows("id:display"));
+  expect(String(app.accessibility("id:appearance-dark")?.checked)).toBe("true");
+  const dark = app.spanStyle("id:display >> text:English").color;
+  await app.press("id:appearance-system");
+  await app.waitUntil(() => app.spanStyle("id:display >> text:English").color !== dark);
 });
 
 test("the catalog's part of the settings in Chinese", async () => {

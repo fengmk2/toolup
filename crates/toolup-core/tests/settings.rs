@@ -15,7 +15,7 @@ use std::sync::atomic::AtomicBool;
 use common::{formula, link, script, write};
 use toolup_core::latest::{self, Web};
 use toolup_core::machine::Arch;
-use toolup_core::settings::{Mirrors, PROXY_VARS};
+use toolup_core::settings::{Appearance, Language, Mirrors, PROXY_VARS};
 use toolup_core::tasks::{self, Action, Plan, Request, Status, Step, plan};
 use toolup_core::{Catalog, Machine, Platform, Report, Settings, SourceKind, scan, shell};
 
@@ -198,6 +198,48 @@ fn settings_are_one_file_that_keeps_what_it_does_not_know() {
     // A file no one can read as settings does not stop the app.
     write(&file, "not json");
     assert_eq!(Settings::load(machine), Settings::default());
+}
+
+#[test]
+fn the_language_and_the_appearance_follow_the_system_until_the_user_picks_one() {
+    let fixture = fixture();
+    let machine = &fixture.machine;
+    let file = Settings::file(machine);
+    let first = Settings::load(machine);
+    assert_eq!(
+        (first.language, first.appearance),
+        (Language::System, Appearance::System)
+    );
+
+    let picked = Settings {
+        language: Language::Zh,
+        appearance: Appearance::Dark,
+        ..first
+    };
+    picked.save(machine).unwrap();
+    let kept: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(
+        (&kept["language"], &kept["appearance"]),
+        (&"zh".into(), &"dark".into())
+    );
+    assert_eq!(Settings::load(machine), picked);
+
+    // A newer version offers a language or an appearance this one does not know: that one reads
+    // as the system's, and the other settings stay.
+    write(
+        &file,
+        r#"{"proxy": "http://127.0.0.1:7890", "language": "ja", "appearance": {"contrast": "high"}}"#,
+    );
+    let read = Settings::load(machine);
+    assert_eq!(
+        (read.proxy.as_str(), read.language, read.appearance),
+        (
+            "http://127.0.0.1:7890",
+            Language::System,
+            Appearance::System
+        )
+    );
 }
 
 #[test]

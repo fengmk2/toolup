@@ -5,6 +5,8 @@ version may change what the one before it did. The Release workflow takes a vers
 
 ## Unreleased
 
+- Settings switch the language (English, 中文) and the appearance (light, dark). Both follow the system until you
+  pick one. The desktop app and the terminal app share the choice.
 - Node.js and pnpm install through Vite+ (`vp env`). Without Vite+, the install asks which method to use, with
   Vite+ selected: Vite+ (installed first), or Homebrew's `node` on macOS and Linux and pnpm's own script. Windows
   installs Node.js through Vite+ alone. With Vite+ installed, Toolup offers Vite+ only, marks a Node.js or pnpm

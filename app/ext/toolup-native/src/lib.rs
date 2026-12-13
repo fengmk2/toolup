@@ -258,6 +258,26 @@ impl Toolup {
         }
     }
 
+    /// Keeps the language and the appearance the app shows: `language` is `system`, `en` or
+    /// `zh`, `appearance` is `system`, `light` or `dark`. Returns `Preferences` as they are now,
+    /// or `{ "error": string }`.
+    pub fn display(language: String, appearance: String) -> String {
+        let machine = Machine::current();
+        let set = || -> Result<(), String> {
+            let mut settings = Settings::load(&machine);
+            settings.language = serde_json::from_value(json!(language))
+                .map_err(|error| format!("the language: {error}"))?;
+            settings.appearance = serde_json::from_value(json!(appearance))
+                .map_err(|error| format!("the appearance: {error}"))?;
+            let kept = settings.save(&machine);
+            kept.map_err(|error| format!("the settings were not kept: {error}"))
+        };
+        match set() {
+            Ok(()) => preferences(&machine).to_string(),
+            Err(error) => json!({ "error": error }).to_string(),
+        }
+    }
+
     /// Adds the line that puts the bin directory on PATH to the configuration of the user's
     /// shell, or takes it out. Returns `Preferences`, or `{ "error": string }`.
     pub fn path(add: bool) -> String {
