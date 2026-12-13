@@ -24,7 +24,22 @@ pub fn run_with(
     env: &[(String, String)],
     limit: Duration,
 ) -> Option<Output> {
-    let mut child = command(program)
+    run_in(program, args, env, None, limit)
+}
+
+/// `run_with`, in the directory `dir`: a version manager answers for the directory it runs in.
+pub fn run_in(
+    program: &Path,
+    args: &[String],
+    env: &[(String, String)],
+    dir: Option<&Path>,
+    limit: Duration,
+) -> Option<Output> {
+    let mut command = command(program);
+    if let Some(dir) = dir {
+        command.current_dir(dir);
+    }
+    let mut child = command
         .args(args)
         .envs(env.iter().map(|(name, value)| (name, value)))
         .stdin(Stdio::null())

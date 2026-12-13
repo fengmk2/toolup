@@ -8,12 +8,12 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::catalog::{Catalog, Category, Method, Platform, SourceKind, Tool};
+use crate::catalog::{Catalog, Category, Component, Method, Platform, Recipe, SourceKind, Tool};
 use crate::diagnose::{self, Finding};
 use crate::machine::Machine;
 use crate::rules::{self, Rule};
 use crate::sources::{self, Layout, Package};
-use crate::{direct, process, version, winget};
+use crate::{direct, process, version, vite_plus, winget};
 
 /// How many version checks run at once.
 const PROBES: usize = 8;
@@ -47,8 +47,8 @@ pub struct ToolReport {
     pub id: String,
     pub name: String,
     pub category: Category,
-    /// The source of the catalog's recipe on this platform. `None` when the catalog has no
-    /// install method here.
+    /// The source of the recommended install method on this machine. `None` when the catalog
+    /// has no install method here.
     pub recipe_source: Option<SourceKind>,
     /// In PATH order. The first one on PATH is the active one.
     pub instances: Vec<Instance>,
@@ -111,9 +111,9 @@ pub struct Place {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Standing {
-    /// Installed the way the catalog's recipe installs it.
+    /// Installed by one of the install methods the catalog offers on this machine.
     Recommended,
-    /// From a source Toolup manages, and not the recipe's.
+    /// From a source Toolup manages, and none of those methods'.
     OtherSource,
     /// Shown only: Toolup neither updates nor uninstalls it.
     ReadOnly,
@@ -164,7 +164,10 @@ fn find(
 ) -> (Vec<ToolReport>, Vec<Package>) {
     let mut found_tools: Vec<(&Tool, Vec<Instance>)> = Vec::new();
     for tool in catalog.tools() {
-        let recipe = tool.recipe(machine.platform).map(|recipe| &recipe.method);
+        let methods: Vec<&Method> = tool
+            .recipes_for(machine.platform)
+            .map(|recipe| &recipe.method)
+            .collect();
         let mut instances = Vec::new();
         let on_path = tool
             .bins
@@ -177,7 +180,10 @@ fn find(
             .collect();
         // An install script may put the tool in a directory that is not on PATH, or not yet on
         // the PATH this program started with.
-        if let Some(Method::Script(script)) = recipe {
+        for script in methods.iter().filter_map(|method| match method {
+            Method::Script(script) => Some(script),
+            _ => None,
+        }) {
             for dir in &script.bin_dirs {
                 let dir = machine.expand(dir);
                 let found = tool
@@ -187,9 +193,24 @@ fn find(
                 candidates.extend(found.map(|(bin, path)| (bin, path, false)));
             }
         }
+        // So does Vite+'s, for its shims of the tools it installs.
+        if methods
+            .iter()
+            .any(|method| matches!(method, Method::VitePlus(_)))
+        {
+            let dir = vite_plus::home(machine).join("bin");
+            let found = tool
+                .bins
+                .iter()
+                .find_map(|bin| Some((bin, machine.executable_in(&dir, bin)?)));
+            candidates.extend(found.map(|(bin, path)| (bin, path, false)));
+        }
         // WinGet adds the directory it links portable packages into to the PATH of programs
         // started after the install.
-        if let Some(Method::Winget(_)) = recipe {
+        if methods
+            .iter()
+            .any(|method| matches!(method, Method::Winget(_)))
+        {
             for dir in winget::links(machine) {
                 let found = tool
                     .bins
@@ -221,7 +242,8 @@ fn find(
             seen.push(real_path.clone());
             let origin = attribute(tool, &path, &real_path, machine, layout, &packages);
             instances.push(Instance {
-                standing: standing(recipe, origin.source, origin.package.as_deref()),
+                // Set once every tool is found: a method may depend on another tool.
+                standing: Standing::ReadOnly,
                 source: origin.source,
                 manager: origin.manager,
                 package: origin.package,
@@ -240,10 +262,18 @@ fn find(
         found_tools.push((tool, instances));
     }
 
-    // Ask the tools whose version no record gave, while the slow sources finish.
+    // Vite+ says which versions it keeps. A shim it did not download anything for is no
+    // installation yet.
+    keep_vite_plus(&mut found_tools, machine);
+
+    // Ask the tools whose version no record gave, while the slow sources finish. A Vite+ shim
+    // would download a version first: `vp env` answers for those.
     let mut probes = Vec::new();
     for (tool_index, (tool, instances)) in found_tools.iter().enumerate() {
         for (index, instance) in instances.iter().enumerate() {
+            if instance.source == SourceKind::VitePlus {
+                continue;
+            }
             if let (None, Some(path)) = (&instance.version, &instance.path) {
                 probes.push((tool_index, index, path.clone(), tool.version_args.clone()));
             }
@@ -256,7 +286,6 @@ fn find(
 
     let mut tools = Vec::new();
     for (tool, mut instances) in found_tools {
-        let recipe = tool.recipe(machine.platform).map(|recipe| &recipe.method);
         let ours = packages.iter().filter(|package| is_tool(tool, package));
         // WinGet says where the installers of its packages put them (Git for Windows in
         // `Program Files\Git`): an executable there of unknown origin is the package's. Where
@@ -285,7 +314,6 @@ fn find(
                 instance.source = package.source;
                 instance.package = Some(package.name.clone());
                 instance.version = instance.version.take().or_else(|| package.version.clone());
-                instance.standing = standing(recipe, package.source, Some(&package.name));
             }
         }
         // Packages of this tool that a package manager has and PATH does not show.
@@ -303,7 +331,7 @@ fn find(
                         .find_map(|dir| machine.executable_in(dir, &tool.bins[0]))
                 });
                 instances.push(Instance {
-                    standing: standing(recipe, package.source, Some(&package.name)),
+                    standing: Standing::ReadOnly,
                     source: package.source,
                     manager: None,
                     package: Some(package.name.clone()),
@@ -328,13 +356,93 @@ fn find(
             id: tool.id.clone(),
             name: tool.name.clone(),
             category: tool.category,
-            recipe_source: recipe.and_then(Method::kind),
+            recipe_source: None,
             instances,
         });
     }
 
+    // The methods a tool is offered depend on the tools found: Node.js has one method once
+    // Vite+ is installed.
+    let found: Vec<String> = tools.iter().map(|tool| tool.id.clone()).collect();
+    let installed = |id: &str| found.iter().any(|found| found == id);
+    let forbidden = vite_plus::forbidden(machine);
+    for report in &mut tools {
+        let Some(tool) = catalog.tool(&report.id) else {
+            continue;
+        };
+        let offered = tool.offered(machine.platform, &installed, forbidden);
+        report.recipe_source = offered.first().and_then(|recipe| recipe.method.kind());
+        for instance in &mut report.instances {
+            instance.standing = standing(&offered, instance.source, instance.package.as_deref());
+        }
+    }
+
     tools.sort_by_key(|tool| tool.name.to_lowercase());
     (tools, packages)
+}
+
+/// The installations of Node.js and pnpm that Vite+ keeps: their versions and whether the user
+/// set an exact default, as `vp env` says. A shim with nothing downloaded behind it goes, and so
+/// the tool is not installed. While the shims run another Node.js first (`vp env off node`), the
+/// next installation on PATH is the one that runs.
+fn keep_vite_plus(found_tools: &mut [(&Tool, Vec<Instance>)], machine: &Machine) {
+    let shim = found_tools.iter().find_map(|(_, instances)| {
+        let kept = instances
+            .iter()
+            .find(|instance| instance.source == SourceKind::VitePlus);
+        kept?.path.clone()
+    });
+    let Some(shim) = shim else {
+        return;
+    };
+    // `None` when `vp` does not answer: the installations stay, of an unknown version.
+    let state = vite_plus::beside(machine, &shim).and_then(|vp| vite_plus::state(&vp, machine));
+    for (tool, instances) in found_tools.iter_mut() {
+        let Some(component) = component(tool, machine.platform) else {
+            continue;
+        };
+        let Some(state) = &state else {
+            continue;
+        };
+        let kept = |instance: &Instance| instance.source == SourceKind::VitePlus;
+        if state.listed(component).is_empty() {
+            instances.retain(|instance| !kept(instance));
+            if let Some(first) = instances.iter_mut().find(|instance| instance.on_path) {
+                first.active = true;
+            }
+            continue;
+        }
+        let mut handed_over = false;
+        for instance in instances.iter_mut().filter(|instance| kept(instance)) {
+            instance.version = state.version(component);
+            instance.held = state.held(component);
+            if component == Component::Node && state.system_first() && instance.active {
+                instance.active = false;
+                handed_over = true;
+            }
+        }
+        if handed_over {
+            let other = |instance: &&mut Instance| !kept(instance) && instance.on_path;
+            match instances.iter_mut().find(other) {
+                Some(other) => other.active = true,
+                // No other Node.js on PATH: the shims fall back to Vite+'s.
+                None => {
+                    if let Some(kept) = instances.iter_mut().find(|instance| kept(instance)) {
+                        kept.active = true;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// What Vite+ installs of `tool` on `platform`, when a method of the tool goes through Vite+.
+fn component(tool: &Tool, platform: Platform) -> Option<Component> {
+    tool.recipes_for(platform)
+        .find_map(|recipe| match &recipe.method {
+            Method::VitePlus(vite) => Some(vite.component),
+            _ => None,
+        })
 }
 
 fn finish(
@@ -379,19 +487,20 @@ fn is_tool(tool: &Tool, package: &Package) -> bool {
     tool.recipes.iter().any(|recipe| named(&recipe.method)) || package.bins.contains(&tool.bins[0])
 }
 
-fn standing(recipe: Option<&Method>, source: SourceKind, package: Option<&str>) -> Standing {
+/// Whether an installation from `source` is one of the `offered` methods'.
+fn standing(offered: &[&Recipe], source: SourceKind, package: Option<&str>) -> Standing {
     if !source.is_managed() {
         return Standing::ReadOnly;
     }
-    let same_package = |recipe: &Method| match (recipe.package(), package) {
+    let same_package = |method: &Method| match (method.package(), package) {
         (Some(expected), Some(found)) => expected == found,
         _ => true,
     };
-    match recipe {
-        Some(recipe) if recipe.kind() == Some(source) && same_package(recipe) => {
-            Standing::Recommended
-        }
-        _ => Standing::OtherSource,
+    let by =
+        |recipe: &&&Recipe| recipe.method.kind() == Some(source) && same_package(&recipe.method);
+    match offered.iter().any(|recipe| by(&recipe)) {
+        true => Standing::Recommended,
+        false => Standing::OtherSource,
     }
 }
 
@@ -459,6 +568,11 @@ fn attribute(
     if let Some(package) = npm.as_ref().filter(linked_by_npm) {
         return package.origin();
     }
+    // Vite+ installs Node.js and pnpm for the catalog: Toolup updates those. `VP_HOME` may put its
+    // shims anywhere.
+    if component(tool, machine.platform).is_some() && vite_plus::shim(machine, path).is_some() {
+        return Origin::of(SourceKind::VitePlus);
+    }
     let texts = [slashes(path), slashes(real_path)];
     for (manager, markers) in MANAGERS {
         // A manager keeps its own executable among its shims (`vp` in Vite+'s bin). That one is
@@ -470,6 +584,10 @@ fn attribute(
             .iter()
             .any(|marker| texts.iter().any(|text| text.contains(marker)))
         {
+            // Vite+ installs Node.js and pnpm for the catalog: Toolup updates those.
+            if *manager == "vp" && component(tool, machine.platform).is_some() {
+                return Origin::of(SourceKind::VitePlus);
+            }
             return Origin {
                 manager: Some(manager.to_string()),
                 ..Origin::of(SourceKind::Manager)
@@ -551,7 +669,8 @@ fn attribute(
             ..Origin::of(SourceKind::Cargo)
         };
     }
-    if let Some(Method::Script(script)) = tool.recipe(machine.platform).map(|recipe| &recipe.method)
+    let script = tool.recipe_from(machine.platform, SourceKind::Script);
+    if let Some(Method::Script(script)) = script.map(|recipe| &recipe.method)
         && script
             .bin_dirs
             .iter()

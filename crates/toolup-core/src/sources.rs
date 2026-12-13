@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use crate::catalog::{Platform, SourceKind};
 use crate::machine::Machine;
-use crate::process;
+use crate::{process, vite_plus};
 
 /// A package a package manager reports as installed.
 #[derive(Debug, Clone)]
@@ -285,8 +285,18 @@ pub fn npm(machine: &Machine) -> Vec<Package> {
     let Some(npm) = machine.find_all("npm").into_iter().next() else {
         return Vec::new();
     };
+    // Vite+'s `npm` is a shim: it runs the Node.js that the directory it runs in asks for, and
+    // downloads that version first when it is missing. Toolup asks it from the home directory,
+    // and only once that Node.js is there.
+    let dir = match vite_plus::shim(machine, &npm) {
+        None => None,
+        Some(vp) => match vite_plus::current(&vp, machine) {
+            Ok(current) if current.installed => Some(machine.home.as_path()),
+            _ => return Vec::new(),
+        },
+    };
     let args = ["ls", "-g", "--json", "--depth=0"].map(String::from);
-    let Some(output) = process::run(&npm, &args, Duration::from_secs(15)) else {
+    let Some(output) = process::run_in(&npm, &args, &[], dir, Duration::from_secs(15)) else {
         return Vec::new();
     };
     let Ok(json) = serde_json::from_str::<serde_json::Value>(&output.stdout) else {

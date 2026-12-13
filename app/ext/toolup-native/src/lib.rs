@@ -99,16 +99,24 @@ impl Toolup {
 
     /// What a request would run, without running it. Takes the report the request refers to and
     /// the request (`Request`) as JSON. Returns `{ "plan": Plan, "lines": string[] }`, or
-    /// `{ "refusal": Refusal }` when Toolup does not offer the action.
+    /// `{ "refusal": Refusal }` when Toolup does not offer the action. The answer to an install
+    /// also has `methods`: the install methods this machine is offered, by their places in the
+    /// tool's `recipes`, the recommended one first.
     pub fn plan(report: String, request: String) -> String {
-        match planned(&report, &request, &current().catalog) {
+        let catalog = current().catalog;
+        let methods = methods(&report, &request, &catalog);
+        let mut answer = match planned(&report, &request, &catalog) {
             Ok(Ok(plan)) => {
                 let lines: Vec<String> = plan.steps.iter().map(Step::line).collect();
-                json!({ "plan": plan, "lines": lines }).to_string()
+                json!({ "plan": plan, "lines": lines })
             }
-            Ok(Err(refusal)) => json!({ "refusal": refusal }).to_string(),
-            Err(error) => json!({ "error": error }).to_string(),
+            Ok(Err(refusal)) => json!({ "refusal": refusal }),
+            Err(error) => return json!({ "error": error }).to_string(),
+        };
+        if let Some(methods) = methods {
+            answer["methods"] = json!(methods);
         }
+        answer.to_string()
     }
 
     /// Starts the task of a request. The core plans it again from the same report, so what runs
@@ -286,6 +294,24 @@ fn preferences(machine: &Machine) -> serde_json::Value {
         "path": shell::state(machine),
         "catalog": delivery::status(machine, &Shipped::builtin(), &current()),
     })
+}
+
+/// The install methods of the tool an install request names, as `plan` gives them. `None` for
+/// another action.
+fn methods(report: &str, request: &str, catalog: &Catalog) -> Option<Vec<usize>> {
+    let report: Report = serde_json::from_str(report).ok()?;
+    let request: Request = serde_json::from_str(request).ok()?;
+    if request.action != tasks::Action::Install {
+        return None;
+    }
+    let tool = catalog.tool(&request.tool)?;
+    let offered = tasks::methods(tool, &Machine::current(), &report);
+    Some(
+        offered
+            .into_iter()
+            .filter_map(|recipe| tool.index_of(recipe))
+            .collect(),
+    )
 }
 
 fn planned(

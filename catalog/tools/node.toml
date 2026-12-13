@@ -1,4 +1,6 @@
-format = 1
+# Format 2: macOS and Linux have two methods. Toolup 0.4.0 reads format 1 only and keeps its own
+# file of Node.js.
+format = 2
 id = "node"
 name = "Node.js"
 homepage = "https://nodejs.org/"
@@ -9,11 +11,28 @@ bins = ["node", "npm", "npx"]
 en = "JavaScript runtime"
 zh = "JavaScript 运行时"
 
+# With Vite+ installed, this is the only method.
 [[recipe]]
 platforms = ["macos", "linux", "windows"]
-source = "unsupported"
+source = "vite-plus"
+component = "node"
+requires = ["vite-plus"]
+takes_over = true
+docs = "https://viteplus.dev/guide/env"
+
+[recipe.reason]
+en = "Vite+ installs Node.js without administrator rights, keeps it on the newest LTS, and switches versions per project."
+zh = "Vite+ 不需要管理员权限就能安装 Node.js，让它保持在最新 LTS，并按项目切换版本。"
+
+# WinGet's Node.js installs for all users and asks for administrator rights, so Windows has the
+# method through Vite+ alone.
+[[recipe]]
+platforms = ["macos", "linux"]
+source = "homebrew"
+package = "node"
+requires = ["homebrew"]
 docs = "https://nodejs.org/en/download"
 
 [recipe.reason]
-en = "Node.js has several official install methods. The recipe is not decided yet."
-zh = "Node.js 的官方装法有多种，配方还没有定。"
+en = "Node.js's download page lists Homebrew among the package managers. Homebrew's `node` follows the newest release, which can be newer than the newest LTS."
+zh = "Node.js 的下载页把 Homebrew 列为包管理器之一。Homebrew 的 `node` 跟着最新版本走，可能比最新的 LTS 还新。"

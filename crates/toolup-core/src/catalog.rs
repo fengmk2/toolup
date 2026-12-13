@@ -1,15 +1,18 @@
-//! The catalog: one file per tool, with the one install method chosen for each platform.
+//! The catalog: one file per tool, with the install methods chosen for each platform. Most tools
+//! have one method per platform. Node.js and pnpm have two: through Vite+, or another.
 //!
 //! `catalog/README.md` documents the file format.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Component, Path};
+use std::path::{self, Path};
 use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
-/// The data format this version of the app reads. A file with a higher number needs a newer app.
-pub const FORMAT: u32 = 1;
+/// The newest data format this version of the app reads. A file with a higher number needs a
+/// newer app. Format 2 lets a platform have several recipes: Toolup 0.4.0 reads format 1 only, and
+/// keeps its own file of a tool whose file has several.
+pub const FORMAT: u32 = 2;
 
 // `FILES`: the tool files built into the app. `VERSION`: the version of the catalog they are, a
 // number of `stamp`. `PACKAGE`: the npm package the catalog is published as. `PUBLISHED`: whether
@@ -68,7 +71,7 @@ pub enum Category {
     Build,
 }
 
-/// Where an installed tool came from. Recipes use the first eight. The scan also reports the
+/// Where an installed tool came from. Recipes use the first nine. The scan also reports the
 /// last three, which Toolup shows and does not manage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -83,6 +86,9 @@ pub enum SourceKind {
     Npm,
     Cargo,
     Uv,
+    /// Vite+ keeps this Node.js or pnpm, through `vp env`.
+    #[serde(rename = "vite-plus")]
+    VitePlus,
     /// A version manager (fnm, mise, nvm, rustup, Volta, vp) keeps this executable.
     Manager,
     /// Part of the operating system, or installed by its package manager.
@@ -131,15 +137,66 @@ pub enum Latest {
 }
 
 impl Tool {
-    /// The install method chosen for `platform`.
+    /// The first install method for `platform`: the recommended one, before the machine is known.
     pub fn recipe(&self, platform: Platform) -> Option<&Recipe> {
+        self.recipes_for(platform).next()
+    }
+
+    /// The install methods for `platform`, the recommended one first.
+    pub fn recipes_for(&self, platform: Platform) -> impl Iterator<Item = &Recipe> {
         self.recipes
             .iter()
-            .find(|recipe| recipe.platforms.contains(&platform))
+            .filter(move |recipe| recipe.platforms.contains(&platform))
+    }
+
+    /// The method for `platform` that installs from `source`: the one an installation from there
+    /// updates and uninstalls by.
+    pub fn recipe_from(&self, platform: Platform, source: SourceKind) -> Option<&Recipe> {
+        self.recipes_for(platform)
+            .find(|recipe| recipe.method.kind() == Some(source))
+    }
+
+    /// The methods Toolup offers for `platform` on a machine, the recommended one first.
+    /// `installed` says whether the machine has a tool, by id. `vite_plus_forbidden`: the machine
+    /// sets `VP_ENV_FORBIDDEN=1`, under which `vp env` installs nothing.
+    ///
+    /// A `takes_over` recipe whose required tools are all installed is the only method. Otherwise
+    /// every method that installs is offered, and a withdrawn or unsupported one only when no
+    /// other is left, so its page can say why.
+    pub fn offered(
+        &self,
+        platform: Platform,
+        installed: &dyn Fn(&str) -> bool,
+        vite_plus_forbidden: bool,
+    ) -> Vec<&Recipe> {
+        let mut here: Vec<&Recipe> = self
+            .recipes_for(platform)
+            .filter(|recipe| !(vite_plus_forbidden && matches!(recipe.method, Method::VitePlus(_))))
+            .collect();
+        let installs =
+            |recipe: &&Recipe| recipe.withdrawn.is_none() && recipe.method.kind().is_some();
+        if let Some(first) = here.first()
+            && first.takes_over
+            && installs(first)
+            && first.requires.iter().all(|id| installed(id))
+        {
+            return vec![*first];
+        }
+        if here.iter().any(installs) {
+            here.retain(installs);
+        }
+        here
+    }
+
+    /// Where `recipe` stands in `recipes`, which is how a request names it.
+    pub fn index_of(&self, recipe: &Recipe) -> Option<usize> {
+        self.recipes
+            .iter()
+            .position(|candidate| std::ptr::eq(candidate, recipe))
     }
 }
 
-/// The one install method of a tool on the platforms it names.
+/// An install method of a tool on the platforms it names.
 #[derive(Debug, Clone, Serialize)]
 pub struct Recipe {
     pub platforms: Vec<Platform>,
@@ -151,6 +208,8 @@ pub struct Recipe {
     pub requires: Vec<String>,
     /// Why the catalog took this method back. Toolup installs nothing by a withdrawn recipe.
     pub withdrawn: Option<Text>,
+    /// When the tools of `requires` are installed, this is the only method offered.
+    pub takes_over: bool,
     pub method: Method,
 }
 
@@ -165,6 +224,9 @@ pub enum Method {
     Npm(Package),
     Cargo(CargoPackage),
     Uv(Package),
+    /// Vite+ installs it, through `vp env`.
+    #[serde(rename = "vite-plus")]
+    VitePlus(VitePlus),
     /// No install method on these platforms without administrator rights. The tool's page links
     /// to the official documentation.
     Unsupported,
@@ -188,6 +250,7 @@ impl Method {
             Method::Npm(_) => SourceKind::Npm,
             Method::Cargo(_) => SourceKind::Cargo,
             Method::Uv(_) => SourceKind::Uv,
+            Method::VitePlus(_) => SourceKind::VitePlus,
             Method::Unsupported | Method::Unavailable | Method::NeedsNewerApp { .. } => {
                 return None;
             }
@@ -262,6 +325,39 @@ pub struct ScoopPackage {
     /// The bucket to add first. Without one, the package is in Scoop's main bucket.
     #[serde(default)]
     pub bucket: Option<String>,
+}
+
+/// What Vite+ installs: Node.js, or one of the package managers it keeps.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VitePlus {
+    pub component: Component,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Component {
+    Node,
+    Pnpm,
+}
+
+impl Component {
+    /// The name `vp env on` and `vp env off` take.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Component::Node => "node",
+            Component::Pnpm => "pnpm",
+        }
+    }
+
+    /// What `vp env install` takes to install the version Vite+ follows by default: the newest
+    /// LTS of Node.js, the newest pnpm.
+    pub fn install_arg(self) -> &'static str {
+        match self {
+            Component::Node => "lts",
+            Component::Pnpm => "pnpm",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -407,6 +503,7 @@ const RECIPE_KEYS: &[&str] = &[
     "docs",
     "requires",
     "withdrawn",
+    "takes_over",
 ];
 const PLACEHOLDERS: &[&str] = &["version", "arch", "asset"];
 
@@ -418,19 +515,19 @@ fn parse_tool(file: &str, text: &str, problems: &mut Vec<String>) -> Option<Tool
             return None;
         }
     };
-    match table.get("format").and_then(toml::Value::as_integer) {
-        Some(format) if format == i64::from(FORMAT) => {}
+    let format = match table.get("format").and_then(toml::Value::as_integer) {
+        Some(format) if (1..=i64::from(FORMAT)).contains(&format) => format as u32,
         Some(format) if format > i64::from(FORMAT) => {
             problems.push(format!(
-                "format {format} needs a newer app (this one reads format {FORMAT})"
+                "format {format} needs a newer app (this one reads formats 1 to {FORMAT})"
             ));
             return None;
         }
         _ => {
-            problems.push(format!("`format` must be {FORMAT}"));
+            problems.push(format!("`format` must be a number from 1 to {FORMAT}"));
             return None;
         }
-    }
+    };
     for key in table.keys() {
         if !TOOL_KEYS.contains(&key.as_str()) {
             problems.push(format!("unknown field `{key}`"));
@@ -471,7 +568,7 @@ fn parse_tool(file: &str, text: &str, problems: &mut Vec<String>) -> Option<Tool
         latest,
         recipes,
     };
-    check_tool(file, &tool, problems);
+    check_tool(file, format, &tool, problems);
     Some(tool)
 }
 
@@ -527,6 +624,8 @@ fn parse_recipe(mut table: toml::Table, problems: &mut Vec<String>) -> Result<Re
         #[serde(default)]
         requires: Vec<String>,
         withdrawn: Option<Text>,
+        #[serde(default)]
+        takes_over: bool,
     }
     let mut common = toml::Table::new();
     for key in RECIPE_KEYS {
@@ -552,6 +651,7 @@ fn parse_recipe(mut table: toml::Table, problems: &mut Vec<String>) -> Result<Re
         "homebrew" | "winget" | "npm" | "uv" => &["package"],
         "scoop" => &["package", "bucket"],
         "cargo" => &["package", "locked"],
+        "vite-plus" => &["component"],
         "unsupported" | "unavailable" => &[],
         other => {
             problems.push(format!(
@@ -563,6 +663,7 @@ fn parse_recipe(mut table: toml::Table, problems: &mut Vec<String>) -> Result<Re
                 docs: common.docs,
                 requires: common.requires,
                 withdrawn: common.withdrawn,
+                takes_over: common.takes_over,
                 method: Method::NeedsNewerApp {
                     detail: format!("source `{other}`"),
                 },
@@ -594,6 +695,7 @@ fn parse_recipe(mut table: toml::Table, problems: &mut Vec<String>) -> Result<Re
             "uv" => Method::Uv(rest.try_into().map_err(message)?),
             "scoop" => Method::Scoop(rest.try_into().map_err(message)?),
             "cargo" => Method::Cargo(rest.try_into().map_err(message)?),
+            "vite-plus" => Method::VitePlus(rest.try_into().map_err(message)?),
             "unavailable" => Method::Unavailable,
             _ => Method::Unsupported,
         }
@@ -604,12 +706,13 @@ fn parse_recipe(mut table: toml::Table, problems: &mut Vec<String>) -> Result<Re
         docs: common.docs,
         requires: common.requires,
         withdrawn: common.withdrawn,
+        takes_over: common.takes_over,
         method,
     })
 }
 
-/// The rules a tool's data must meet beyond its shape.
-fn check_tool(file: &str, tool: &Tool, problems: &mut Vec<String>) {
+/// The rules a tool's data must meet beyond its shape. `format` is the one its file declares.
+fn check_tool(file: &str, format: u32, tool: &Tool, problems: &mut Vec<String>) {
     let is_id = |text: &str| {
         !text.is_empty()
             && text
@@ -685,21 +788,30 @@ fn check_tool(file: &str, tool: &Tool, problems: &mut Vec<String>) {
     }
 
     for platform in Platform::ALL {
-        match tool
-            .recipes
-            .iter()
-            .filter(|recipe| recipe.platforms.contains(&platform))
-            .count()
-        {
-            1 => {}
+        match tool.recipes_for(platform).count() {
             0 => problems.push(format!(
                 "no recipe for {}: add one, or one with source `unsupported`",
                 platform.as_str()
             )),
-            count => problems.push(format!(
-                "{count} recipes for {}: a platform has one",
+            1 => {}
+            // Toolup 0.4.0 reads one recipe per platform and keeps its own file of a format it
+            // does not know.
+            count if format < 2 => problems.push(format!(
+                "{count} recipes for {}: several recipes for a platform need `format = 2`",
                 platform.as_str()
             )),
+            _ => {}
+        }
+        // Only the first method can take over: it is the one offered alone.
+        if tool
+            .recipes_for(platform)
+            .skip(1)
+            .any(|recipe| recipe.takes_over)
+        {
+            problems.push(format!(
+                "a `takes_over` recipe comes first among the recipes for {}",
+                platform.as_str()
+            ));
         }
     }
     for (index, recipe) in tool.recipes.iter().enumerate() {
@@ -724,6 +836,16 @@ fn check_recipe(tool: &Tool, recipe: &Recipe, problems: &mut Vec<String>) {
     check_url("docs", &recipe.docs, problems);
     if recipe.requires.contains(&tool.id) {
         problems.push("the tool requires itself".to_string());
+    }
+    if recipe.takes_over && recipe.requires.is_empty() {
+        problems.push(
+            "`takes_over` needs `requires`: the tools whose installation decides it".to_string(),
+        );
+    }
+    if matches!(recipe.method, Method::VitePlus(_))
+        && !recipe.requires.iter().any(|id| id == "vite-plus")
+    {
+        problems.push("a `vite-plus` recipe requires `vite-plus`".to_string());
     }
     match &recipe.method {
         Method::Script(script) => {
@@ -832,7 +954,7 @@ fn check_recipe(tool: &Tool, recipe: &Recipe, problems: &mut Vec<String>) {
                 _ => {}
             }
             for path in direct.bins.values() {
-                let inside = |part: Component| matches!(part, Component::Normal(_));
+                let inside = |part: path::Component| matches!(part, path::Component::Normal(_));
                 if !Path::new(path).components().all(inside) {
                     problems.push(format!(
                         "`bins`: `{path}` must be a path inside the archive, with no `..`"
@@ -840,7 +962,10 @@ fn check_recipe(tool: &Tool, recipe: &Recipe, problems: &mut Vec<String>) {
                 }
             }
         }
-        Method::Unsupported | Method::Unavailable | Method::NeedsNewerApp { .. } => {}
+        Method::VitePlus(_)
+        | Method::Unsupported
+        | Method::Unavailable
+        | Method::NeedsNewerApp { .. } => {}
         method => {
             if method
                 .package()
@@ -970,7 +1095,7 @@ reason = { en = "static", zh = "静态" }
     }
 
     #[test]
-    fn a_platform_has_exactly_one_recipe() {
+    fn several_recipes_for_a_platform_need_format_2() {
         let text = RIPGREP.replace(
             r#"platforms = ["macos", "windows"]"#,
             r#"platforms = ["macos", "linux"]"#,
@@ -979,9 +1104,148 @@ reason = { en = "static", zh = "静态" }
         assert_eq!(
             problems,
             [
-                "2 recipes for linux: a platform has one",
+                "2 recipes for linux: several recipes for a platform need `format = 2`",
                 "no recipe for windows: add one, or one with source `unsupported`"
             ]
+        );
+        let (_, problems) = parse_one("ripgrep.toml", &text.replace("format = 1", "format = 2"));
+        assert_eq!(
+            problems,
+            ["no recipe for windows: add one, or one with source `unsupported`"]
+        );
+    }
+
+    const NODE: &str = r#"
+format = 2
+id = "node"
+name = "Node.js"
+homepage = "https://nodejs.org/"
+category = "runtimes"
+bins = ["node", "npm", "npx"]
+
+[description]
+en = "JavaScript runtime"
+zh = "JavaScript 运行时"
+
+[[recipe]]
+platforms = ["macos", "linux", "windows"]
+source = "vite-plus"
+component = "node"
+requires = ["vite-plus"]
+takes_over = true
+docs = "https://viteplus.dev/guide/env"
+reason = { en = "Vite+", zh = "Vite+" }
+
+[[recipe]]
+platforms = ["macos", "linux"]
+source = "homebrew"
+package = "node"
+requires = ["homebrew"]
+docs = "https://nodejs.org/en/download"
+reason = { en = "Homebrew", zh = "Homebrew" }
+"#;
+
+    #[test]
+    fn reads_the_methods_through_vite_plus_and_another() {
+        let (catalog, problems) = parse_one("node.toml", NODE);
+        // `vite-plus` and `homebrew` are not in this one-file catalog.
+        assert_eq!(
+            problems,
+            [
+                "requires `vite-plus`, which is not in the catalog",
+                "requires `homebrew`, which is not in the catalog"
+            ]
+        );
+        let tool = catalog.tool("node").unwrap();
+        let first = tool.recipe(Platform::Macos).unwrap();
+        assert!(first.takes_over);
+        assert!(matches!(
+            first.method,
+            Method::VitePlus(VitePlus {
+                component: Component::Node
+            })
+        ));
+        assert_eq!(first.method.kind(), Some(SourceKind::VitePlus));
+        assert_eq!(tool.recipes_for(Platform::Macos).count(), 2);
+        assert_eq!(tool.recipes_for(Platform::Windows).count(), 1);
+        assert_eq!(
+            tool.recipe_from(Platform::Linux, SourceKind::Homebrew)
+                .and_then(|recipe| tool.index_of(recipe)),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn a_method_takes_over_once_the_tools_it_requires_are_installed() {
+        let (catalog, _) = parse_one("node.toml", NODE);
+        let tool = catalog.tool("node").unwrap();
+        let sources = |platform, installed: &[&str], forbidden| -> Vec<Option<SourceKind>> {
+            let installed = |id: &str| installed.contains(&id);
+            let offered = tool.offered(platform, &installed, forbidden);
+            offered.iter().map(|recipe| recipe.method.kind()).collect()
+        };
+        let (vite_plus, homebrew) = (Some(SourceKind::VitePlus), Some(SourceKind::Homebrew));
+        assert_eq!(sources(Platform::Macos, &[], false), [vite_plus, homebrew]);
+        assert_eq!(
+            sources(Platform::Macos, &["homebrew"], false),
+            [vite_plus, homebrew]
+        );
+        assert_eq!(sources(Platform::Macos, &["vite-plus"], false), [vite_plus]);
+        assert_eq!(sources(Platform::Windows, &[], false), [vite_plus]);
+        // `vp env` installs nothing under `VP_ENV_FORBIDDEN=1`.
+        assert_eq!(sources(Platform::Macos, &["vite-plus"], true), [homebrew]);
+        assert_eq!(sources(Platform::Windows, &["vite-plus"], true), []);
+
+        // A method the catalog took back neither takes over nor stands beside another.
+        let text = NODE.replacen(
+            "takes_over = true",
+            "takes_over = true\nwithdrawn = { en = \"moved\", zh = \"搬走了\" }",
+            1,
+        );
+        let (catalog, _) = parse_one("node.toml", &text);
+        let tool = catalog.tool("node").unwrap();
+        let installed = |id: &str| id == "vite-plus";
+        let offered = tool.offered(Platform::Macos, &installed, false);
+        assert_eq!(offered.len(), 1);
+        assert_eq!(offered[0].method.kind(), homebrew);
+        // Left alone, it stays, so the page can say why.
+        let offered = tool.offered(Platform::Windows, &installed, false);
+        assert_eq!(offered.len(), 1);
+        assert!(offered[0].withdrawn.is_some());
+    }
+
+    #[test]
+    fn a_method_that_takes_over_comes_first_and_says_what_it_requires() {
+        let swapped = NODE.replacen("takes_over = true\n", "", 1).replace(
+            "requires = [\"homebrew\"]",
+            "requires = [\"homebrew\"]\ntakes_over = true",
+        );
+        let (_, problems) = parse_one("node.toml", &swapped);
+        assert!(problems.contains(
+            &"a `takes_over` recipe comes first among the recipes for macos".to_string()
+        ));
+        assert!(problems.contains(
+            &"a `takes_over` recipe comes first among the recipes for linux".to_string()
+        ));
+
+        let alone = NODE.replace("requires = [\"vite-plus\"]\n", "");
+        let (_, problems) = parse_one("node.toml", &alone);
+        assert!(
+            problems.contains(
+                &"recipe 1: `takes_over` needs `requires`: the tools whose installation decides it"
+                    .to_string()
+            )
+        );
+        assert!(
+            problems.contains(&"recipe 1: a `vite-plus` recipe requires `vite-plus`".to_string())
+        );
+
+        let unknown = NODE.replace("component = \"node\"", "component = \"deno\"");
+        let (_, problems) = parse_one("node.toml", &unknown);
+        assert!(
+            problems
+                .iter()
+                .any(|problem| problem.starts_with("recipe 1: unknown variant `deno`"))
         );
     }
 
@@ -1076,11 +1340,11 @@ reason = { en = "static", zh = "静态" }
     #[test]
     fn a_file_in_a_newer_format_is_skipped() {
         let (catalog, problems) =
-            parse_one("ripgrep.toml", &RIPGREP.replace("format = 1", "format = 2"));
+            parse_one("ripgrep.toml", &RIPGREP.replace("format = 1", "format = 3"));
         assert!(catalog.tools().is_empty());
         assert_eq!(
             problems,
-            ["format 2 needs a newer app (this one reads format 1)"]
+            ["format 3 needs a newer app (this one reads formats 1 to 2)"]
         );
     }
 

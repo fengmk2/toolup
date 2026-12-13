@@ -346,6 +346,9 @@ source:
   uv:
     en: uv
     zh: uv
+  vite-plus:
+    en: Vite+
+    zh: Vite+
   manager:
     en: Version manager
     zh: 版本管理器
@@ -387,6 +390,15 @@ detail:
   recipe:
     en: "Toolup's install method here: %{source}"
     zh: "Toolup 在本平台的装法：%{source}"
+  method:
+    en: Install method
+    zh: 安装方式
+  method_recommended:
+    en: "%{source} (recommended)"
+    zh: "%{source}（推荐）"
+  vite_plus:
+    en: "Vite+ provides this %{tool}. To use another one, run `vp env off %{component}`. Uninstalling Vite+ removes it."
+    zh: "这个 %{tool} 由 Vite+ 提供。要改用别的，运行 `vp env off %{component}`；卸载 Vite+ 会一并删除它。"
   no_recipe:
     en: Toolup has no install method for this tool on this platform yet.
     zh: Toolup 在本平台还没有这个工具的装法。
@@ -453,6 +465,9 @@ detail:
   in_the_way:
     en: "%{path} is in the way: Toolup did not put it there. Move it away first."
     zh: "%{path} 占着位置，它不是 Toolup 放的。请先把它移走。"
+  not_offered:
+    en: Toolup does not offer this install method on this machine now.
+    zh: Toolup 现在不在本机提供这个安装方式。
   recent_task:
     en: "%{action}: %{status}"
     zh: "%{action}：%{status}"

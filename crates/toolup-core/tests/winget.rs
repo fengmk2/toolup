@@ -38,6 +38,7 @@ fn task(catalog: &Catalog, machine: &Machine, action: Action, instance: Option<u
         tool: "jq".to_string(),
         instance,
         path: None,
+        recipe: None,
     };
     let plan = plan(catalog, machine, &report, &request).expect("a plan");
     assert_eq!(plan.source, SourceKind::Winget);

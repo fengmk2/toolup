@@ -43,3 +43,18 @@ pub fn script(path: &Path, body: &str) {
     write(path, &format!("#!/bin/sh\nPATH=/bin:/usr/bin\n{body}\n"));
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
+
+/// A `vp` that prints `version` and answers `vp env list --json` and `vp env current --json` with
+/// `list` and `current`, from whatever directory it runs in.
+pub fn vite_plus(path: &Path, version: &str, list: &str, current: &str) {
+    script(
+        path,
+        &format!(
+            "case \"$*\" in\n\
+             \"env list --json\") cat <<'END'\n{list}\nEND\n;;\n\
+             \"env current --json\") cat <<'END'\n{current}\nEND\n;;\n\
+             *) echo \"vp v{version}\" ;;\n\
+             esac"
+        ),
+    );
+}

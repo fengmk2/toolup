@@ -70,6 +70,7 @@ impl Fixture {
             tool: tool.to_string(),
             instance,
             path: None,
+            recipe: None,
         };
         plan(Catalog::builtin(), &self.machine, &report, &request).unwrap()
     }
@@ -96,9 +97,12 @@ fn fixture() -> Fixture {
         &home.join(".cargo/.crates2.json"),
         r#"{"installs": {"bacon 3.20.1 (registry+https://github.com/rust-lang/crates.io-index)": {"bins": ["bacon"]}}}"#,
     );
-    tool(home.join(".local/share/vite-plus/bin/node"), "v26.14.0");
+    tool(
+        home.join(".nvm/versions/node/v26.14.0/bin/node"),
+        "v26.14.0",
+    );
     link(
-        &home.join(".local/share/vite-plus/bin/node"),
+        &home.join(".nvm/versions/node/v26.14.0/bin/node"),
         &home.join(".local/bin/node"),
     );
     tool(base.join("system/npm"), "{}");

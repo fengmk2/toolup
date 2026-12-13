@@ -160,6 +160,7 @@ impl Fixture {
                 _ => found.and_then(direct),
             },
             path: None,
+            recipe: None,
         };
         plan(Catalog::builtin(), &self.machine, &report, &request)
     }
@@ -598,6 +599,7 @@ echo "$*" >> "$prefix/calls"
         tool: "ripgrep".to_string(),
         instance: Some(0),
         path: None,
+        recipe: None,
     };
     let planned = plan(Catalog::builtin(), &fixture.machine, &report, &request).unwrap();
     let kinds: Vec<&str> = planned
@@ -661,6 +663,7 @@ fn a_plan_offers_the_line_that_puts_the_bin_directory_on_path() {
             tool: tool.to_string(),
             instance: None,
             path,
+            recipe: None,
         };
         plan(Catalog::builtin(), machine, &fixture.scan(), &request).unwrap()
     };

@@ -48,6 +48,9 @@ case "$1 $2" in
   "uninstall fd")
     rm -rf "$prefix/Cellar/fd" "$prefix/opt/fd" "$prefix/bin/fd"
     echo "Uninstalling $prefix/Cellar/fd/10.3.0... (14 files, 2.9MB)" ;;
+  "uninstall node")
+    rm -rf "$prefix/Cellar/node" "$prefix/opt/node" "$prefix/bin/node"
+    echo "Uninstalling $prefix/Cellar/node/25.2.1... (2,016 files, 75MB)" ;;
   "uninstall uv")
     rm -rf "$prefix/Cellar/uv" "$prefix/opt/uv" "$prefix/bin/uv" "$prefix/bin/uvx"
     echo "Uninstalling $prefix/Cellar/uv/0.9.8_1... (14 files, 40MB)" ;;
@@ -171,9 +174,12 @@ fn developer(home: &Path, brew: &Path) {
         &home.join(".cargo/.crates2.json"),
         r#"{"installs": {"bacon 3.20.1 (registry+https://github.com/rust-lang/crates.io-index)": {"bins": ["bacon"]}}}"#,
     );
-    tool(home.join(".local/share/vite-plus/bin/node"), "v26.14.0");
+    tool(
+        home.join(".nvm/versions/node/v26.14.0/bin/node"),
+        "v26.14.0",
+    );
     common::link(
-        &home.join(".local/share/vite-plus/bin/node"),
+        &home.join(".nvm/versions/node/v26.14.0/bin/node"),
         &home.join(".local/bin/node"),
     );
     formula(brew, "uv", "0.9.8_1", &["uv", "uvx"], true);
@@ -188,6 +194,7 @@ fn request(action: Action, tool: &str, instance: Option<usize>) -> Request {
         tool: tool.to_string(),
         instance,
         path: None,
+        recipe: None,
     }
 }
 
@@ -231,7 +238,22 @@ fn a_plan_lists_the_commands_before_anything_runs() {
         (git.source, lines(&git)),
         (SourceKind::Homebrew, vec!["brew install git".to_string()])
     );
-    assert_eq!(planned(Install, "node", None), Err(Refusal::NoRecipe));
+    // Node.js on a machine without Vite+: the recommended method installs Vite+ first, by its
+    // script, and runs the `vp` that script puts in place.
+    let node = planned(Install, "node", None).unwrap();
+    let vp = format!("{home}/.local/share/vite-plus/bin/vp");
+    assert_eq!(
+        (node.source, node.recipe, lines(&node)),
+        (
+            SourceKind::VitePlus,
+            Some(0),
+            vec![
+                "sh -c 'curl -fsSL https://vite.plus | bash'".to_string(),
+                format!("{vp} env on node"),
+                format!("{vp} env install lts"),
+            ]
+        )
+    );
     let gemini = planned(Install, "gemini-cli", None).unwrap();
     assert_eq!(
         (gemini.source, lines(&gemini)),
@@ -809,6 +831,7 @@ fn brew(action: Action, verb: &str, formula: &str) -> Plan {
         target: None,
         path: None,
         proxy: None,
+        recipe: None,
     }
 }
 
@@ -1818,17 +1841,18 @@ fn a_switch_is_offered_for_one_installation_toolup_can_replace() {
     );
 
     // A version manager keeps this pnpm. Toolup does not uninstall through a version manager.
-    let fixture = self::fixture(|home, brew| {
-        common::executable(&brew.join("bin/vp"), "12.28.0");
+    let fixture = self::fixture(|home, _| {
+        common::executable(
+            &home.join(".volta/tools/image/pnpm/10.27.0/bin/pnpm"),
+            "10.27.0",
+        );
         common::link(
-            &brew.join("bin/vp"),
-            &home.join(".local/share/vite-plus/bin/pnpm"),
+            &home.join(".volta/tools/image/pnpm/10.27.0/bin/pnpm"),
+            &home.join(".volta/bin/pnpm"),
         );
     });
     let mut machine = fixture.machine.clone();
-    machine
-        .path
-        .insert(0, fixture.home.join(".local/share/vite-plus/bin"));
+    machine.path.insert(0, fixture.home.join(".volta/bin"));
     assert_eq!(
         switch(&machine, "pnpm", SourceKind::Manager),
         Err(Refusal::ReadOnly)
@@ -1987,7 +2011,12 @@ fn a_task_can_be_asked_for_once_more_while_its_installation_is_there() {
         let planned = plan(catalog, machine, &report, &asked).unwrap();
         // The plan goes through the history and comes back.
         let kept: Plan = serde_json::from_str(&serde_json::to_string(&planned).unwrap()).unwrap();
-        assert_eq!(again(&kept, &report), Some(asked.clone()), "{asked:?}");
+        // An install names the method it used, so asking again uses it too.
+        let used = Request {
+            recipe: planned.recipe,
+            ..asked.clone()
+        };
+        assert_eq!(again(&kept, &report), Some(used), "{asked:?}");
         planned
     };
     use SourceKind::{Homebrew, Script};
@@ -2208,4 +2237,273 @@ fn rules_that_do_not_read_are_reported_and_left_as_they_are() {
         std::fs::read_to_string(&file).unwrap(),
         "{\"rules\": [{\"tool\": "
     );
+}
+
+/// Vite+ as far as these tests care: `vp env install` downloads, and `vp env list` and
+/// `vp env current` say what it has. `lts` in its directory holds the newest LTS.
+const VP: &str = r#"dir="${0%/bin/*}"
+echo "${0##*/} $*" >> "$dir/calls"
+lts=$(cat "$dir/lts" 2>/dev/null || echo 26.15.0)
+case "$*" in
+  "env on node"|"env on pnpm")
+    echo "Run \`vp env off\` to prefer system tools instead." ;;
+  "env install lts")
+    echo "$lts" > "$dir/node-installed"
+    echo "Installed Node.js v$lts" ;;
+  "env install pnpm")
+    touch "$dir/pnpm-installed"
+    echo "Installed pnpm v12.29.0" ;;
+  "env list --json")
+    node='[]'; pnpm='[]'
+    [ -e "$dir/node-installed" ] && node="[{\"version\": \"$(cat "$dir/node-installed")\", \"current\": true, \"default\": false}]"
+    default=false
+    [ -e "$dir/pnpm-default" ] && default=true
+    [ -e "$dir/pnpm-installed" ] && pnpm="[{\"version\": \"12.29.0\", \"current\": false, \"default\": $default}]"
+    echo "{\"node\": $node, \"package_managers\": {\"pnpm\": $pnpm}}" ;;
+  "env current --json")
+    installed=false
+    [ "$(cat "$dir/node-installed" 2>/dev/null)" = "$lts" ] && installed=true
+    echo "{\"node\": {\"version\": \"$lts\", \"source\": \"lts\", \"installed\": $installed, \"mode\": \"managed\"}}" ;;
+  "ls -g --json --depth=0")
+    echo "ran in $PWD" >> "$dir/calls"
+    echo '{"dependencies": {"npm": {"version": "11.21.3"}}}' ;;
+  *) echo "vp v1.10.0" ;;
+esac"#;
+
+/// Vite+ from its install script, with its shims, and nothing downloaded yet.
+fn vite_plus(home: &Path) {
+    let data = home.join(".local/share/vite-plus");
+    script(&data.join("bin/vp"), VP);
+    for shim in ["node", "npm", "npx", "pnpm"] {
+        link(&data.join("bin/vp"), &data.join("bin").join(shim));
+    }
+}
+
+#[test]
+fn node_and_pnpm_install_through_vite_plus_or_another_method() {
+    let catalog = Catalog::builtin();
+    let methods = |fixture: &Fixture, report: &Report, id: &str| -> Vec<usize> {
+        let tool = catalog.tool(id).unwrap();
+        let offered = toolup_core::tasks::methods(tool, &fixture.machine, report);
+        offered
+            .iter()
+            .filter_map(|recipe| tool.index_of(recipe))
+            .collect()
+    };
+    let install = |id: &str, recipe: Option<usize>| Request {
+        recipe,
+        ..request(Action::Install, id, None)
+    };
+    use SourceKind::{Homebrew, VitePlus};
+
+    // Without Vite+, Node.js and pnpm have two methods each, Vite+ first.
+    let fixture = fixture(|_, brew| formula(brew, "jq", "1.8.2", &["jq"], true));
+    let report = fixture.scan();
+    assert_eq!(methods(&fixture, &report, "node"), [0, 1]);
+    assert_eq!(methods(&fixture, &report, "pnpm"), [0, 1]);
+    let brewed = plan(
+        catalog,
+        &fixture.machine,
+        &report,
+        &install("node", Some(1)),
+    )
+    .unwrap();
+    assert_eq!(
+        (brewed.source, brewed.recipe, lines(&brewed)),
+        (Homebrew, Some(1), vec!["brew install node".to_string()])
+    );
+    assert_eq!(
+        plan(
+            catalog,
+            &fixture.machine,
+            &report,
+            &install("node", Some(7))
+        ),
+        Err(Refusal::NotOffered)
+    );
+
+    // With Vite+, its method is the only one, and a Homebrew node is from another source. A shim
+    // with nothing downloaded is no installation.
+    let fixture = self::fixture(|home, brew| {
+        vite_plus(home);
+        formula(brew, "node", "25.2.1", &["node"], true);
+    });
+    let data = fixture.home.join(".local/share/vite-plus");
+    let mut machine = fixture.machine.clone();
+    machine.path.insert(0, data.join("bin"));
+    let fixture = Fixture { machine, ..fixture };
+    let report = fixture.scan();
+    assert_eq!(methods(&fixture, &report, "node"), [0]);
+    // Its `npm` would download Node.js before it lists global packages: the scan does not ask it.
+    let calls = fixture.calls(&data);
+    assert!(
+        calls.iter().all(|call| !call.starts_with("npm")),
+        "{calls:?}"
+    );
+    let node = &found(&report, "node").instances;
+    assert_eq!(
+        node.iter()
+            .map(|i| (i.source, i.standing))
+            .collect::<Vec<_>>(),
+        [(Homebrew, Standing::OtherSource)]
+    );
+    let pnpm = plan(catalog, &fixture.machine, &report, &install("pnpm", None)).unwrap();
+    assert_eq!(
+        (pnpm.source, lines(&pnpm)),
+        (
+            VitePlus,
+            vec![
+                "vp env on pnpm".to_string(),
+                "vp env install pnpm".to_string()
+            ]
+        )
+    );
+    assert_eq!(
+        plan(
+            catalog,
+            &fixture.machine,
+            &report,
+            &install("node", Some(1))
+        ),
+        Err(Refusal::NotOffered)
+    );
+
+    // The switch installs through Vite+, checks, and only then uninstalls Homebrew's node.
+    let homebrew = instance(&report, "node", Homebrew);
+    let switch = plan(
+        catalog,
+        &fixture.machine,
+        &report,
+        &request(Action::Migrate, "node", homebrew),
+    )
+    .unwrap();
+    assert_eq!(
+        lines(&switch),
+        [
+            "vp env on node",
+            "vp env install lts",
+            "check the new installation",
+            "brew uninstall node",
+            "check the new installation"
+        ]
+    );
+    let tasks = Arc::new(Tasks::default());
+    let id = tasks.start(switch, fixture.machine.clone());
+    let told = follow(&tasks).remove(&id).unwrap();
+    assert_eq!(told.statuses.last(), Some(&Status::Succeeded), "{told:?}");
+    let shim = data.join("bin/node");
+    assert!(
+        told.lines.contains(&format!(
+            "Node.js 26.15.0 is installed at {}",
+            shim.display()
+        )),
+        "{told:?}"
+    );
+    assert!(
+        told.lines
+            .contains(&"PATH resolves `node` to it.".to_string()),
+        "{told:?}"
+    );
+    assert_eq!(fixture.calls(&fixture.brew), ["uninstall node"]);
+    // Besides the plan's commands, the scans asked `vp` what it keeps, and once Node.js was there,
+    // asked its `npm` from the home directory for global packages.
+    let listed = format!("ran in {}", fixture.home.display());
+    let asked = [
+        "vp env list --json",
+        "vp env current --json",
+        "vp --version",
+        "npm ls -g --json --depth=0",
+        listed.as_str(),
+    ];
+    let calls = fixture.calls(&data);
+    let changed: Vec<&str> = calls
+        .iter()
+        .map(String::as_str)
+        .filter(|call| !asked.contains(call))
+        .collect();
+    assert_eq!(
+        changed,
+        ["vp env on node", "vp env install lts"],
+        "{calls:?}"
+    );
+
+    // Vite+ keeps it now: an update downloads the newest LTS, and nothing uninstalls it.
+    let report = fixture.scan();
+    let node = &found(&report, "node").instances;
+    assert_eq!(
+        node.iter()
+            .map(|i| (i.source, i.version.as_deref(), i.standing))
+            .collect::<Vec<_>>(),
+        [(VitePlus, Some("26.15.0"), Standing::Recommended)]
+    );
+    let kept = instance(&report, "node", VitePlus);
+    let update = plan(
+        catalog,
+        &fixture.machine,
+        &report,
+        &request(Action::Update, "node", kept),
+    )
+    .unwrap();
+    assert_eq!(
+        lines(&update),
+        [format!("{} env install lts", data.join("bin/vp").display())]
+    );
+    assert_eq!(
+        plan(
+            catalog,
+            &fixture.machine,
+            &report,
+            &request(Action::Uninstall, "node", kept)
+        ),
+        Err(Refusal::KeptByVitePlus)
+    );
+
+    // A newer LTS: `vp env current` names it before it is downloaded.
+    std::fs::write(data.join("lts"), "26.16.0").unwrap();
+    let report = fixture.scan();
+    let checked = latest::check(report, catalog, &fixture.machine, &Pages(&[]));
+    let node = &found(&checked, "node").instances[0];
+    assert_eq!(
+        (
+            node.version.as_deref(),
+            node.latest.as_deref(),
+            node.outdated
+        ),
+        (Some("26.15.0"), Some("26.16.0"), true)
+    );
+
+    // pnpm through Vite+ follows npm's newest pnpm, unless the user set an exact default.
+    let pnpm = plan(
+        catalog,
+        &fixture.machine,
+        &fixture.scan(),
+        &install("pnpm", None),
+    )
+    .unwrap();
+    let id = tasks.start(pnpm, fixture.machine.clone());
+    let told = follow(&tasks).remove(&id).unwrap();
+    assert_eq!(told.statuses.last(), Some(&Status::Succeeded), "{told:?}");
+    let web = Pages(&[(
+        "https://registry.npmjs.org/pnpm/latest",
+        r#"{"name": "pnpm", "version": "12.30.1"}"#,
+    )]);
+    let checked = latest::check(fixture.scan(), catalog, &fixture.machine, &web);
+    let pnpm = &found(&checked, "pnpm").instances[0];
+    assert_eq!(
+        (pnpm.source, pnpm.version.as_deref(), pnpm.latest.as_deref()),
+        (VitePlus, Some("12.29.0"), Some("12.30.1"))
+    );
+    std::fs::write(data.join("pnpm-default"), "").unwrap();
+    let checked = latest::check(fixture.scan(), catalog, &fixture.machine, &web);
+    let pnpm = &found(&checked, "pnpm").instances[0];
+    assert_eq!((pnpm.held, pnpm.latest.as_deref()), (true, None));
+
+    // Under `VP_ENV_FORBIDDEN=1`, `vp env` installs nothing: Homebrew is the method left.
+    let mut machine = fixture.machine.clone();
+    machine
+        .env
+        .insert("VP_ENV_FORBIDDEN".to_string(), "1".to_string());
+    let forbidden = Fixture { machine, ..fixture };
+    let report = forbidden.scan();
+    assert_eq!(methods(&forbidden, &report, "node"), [1]);
 }

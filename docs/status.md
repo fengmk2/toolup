@@ -26,6 +26,12 @@ The app runs on macOS as a window and in a terminal.
   stays too, and the task says where it is. There is no switch for an installation a version manager keeps, and
   none when the old installation has its command in the directory the official script installs into (uninstall it,
   then install).
+- It installs Node.js and pnpm through Vite+ (`vp env on`, then `vp env install`), and asks for the method when
+  Vite+ is missing: Vite+, installed first by its own script, or Homebrew's `node` on macOS and Linux and pnpm's
+  own script. Windows installs Node.js through Vite+ alone. With Vite+ installed, Vite+ is the only method, and the
+  page of a Homebrew `node` offers the switch. Toolup never runs Vite+'s `node`, `npm` or `pnpm` shims to learn a
+  version, because a shim downloads its version first when it is missing: it asks `vp env list` and
+  `vp env current` from the home directory. An update runs `vp env install`. There is no uninstall.
 - It installs official binaries itself where the catalog's recipe is `direct`: today ripgrep, fd, bat, jq and the
   GitHub CLI on Linux. The task reads the latest version from the tool's GitHub releases, downloads the release
   file and compares its SHA-256 with the one the release publishes: a file of sums beside the release file, or the

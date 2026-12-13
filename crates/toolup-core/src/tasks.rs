@@ -18,6 +18,10 @@
 //! A migration replaces an installation from another source by the catalog's own. It installs
 //! first, checks that the new installation is there and runs, and only then uninstalls the old
 //! one through the source it came from. When the install fails, the old installation stays.
+//!
+//! A tool may have several install methods on a platform ([`methods`]): Node.js and pnpm through
+//! Vite+, or another. The request names the one the user picked. The method through Vite+
+//! installs Vite+ first when the machine does not have it.
 
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -37,6 +41,7 @@ use crate::machine::Machine;
 use crate::scan::{self, Instance, Place, Report, Standing, ToolReport};
 use crate::settings::{MIRRORS, Mirrors, Settings};
 use crate::shell::{self, PathLine};
+use crate::vite_plus;
 use crate::{latest, process, sources, version, winget};
 
 /// How long a command gets to end after it was asked to, before it is killed.
@@ -67,6 +72,10 @@ pub struct Request {
     /// user answered the last time, and yes before the first answer.
     #[serde(default)]
     pub path: Option<bool>,
+    /// The install method the user picked, by its place in the tool's `recipes`. For an install
+    /// or a migration. `None`: the recommended one.
+    #[serde(default)]
+    pub recipe: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -150,6 +159,9 @@ pub struct Plan {
     /// it.
     #[serde(default)]
     pub proxy: Option<String>,
+    /// The install method of an install or a migration, by its place in the tool's `recipes`.
+    #[serde(default)]
+    pub recipe: Option<usize>,
 }
 
 impl Plan {
@@ -205,6 +217,18 @@ pub enum Refusal {
     ByRule,
     /// Something Toolup did not put there is where the tool's command would go.
     InTheWay { path: PathBuf },
+    /// The request names an install method that this machine is not offered.
+    NotOffered,
+    /// Vite+ keeps this Node.js or pnpm and downloads it again when a shim runs: `vp env off`
+    /// prefers another one, and uninstalling Vite+ removes it.
+    KeptByVitePlus,
+}
+
+/// The install methods Toolup offers for `tool` on `machine`, the recommended one first. A method
+/// through Vite+ is the only one once Vite+ is installed ([`Tool::offered`]).
+pub fn methods<'a>(tool: &'a Tool, machine: &Machine, report: &Report) -> Vec<&'a Recipe> {
+    let installed = |id: &str| report.tools.iter().any(|found| found.id == id);
+    tool.offered(machine.platform, &installed, vite_plus::forbidden(machine))
 }
 
 /// The steps of `request`, or why there are none. `report` is the scan the request refers to.
@@ -217,9 +241,22 @@ pub fn plan(
     let tool = catalog.tool(&request.tool).ok_or(Refusal::UnknownTool)?;
     let found = report.tools.iter().find(|found| found.id == tool.id);
     let settings = Settings::load(machine);
+    let offered = methods(tool, machine, report);
+    let installs = matches!(request.action, Action::Install | Action::Migrate);
+    let recipe = match request.recipe.filter(|_| installs) {
+        None => offered.first().copied(),
+        Some(index) => Some(
+            offered
+                .iter()
+                .copied()
+                .find(|recipe| tool.index_of(recipe) == Some(index))
+                .ok_or(Refusal::NotOffered)?,
+        ),
+    };
     let planner = Planner {
+        catalog,
         tool,
-        recipe: tool.recipe(machine.platform),
+        recipe,
         found,
         report,
         machine,
@@ -243,6 +280,9 @@ pub fn plan(
         target: None,
         path: None,
         proxy: None,
+        recipe: recipe
+            .filter(|_| installs)
+            .and_then(|recipe| tool.index_of(recipe)),
     };
     match request.action {
         Action::Install => (plan.source, plan.steps) = planner.install()?,
@@ -254,7 +294,7 @@ pub fn plan(
             }
             // An update of the catalog's own installation runs the method the catalog took back.
             if update && instance.standing == Standing::Recommended {
-                planner.in_force()?;
+                planner.not_withdrawn(instance.source)?;
             }
             plan.target = Some(instance.place());
             (plan.source, plan.steps, plan.also_deletes) =
@@ -324,12 +364,14 @@ pub fn again(plan: &Plan, report: &Report) -> Option<Request> {
         tool: plan.tool.clone(),
         instance,
         path: None,
+        recipe: plan.recipe,
     })
 }
 
 struct Planner<'a> {
+    catalog: &'a Catalog,
     tool: &'a Tool,
-    /// The catalog's install method on this platform.
+    /// The install method the request asks for, among the ones offered on this machine.
     recipe: Option<&'a Recipe>,
     /// What the scan found of the tool.
     found: Option<&'a ToolReport>,
@@ -339,7 +381,7 @@ struct Planner<'a> {
     mirrors: Mirrors,
 }
 
-impl Planner<'_> {
+impl<'a> Planner<'a> {
     fn run(&self, program: &str, args: &[&str]) -> Step {
         Step::Run {
             program: manager(program, self.report, self.machine),
@@ -357,9 +399,26 @@ impl Planner<'_> {
         step
     }
 
+    /// The tool's method that installs from `source`: the one an installation from there updates
+    /// and uninstalls by, whichever method the machine is offered.
+    fn recipe_from(&self, source: SourceKind) -> Option<&'a Recipe> {
+        self.tool.recipe_from(self.machine.platform, source)
+    }
+
+    /// Refuses when the catalog took back the method of `source`.
+    fn not_withdrawn(&self, source: SourceKind) -> Result<(), Refusal> {
+        match self
+            .recipe_from(source)
+            .and_then(|recipe| recipe.withdrawn.as_ref())
+        {
+            Some(why) => Err(Refusal::Withdrawn { why: why.clone() }),
+            None => Ok(()),
+        }
+    }
+
     /// `cargo install` also moves an installed crate to the newest version.
     fn cargo_install(&self, name: &str) -> Step {
-        let locked = matches!(self.recipe.map(|recipe| &recipe.method),
+        let locked = matches!(self.recipe_from(SourceKind::Cargo).map(|recipe| &recipe.method),
             Some(Method::Cargo(package)) if package.package == name && package.locked);
         let mirror = self.mirrors.cargo_args();
         let mut args = vec!["install"];
@@ -424,16 +483,31 @@ impl Planner<'_> {
             return Err(Refusal::AlreadyInstalled);
         }
         let has = |id: &String| self.report.tools.iter().any(|found| found.id == *id);
-        let missing: Vec<String> = recipe
+        let mut missing: Vec<String> = recipe
             .requires
             .iter()
             .filter(|id| !has(id))
             .cloned()
             .collect();
+        // The method through Vite+ installs Vite+ first, by Vite+'s own method.
+        let mut first = Vec::new();
+        if matches!(recipe.method, Method::VitePlus(_))
+            && let Some(at) = missing.iter().position(|id| id == "vite-plus")
+        {
+            missing.remove(at);
+            first = self.vite_plus_first()?;
+        }
         if !missing.is_empty() {
             return Err(Refusal::Requires { tools: missing });
         }
         Ok(match &recipe.method {
+            Method::VitePlus(vite) => {
+                let vp = vite_plus::command(self.machine, self.report);
+                let component = vite.component;
+                first.push(self.run_as(&vp, &["env", "on", component.as_str()]));
+                first.push(self.run_as(&vp, &["env", "install", component.install_arg()]));
+                (SourceKind::VitePlus, first)
+            }
             Method::Script(script) => {
                 // You install this tool by hand: Toolup only updates it.
                 let install = script.install.as_deref().ok_or(Refusal::NoRecipe)?;
@@ -473,6 +547,37 @@ impl Planner<'_> {
                 None => return Err(Refusal::NoRecipe),
             },
         })
+    }
+
+    /// The steps that install Vite+ by its own method, before a method through Vite+ runs.
+    fn vite_plus_first(&self) -> Result<Vec<Step>, Refusal> {
+        let missing = || Refusal::Requires {
+            tools: vec!["vite-plus".to_string()],
+        };
+        let tool = self.catalog.tool("vite-plus").ok_or_else(missing)?;
+        let planner = Planner {
+            catalog: self.catalog,
+            tool,
+            recipe: methods(tool, self.machine, self.report).first().copied(),
+            found: None,
+            report: self.report,
+            machine: self.machine,
+            mirrors: self.mirrors,
+        };
+        // A method of Vite+ that Toolup cannot run leaves the user to install Vite+ first.
+        planner
+            .install()
+            .map(|(_, steps)| steps)
+            .map_err(|_| missing())
+    }
+
+    /// A command named as it is, by its full path or its bare name.
+    fn run_as(&self, program: &str, args: &[&str]) -> Step {
+        Step::Run {
+            program: program.to_string(),
+            args: args.iter().map(|arg| arg.to_string()).collect(),
+            env: Vec::new(),
+        }
     }
 
     /// An update or an uninstall of `instance`, through the source it came from: the source, the
@@ -520,9 +625,10 @@ impl Planner<'_> {
                 false => self.run("uv", &["tool", "uninstall", package()?]),
             }],
             SourceKind::Script => {
-                // The scan calls an installation the script's only when the recipe here is a
+                // The scan calls an installation the script's only when a recipe here is a
                 // script, so anything else is a report that does not fit this catalog.
-                let Some(Method::Script(script)) = self.recipe.map(|recipe| &recipe.method) else {
+                let recipe = self.recipe_from(SourceKind::Script);
+                let Some(Method::Script(script)) = recipe.map(|recipe| &recipe.method) else {
                     return Err(Refusal::ReadOnly);
                 };
                 if update {
@@ -545,11 +651,27 @@ impl Planner<'_> {
                 let verb = if update { "upgrade" } else { "uninstall" };
                 vec![self.winget(verb, package()?)]
             }
+            // A shim downloads a removed version again at its next run.
+            SourceKind::VitePlus if !update => return Err(Refusal::KeptByVitePlus),
+            SourceKind::VitePlus => {
+                let recipe = self.recipe_from(SourceKind::VitePlus);
+                let Some(Method::VitePlus(vite)) = recipe.map(|recipe| &recipe.method) else {
+                    return Err(Refusal::NoRecipe);
+                };
+                let shim = instance.path.as_deref();
+                let vp = shim.and_then(|shim| vite_plus::beside(self.machine, shim));
+                let vp = vp.map_or_else(
+                    || vite_plus::command(self.machine, self.report),
+                    |vp| vp.display().to_string(),
+                );
+                vec![self.run_as(&vp, &["env", "install", vite.component.install_arg()])]
+            }
             source if !source.is_managed() => return Err(Refusal::ReadOnly),
             SourceKind::Direct if update => {
                 // The recipe says which releases the installation follows. A catalog that no
                 // longer installs the tool this way leaves nothing to follow.
-                let Some(Method::Direct(recipe)) = self.recipe.map(|recipe| &recipe.method) else {
+                let recipe = self.recipe_from(SourceKind::Direct);
+                let Some(Method::Direct(recipe)) = recipe.map(|recipe| &recipe.method) else {
                     return Err(Refusal::NoRecipe);
                 };
                 also_deletes.extend(direct::replaced(self.machine, &self.tool.id));
@@ -866,14 +988,24 @@ fn verify(
         ));
         return Ok(());
     };
-    let output = process::run(path, &tool.version_args, VERIFY_LIMIT);
-    let version = output.and_then(|output| {
-        version::extract(&output.stdout).or_else(|| version::extract(&output.stderr))
-    });
-    let version = version.ok_or_else(|| {
-        let (path, args) = (path.display(), tool.version_args.join(" "));
-        format!("`{path} {args}` did not print a version.{kept}")
-    })?;
+    // A Vite+ shim would run, and first download, the version a project directory asks for:
+    // `vp env` gave the scan its version.
+    let version = match new.source {
+        SourceKind::VitePlus => new
+            .version
+            .clone()
+            .ok_or_else(|| format!("`vp env list` shows no {name} that Vite+ downloaded.{kept}"))?,
+        _ => {
+            let output = process::run(path, &tool.version_args, VERIFY_LIMIT);
+            let version = output.and_then(|output| {
+                version::extract(&output.stdout).or_else(|| version::extract(&output.stderr))
+            });
+            version.ok_or_else(|| {
+                let (path, args) = (path.display(), tool.version_args.join(" "));
+                format!("`{path} {args}` did not print a version.{kept}")
+            })?
+        }
+    };
     line(format!(
         "{name} {version} is installed at {}",
         path.display()

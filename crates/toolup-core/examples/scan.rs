@@ -107,6 +107,7 @@ fn main() {
                 tool: tool.id.clone(),
                 instance: Some(index),
                 path: None,
+                recipe: None,
             };
             let steps = match tasks::plan(catalog, &machine, &report, &request) {
                 Ok(plan) => plan

@@ -7,7 +7,7 @@ mod common;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use common::{executable, formula, link, write};
+use common::{executable, formula, link, vite_plus, write};
 
 use toolup_core::diagnose::{Finding, Kind};
 use toolup_core::machine::Arch;
@@ -90,8 +90,14 @@ fn fixture() -> Fixture {
         r#"{"dependencies": {"npm": {"version": "11.21.3"}, "@google/gemini-cli": {"version": "0.20.0"}, "typescript": {"version": "5.9.3"}}}"#,
     );
 
-    // A version manager keeps node. Its entry on PATH links to the manager's own executable.
-    executable(&brew.join("bin/vp"), "v26.14.0");
+    // Vite+ keeps node. Its shim on PATH links to Vite+'s own executable, which says what it
+    // keeps.
+    vite_plus(
+        &brew.join("bin/vp"),
+        "1.10.0",
+        r#"{"node": [{"version": "26.14.0", "current": true, "default": false}], "package_managers": {"pnpm": []}}"#,
+        r#"{"node": {"version": "26.14.0", "source": "lts", "installed": true, "mode": "managed"}}"#,
+    );
     link(
         &brew.join("bin/vp"),
         &home.join(".local/share/vite-plus/bin/node"),
@@ -220,16 +226,17 @@ fn finds_the_tools_and_where_each_came_from() {
 }
 
 #[test]
-fn a_version_manager_owns_what_its_directory_links() {
+fn vite_plus_keeps_node_and_says_its_version() {
     let fixture = fixture();
     let node = &instances(&fixture.report, "node")[0];
     assert_eq!(
         (node.source, node.manager.as_deref()),
-        (SourceKind::Manager, Some("vp"))
+        (SourceKind::VitePlus, None)
     );
+    // `vp env` gave the version: the scan does not run a shim, which may download one first.
     assert_eq!(
-        (node.standing, node.version.as_deref()),
-        (Standing::ReadOnly, Some("26.14.0"))
+        (node.standing, node.version.as_deref(), node.held),
+        (Standing::Recommended, Some("26.14.0"), false)
     );
     assert_eq!(
         node.path.as_deref(),
@@ -364,10 +371,7 @@ fn npm_owns_the_commands_it_linked_and_no_others() {
         .iter()
         .map(|i| (i.source, i.manager.as_deref(), i.package.as_deref()))
         .collect();
-    assert_eq!(
-        pnpm,
-        [(Manager, Some("vp"), None), (Manager, Some("nvm"), None)]
-    );
+    assert_eq!(pnpm, [(VitePlus, None, None), (Manager, Some("nvm"), None)]);
 }
 
 #[test]
@@ -455,9 +459,10 @@ fn vite_plus_is_the_tool_among_its_own_shims() {
             summary(&report, "vite-plus"),
             [(Script, None, Some("1.10.0"), Standing::Recommended, true)]
         );
+        // With Vite+ installed, Node.js has one method: through Vite+.
         assert_eq!(
             summarize(&report, "node"),
-            [(Manager, Some("vp".to_string()), Standing::ReadOnly)]
+            [(VitePlus, None, Standing::Recommended)]
         );
     }
 
@@ -488,7 +493,7 @@ fn vite_plus_is_the_tool_among_its_own_shims() {
     );
     assert_eq!(
         summarize(&report, "node"),
-        [(Manager, Some("vp".to_string()), Standing::ReadOnly)]
+        [(VitePlus, None, Standing::Recommended)]
     );
 }
 
@@ -669,4 +674,130 @@ fn the_report_says_when_path_resolves_to_an_older_version() {
             found(Kind::Duplicate, "node", None, &[]),
         ]
     );
+}
+
+#[test]
+fn vite_plus_says_which_node_and_pnpm_it_keeps() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().canonicalize().unwrap();
+    let (home, brew) = (base.join("home"), base.join("brew"));
+    let data = home.join(".local/share/vite-plus");
+    // Homebrew's node is on PATH after Vite+'s shims.
+    formula(&brew, "node", "25.2.1", &["node"], true);
+    let machine = Machine {
+        platform: Platform::Macos,
+        arch: Arch::Arm64,
+        home: home.clone(),
+        path: vec![data.join("bin"), brew.join("bin")],
+        pathext: Vec::new(),
+        env: BTreeMap::from([("HOMEBREW_PREFIX".to_string(), brew.display().to_string())]),
+    };
+    let lay_out = |list: &str, current: &str| {
+        let _ = std::fs::remove_dir_all(&data);
+        vite_plus(&data.join("current/bin/vp"), "1.10.0", list, current);
+        for bin in ["vp", "node", "npm", "npx", "pnpm"] {
+            link(&data.join("current/bin/vp"), &data.join("bin").join(bin));
+        }
+        scan(Catalog::builtin(), &machine)
+    };
+    type Seen = (SourceKind, Option<String>, bool, bool, Standing);
+    let seen = |report: &Report, id: &str| -> Vec<Seen> {
+        let all = instances(report, id).iter();
+        all.map(|i| (i.source, i.version.clone(), i.held, i.active, i.standing))
+            .collect()
+    };
+    let version = |text: &str| Some(text.to_string());
+    use SourceKind::{Homebrew, VitePlus};
+    use Standing::{OtherSource, Recommended};
+
+    // The user set Node.js 24 and pnpm 12.29.0 as Vite+'s defaults. With Vite+ installed, its
+    // method is the only one, and Homebrew's node is from another source.
+    let list = r#"{"node": [{"version": "24.24.0", "current": true, "default": true}, {"version": "26.15.0", "current": false, "default": false}],
+        "package_managers": {"pnpm": [{"version": "12.29.0", "current": false, "default": true}]}}"#;
+    let current = |mode: &str| {
+        format!(
+            r#"{{"node": {{"version": "24.24.0", "source": "default", "installed": true, "mode": "{mode}"}}}}"#
+        )
+    };
+    let report = lay_out(list, &current("managed"));
+    assert_eq!(
+        seen(&report, "node"),
+        [
+            (VitePlus, version("24.24.0"), true, true, Recommended),
+            (Homebrew, version("25.2.1"), false, false, OtherSource)
+        ]
+    );
+    assert_eq!(
+        seen(&report, "pnpm"),
+        [(VitePlus, version("12.29.0"), true, true, Recommended)]
+    );
+
+    // `vp env off node`: the shims run the Node.js found on PATH after them.
+    let report = lay_out(list, &current("system_first"));
+    let active: Vec<bool> = instances(&report, "node")
+        .iter()
+        .map(|i| i.active)
+        .collect();
+    assert_eq!(active, [false, true]);
+
+    // Following the newest LTS, Vite+ has downloaded none yet: a shim alone is no installation.
+    let report = lay_out(
+        r#"{"node": [], "package_managers": {"pnpm": []}}"#,
+        r#"{"node": {"version": "26.15.0", "source": "lts", "installed": false, "mode": "managed"}}"#,
+    );
+    assert_eq!(
+        seen(&report, "node"),
+        [(Homebrew, version("25.2.1"), false, true, OtherSource)]
+    );
+    assert!(report.tools.iter().all(|tool| tool.id != "pnpm"));
+}
+
+#[test]
+fn vite_plus_keeps_node_where_path_does_not_look_yet() {
+    // Toolup started before Vite+'s install script added its `bin` to the shell's profile, or
+    // from the Dock: its PATH lacks that directory. `VP_HOME` may move Vite+ anywhere.
+    let list = r#"{"node": [{"version": "26.15.0", "current": true, "default": false}], "package_managers": {"pnpm": []}}"#;
+    let current = r#"{"node": {"version": "26.15.0", "source": "lts", "installed": true, "mode": "managed"}}"#;
+    for vp_home in [None, Some("opt/vp")] {
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path().canonicalize().unwrap();
+        let home = base.join("home");
+        // `vp env` runs in the home directory.
+        std::fs::create_dir_all(&home).unwrap();
+        let data = match vp_home {
+            None => home.join(".local/share/vite-plus"),
+            Some(dir) => base.join(dir),
+        };
+        vite_plus(&data.join("current/bin/vp"), "1.10.0", list, current);
+        for bin in ["vp", "node", "npm", "pnpm"] {
+            link(&data.join("current/bin/vp"), &data.join("bin").join(bin));
+        }
+        let mut env = BTreeMap::new();
+        if vp_home.is_some() {
+            env.insert("VP_HOME".to_string(), data.display().to_string());
+        }
+        let machine = Machine {
+            platform: Platform::Macos,
+            arch: Arch::Arm64,
+            home: home.clone(),
+            path: vec![base.join("usr/bin")],
+            pathext: Vec::new(),
+            env,
+        };
+        let report = scan(Catalog::builtin(), &machine);
+        let node: Vec<_> = instances(&report, "node")
+            .iter()
+            .map(|i| (i.source, i.version.as_deref(), i.on_path, i.path.clone()))
+            .collect();
+        assert_eq!(
+            node,
+            [(
+                SourceKind::VitePlus,
+                Some("26.15.0"),
+                false,
+                Some(data.join("bin/node"))
+            )],
+            "VP_HOME {vp_home:?}"
+        );
+    }
 }

@@ -1,4 +1,6 @@
-format = 1
+# Format 2: each platform has two methods. Toolup 0.4.0 reads format 1 only and keeps its own
+# file of pnpm.
+format = 2
 id = "pnpm"
 name = "pnpm"
 homepage = "https://pnpm.io/"
@@ -11,6 +13,19 @@ zh = "快速、节省磁盘空间的 JavaScript 包管理器"
 
 [latest]
 npm = "pnpm"
+
+# With Vite+ installed, this is the only method.
+[[recipe]]
+platforms = ["macos", "linux", "windows"]
+source = "vite-plus"
+component = "pnpm"
+requires = ["vite-plus"]
+takes_over = true
+docs = "https://viteplus.dev/guide/env"
+
+[recipe.reason]
+en = "Vite+ installs pnpm without administrator rights, keeps it on the newest release, and runs the version a project asks for."
+zh = "Vite+ 不需要管理员权限就能安装 pnpm，让它保持在最新版本，并运行项目要求的版本。"
 
 [[recipe]]
 platforms = ["macos"]

@@ -14,6 +14,8 @@ export type Source =
   | "npm"
   | "cargo"
   | "uv"
+  /** Vite+ keeps this Node.js or pnpm, through `vp env`. */
+  | "vite-plus"
   | "manager"
   | "system"
   | "unknown";
@@ -36,12 +38,15 @@ export type Recipe = {
   requires: string[];
   /** Why the catalog took the method back: Toolup installs and updates nothing with it. */
   withdrawn?: Text2 | null;
+  /** Once the tools of `requires` are installed, the core offers this method and no other. */
+  takes_over?: boolean;
   /**
    * `source` is "unsupported", "unavailable" or "needsnewerapp" when the recipe installs nothing
    * here: "unavailable" when the tool does not run here. A "script" with `install` null: you install
-   * the tool by hand, and Toolup updates it.
+   * the tool by hand, and Toolup updates it. A "vite-plus" one names what `vp env` installs in
+   * `component`.
    */
-  method: { source: string; package?: string; install?: string[][] | null };
+  method: { source: string; package?: string; install?: string[][] | null; component?: "node" | "pnpm" };
 };
 
 export type Tool = {
@@ -72,7 +77,10 @@ export type Instance = {
   /** The newest version the installation's source offers, once the update check ran. */
   latest?: string | null;
   outdated?: boolean;
-  /** Its source keeps it where it is (a crate from a Git repository, a uv tool with a version constraint): no update is offered. */
+  /**
+   * Its source keeps it where it is (a crate from a Git repository, a uv tool with a version
+   * constraint, an exact default version set in Vite+): no update is offered.
+   */
   held?: boolean;
   /** The user's rule, while it is in force: no update is offered, also when `outdated`. */
   rule?: Rule | null;
@@ -116,7 +124,8 @@ export type Action = "install" | "update" | "uninstall" | "migrate";
 
 /** What the user asks for. `instance` is the installation's place in `ToolReport.instances`. */
 /** `path`: the answer to the plan's offer to put the bin directory on PATH. Left out: as the user answered last. */
-export type Request = { action: Action; tool: string; instance?: number | null; path?: boolean | null };
+/** `recipe`: the install method the user picked, as its place in `Tool.recipes`. Left out: the recommended one. */
+export type Request = { action: Action; tool: string; instance?: number | null; path?: boolean | null; recipe?: number | null };
 
 /** A command in the bin directory, and the executable of the release it links to. */
 export type Link = { at: string; file: string };
@@ -143,6 +152,8 @@ export type Plan = {
   name: string;
   action: Action;
   source: Source;
+  /** The install method an install or a switch uses, as its place in `Tool.recipes`. */
+  recipe?: number | null;
   steps: Step[];
   /** Paths the plan's commands delete themselves, as the catalog says. */
   also_deletes?: string[];
@@ -154,16 +165,26 @@ export type Plan = {
   proxy?: string | null;
 };
 
-/** Why Toolup does not offer an action. */
+/**
+ * Why Toolup does not offer an action. `kept-by-vite-plus`: Vite+ keeps the installation, and Toolup
+ * does not uninstall it. `not-offered`: the request's `recipe` is not among the methods offered now.
+ */
 export type Refusal =
-  | { reason: "unknown-tool" | "no-recipe" | "needs-newer-app" | "already-installed" | "no-instance" | "read-only" | "held" | "same-place" | "by-rule" }
+  | {
+      reason: "unknown-tool" | "no-recipe" | "needs-newer-app" | "already-installed" | "no-instance" | "read-only" | "held" | "same-place" | "by-rule" | "kept-by-vite-plus" | "not-offered";
+    }
   | { reason: "requires"; tools: string[] }
   | { reason: "withdrawn"; why: Text2 }
   | { reason: "source-not-ready"; source: Source }
   | { reason: "in-the-way"; path: string };
 
-/** A plan with its steps as text (a command line, or the path to delete), or the refusal. */
-export type Planned = { plan: Plan; lines: string[]; refusal?: undefined } | { refusal: Refusal; plan?: undefined };
+/**
+ * A plan with its steps as text (a command line, or the path to delete), or the refusal. An install
+ * also has `methods`: the install methods the core offers on this machine, as places in
+ * `Tool.recipes`, the recommended one first. Empty: none here. Without it, the method is the
+ * tool's first recipe for the report's platform, as before a platform had several.
+ */
+export type Planned = ({ plan: Plan; lines: string[]; refusal?: undefined } | { refusal: Refusal; plan?: undefined }) & { methods?: number[] };
 
 /** A request the core gave a plan for. */
 export type Offer = { request: Request; plan: Plan; lines: string[] };

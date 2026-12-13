@@ -6,7 +6,7 @@
 // Stand-ins work in headless runs only: `machine.test.tsx` is the file to run on a platform
 // (`--target`).
 import { expect, open, test } from "nsh/test";
-import type { CatalogStatus, Finding, Mirror, Mirrors, Past, PathLine, PathState, Plan, Preferences, Report, Request, Rule, Settings, Status, Step, TaskEvent, Tool } from "./src/core";
+import type { CatalogStatus, Finding, Mirror, Mirrors, Past, PathLine, PathState, Plan, Preferences, Recipe, Report, Request, Rule, Settings, Status, Step, TaskEvent, Tool } from "./src/core";
 
 const text = (en: string, zh: string) => ({ en, zh });
 
@@ -90,6 +90,52 @@ catalog.push({
   ...homebrew("pnpm", "pnpm", "A fast package manager."),
   recipes: [{ ...homebrew("pnpm", "pnpm", "").recipes[0], method: { source: "script" } }],
 });
+
+/** Vite+, and Node.js as RFC 0003 has it: through Vite+, the only method once Vite+ is installed, or through Homebrew. */
+const vitePlus: Tool = {
+  id: "vite-plus",
+  name: "Vite+",
+  description: text("The unified toolchain for the web.", "面向 Web 的统一工具链。"),
+  homepage: "https://viteplus.dev/",
+  category: "build",
+  bins: ["vp"],
+  recipes: [
+    {
+      platforms: ["macos", "linux"],
+      reason: text("The official documentation lists this script.", "官方文档列出了这个脚本。"),
+      docs: "https://viteplus.dev/guide/",
+      requires: [],
+      method: { source: "script" },
+    },
+  ],
+};
+const nodeTwoWays: Tool = {
+  ...catalog.find((tool) => tool.id === "node")!,
+  recipes: [
+    {
+      platforms: ["macos", "linux", "windows"],
+      reason: text(
+        "Vite+ installs Node.js without administrator rights, keeps it on the newest LTS, and switches versions per project.",
+        "Vite+ 不需要管理员权限就能安装 Node.js，让它保持在最新 LTS，并按项目切换版本。",
+      ),
+      docs: "https://viteplus.dev/guide/env",
+      requires: ["vite-plus"],
+      takes_over: true,
+      method: { source: "vite-plus", component: "node" },
+    },
+    {
+      platforms: ["macos", "linux"],
+      reason: text(
+        "Node.js's download page lists Homebrew among the package managers. Homebrew's `node` follows the newest release.",
+        "Node.js 的下载页把 Homebrew 列为包管理器之一。Homebrew 的 `node` 跟着最新版本走。",
+      ),
+      docs: "https://nodejs.org/en/download",
+      requires: ["homebrew"],
+      method: { source: "homebrew", package: "node" },
+    },
+  ],
+};
+const withVitePlus = [...catalog.filter((tool) => tool.id !== "node"), nodeTwoWays, vitePlus];
 
 const instance = { manager: null, package: null, active: true, on_path: true };
 
@@ -218,8 +264,11 @@ const mirrors: Mirror[] = [
 /** The settings of a user who answered the question about mirrors with a no. */
 const noMirrors: Mirrors = { on: false, asked: true, npm: true, homebrew: true, cargo: true, uv: true };
 
-/** Like the core: Homebrew installs from the mirror the settings turn on, and a plan that downloads names the proxy. */
-function plan(reportJson: string, requestJson: string, settings?: Settings): string {
+/**
+ * Like the core: Homebrew installs from the mirror the settings turn on, and a plan that downloads names the proxy.
+ * `chosen`: the recipe an install goes by, and its place in the tool's recipes.
+ */
+function plan(reportJson: string, requestJson: string, settings?: Settings, chosen?: { at: number; recipe: Recipe }): string {
   const from: Report = JSON.parse(reportJson);
   const request: Request = JSON.parse(requestJson);
   const mirrored = settings?.mirrors.on && settings.mirrors.homebrew;
@@ -237,7 +286,7 @@ function plan(reportJson: string, requestJson: string, settings?: Settings): str
   const planned = (source: string, steps: Step[], also_deletes: string[] = [], replaces: object | null = null, path: PathLine | null = null) => {
     const name = catalog.find((tool) => tool.id === request.tool)?.name ?? request.tool;
     const proxy = settings?.proxy ? settings.proxy.replace(/\/\/[^@/]*@/, "//") : null;
-    const plan = { tool: request.tool, name, action: request.action, source, steps, also_deletes, replaces, path, proxy };
+    const plan = { tool: request.tool, name, action: request.action, source, recipe: chosen?.at ?? null, steps, also_deletes, replaces, path, proxy };
     return JSON.stringify({ plan, lines: steps.map(line) });
   };
   const refused = (refusal: object) => JSON.stringify({ refusal });
@@ -246,6 +295,19 @@ function plan(reportJson: string, requestJson: string, settings?: Settings): str
   if (request.action === "install") {
     if (request.tool === "fd") return planned("homebrew", [run("brew", "install", "fd")]);
     if (request.tool === "bacon") return refused({ reason: "requires", tools: ["rustup"] });
+    // Node.js of RFC 0003, by the method the request names. The machine of these tests has Homebrew.
+    const method = chosen?.recipe.method;
+    if (method?.source === "vite-plus" || method?.source === "homebrew") {
+      const installed = (id: string, source?: string) =>
+        from.tools.some((tool) => tool.id === id && tool.instances.some((found) => source === undefined || found.source === source));
+      if (installed(request.tool, method.source)) return refused({ reason: "already-installed" });
+      if (method.source === "homebrew") return planned("homebrew", [run("brew", "install", method.package!)]);
+      // Like the core: `vp env` through PATH, or Vite+ first when it is missing and `vp env` by its full path.
+      const vp = installed("vite-plus") ? "vp" : "/Users/dev/.local/share/vite-plus/bin/vp";
+      const before = installed("vite-plus") ? [] : [run("sh", "-c", "'curl -fsSL https://vite.plus | bash'")];
+      const component = method.component!;
+      return planned("vite-plus", [...before, run(vp, "env", "on", component), run(vp, "env", "install", component === "node" ? "lts" : "pnpm")]);
+    }
     if (request.tool === "node" || request.tool === "homebrew") return refused({ reason: "no-recipe" });
     if (request.tool === "uv") return planned("script", [uvScript]);
     if (request.tool === "bat") return refused({ reason: "in-the-way", path: "/Users/dev/.local/bin/bat" });
@@ -262,6 +324,8 @@ function plan(reportJson: string, requestJson: string, settings?: Settings): str
   }
   const found = from.tools.find((tool) => tool.id === request.tool)?.instances[request.instance ?? -1];
   if (!found) return refused({ reason: "no-instance" });
+  // Vite+ downloads a version again on the next run: Toolup uninstalls none.
+  if (found.source === "vite-plus" && request.action === "uninstall") return refused({ reason: "kept-by-vite-plus" });
   if (request.action === "migrate") {
     // uv from Homebrew: the script installs, a check, Homebrew uninstalls, a last check.
     if (request.tool !== "uv") return refused({ reason: "already-installed" });
@@ -381,15 +445,28 @@ function launch(
     };
     return JSON.stringify(answer);
   };
-  // Like the core: a method the catalog took back installs nothing, and updates nothing it installed.
+  // Like the core: an install goes by the method the request names, else by the recommended one,
+  // and a tool with several methods here says which ones it offers. A method that takes over is the
+  // only one once the tools it requires are installed, and a request for another one is refused. A
+  // method the catalog took back installs nothing, and updates nothing it installed.
   const planNow = (reportJson: string, requestJson: string) => {
     const from: Report = JSON.parse(reportJson);
     const request: Request = JSON.parse(requestJson);
-    const recipe = tools.find((tool) => tool.id === request.tool)?.recipes.find((recipe) => recipe.platforms.includes(from.platform));
+    const entry = tools.find((tool) => tool.id === request.tool);
+    const here = (entry?.recipes ?? []).flatMap((recipe, at) => (recipe.platforms.includes(from.platform) ? [at] : []));
+    const lead = entry?.recipes[here[0]];
+    const installed = (id: string) => from.tools.some((tool) => tool.id === id);
+    const offered = lead?.takes_over && lead.requires.every(installed) ? here.slice(0, 1) : here;
+    const install = request.action === "install";
+    const at = install ? (request.recipe ?? offered[0]) : here[0];
+    const recipe = at === undefined ? undefined : entry?.recipes[at];
+    const methods = install && here.length > 1 ? { methods: offered } : {};
+    if (install && request.recipe != null && !offered.includes(request.recipe)) return JSON.stringify({ refusal: { reason: "not-offered" }, ...methods });
     const found = from.tools.find((tool) => tool.id === request.tool)?.instances[request.instance ?? -1];
-    const byMethod = request.action === "install" || request.action === "migrate" || (request.action === "update" && found?.standing === "recommended");
-    if (recipe?.withdrawn && byMethod) return JSON.stringify({ refusal: { reason: "withdrawn", why: recipe.withdrawn } });
-    return plan(reportJson, requestJson, settings);
+    const byMethod = install || request.action === "migrate" || (request.action === "update" && found?.standing === "recommended");
+    if (recipe?.withdrawn && byMethod) return JSON.stringify({ refusal: { reason: "withdrawn", why: recipe.withdrawn }, ...methods });
+    const answer = plan(reportJson, requestJson, settings, install && recipe && at !== undefined ? { at, recipe } : undefined);
+    return JSON.stringify({ ...JSON.parse(answer), ...methods });
   };
   const log: TaskEvent[] = [];
   const started: Request[] = [];
@@ -444,7 +521,9 @@ function launch(
       const instances = from.tools.find((tool) => tool.id === old.tool)?.instances ?? [];
       const index = instances.findIndex((found) => found.source === (old.replaces?.source ?? old.source));
       if (old.action !== "install" && index < 0) return JSON.stringify({ refusal: { reason: "no-instance" } });
-      const request: Request = old.action === "install" ? { action: "install", tool: old.tool } : { action: old.action, tool: old.tool, instance: index };
+      // An install asks again by the method it went by.
+      const install: Request = { action: "install", tool: old.tool, ...(old.recipe == null ? {} : { recipe: old.recipe }) };
+      const request: Request = old.action === "install" ? install : { action: old.action, tool: old.tool, instance: index };
       return JSON.stringify({ request, ...JSON.parse(planNow(reportJson, JSON.stringify(request))) });
     },
     "Toolup.rule": (reportJson: string, requestJson: string) => {
@@ -735,6 +814,97 @@ test("lists the catalog's tools that are not installed, and installs one", async
   await app.press("Run");
   await app.waitUntil(() => app.shows("Install fd: Succeeded"));
   expect(started).toEqual([{ action: "install", tool: "fd" }]);
+});
+
+test("a tool with two install methods lets the user pick one, the recommended one checked", async () => {
+  // Node.js on a Mac without Vite+: through Vite+, which Toolup installs first, or through Homebrew.
+  const tools = report.tools.filter((tool) => tool.id !== "node");
+  const { app: opening, started } = launch({ catalog: withVitePlus, scan: () => JSON.stringify({ ...report, tools, findings: [] }) });
+  const app = await opening;
+  await app.press("Not installed 4");
+  expect(rows(app, "available")).toContain("Node.js Vite+ A JavaScript runtime.");
+  await app.press("text:Node.js");
+  await app.waitUntil(() => app.shows("id:method-1"));
+  let texts = app.texts();
+  // The table's header says "Install method" too.
+  const from = texts.lastIndexOf("Install method");
+  expect(texts.slice(from, from + 3)).toEqual(["Install method", "Vite+ (recommended)", "Homebrew"]);
+  expect(String(app.accessibility("id:method-0")!.checked)).toBe("true");
+  expect(String(app.accessibility("id:method-1")!.checked)).toBe("false");
+  // The note under the radios is the checked method's, and the radio names it.
+  expect(texts).toContain("Vite+ installs Node.js without administrator rights, keeps it on the newest LTS, and switches versions per project.");
+  expect(texts).not.toContain("Toolup's install method here: Vite+");
+
+  await app.press("id:install");
+  texts = app.texts();
+  expect(texts).toContain("Install Node.js?");
+  const commands = texts.indexOf("$ sh -c 'curl -fsSL https://vite.plus | bash'");
+  expect(texts.slice(commands, commands + 3)).toEqual([
+    "$ sh -c 'curl -fsSL https://vite.plus | bash'",
+    "$ ~/.local/share/vite-plus/bin/vp env on node",
+    "$ ~/.local/share/vite-plus/bin/vp env install lts",
+  ]);
+  await app.press("Cancel");
+
+  const checked = (radio: string) => String(app.accessibility(`id:${radio}`)?.checked) === "true";
+  await app.press("id:method-1");
+  await app.waitUntil(() => checked("method-1"));
+  expect(checked("method-0")).toBe(false);
+  expect(app.texts()).toContain("Node.js's download page lists Homebrew among the package managers. Homebrew's `node` follows the newest release.");
+  // A new report starts from the recommended method again.
+  await app.press("id:rescan");
+  await app.waitUntil(() => app.accessibility("id:rescan")!.disabled === false && checked("method-0"));
+  expect(checked("method-1")).toBe(false);
+
+  await app.press("id:method-1");
+  await app.waitUntil(() => checked("method-1"));
+  await app.press("id:install");
+  expect(app.texts()).toContain("$ brew install node");
+  expect(app.texts()).not.toContain("$ ~/.local/share/vite-plus/bin/vp env on node");
+  await app.press("Run");
+  await app.waitUntil(() => app.shows("Install Node.js: Succeeded"));
+  expect(started).toEqual([{ action: "install", tool: "node", recipe: 1 }]);
+});
+
+test("a Node.js that Vite+ provides says how to use another one, and offers no uninstall", async () => {
+  // Vite+ is installed, so its method is the only one. The user set an exact default version in Vite+.
+  const vp = "/Users/dev/.local/share/vite-plus/bin/vp";
+  const fromVitePlus = {
+    ...instance,
+    source: "vite-plus" as const,
+    version: "24.24.0",
+    bin: "node",
+    path: "/Users/dev/.local/share/vite-plus/bin/node",
+    real_path: vp,
+    standing: "recommended" as const,
+    held: true,
+  };
+  const vitePlusItself = { ...instance, source: "script" as const, version: "1.10.0", bin: "vp", path: vp, real_path: vp, standing: "recommended" as const };
+  const homebrewNode = { ...report.tools[0].instances[1], package: "node", standing: "other-source" as const };
+  const tools = [
+    { id: "node", name: "Node.js", category: "runtimes", recipe_source: "vite-plus" as const, instances: [fromVitePlus, homebrewNode] },
+    { id: "vite-plus", name: "Vite+", category: "build", recipe_source: "script" as const, instances: [vitePlusItself] },
+    ...report.tools.filter((tool) => tool.id !== "node"),
+  ];
+  const scan = () => JSON.stringify({ ...report, tools, findings: [] });
+  const app = await launch({ catalog: withVitePlus, scan }).app;
+  await app.press("text:Node.js");
+  // Homebrew's node goes through Homebrew. Vite+'s stays.
+  await app.waitUntil(() => app.shows("id:uninstall-1"));
+  expect(app.shows("id:uninstall-0")).toBe(false);
+  expect(app.shows("id:update-0")).toBe(false);
+  const texts = app.texts();
+  expect(standing(texts, "24.24.0")).toBe("Vite+, on PATH, held");
+  expect(texts).toContain("Vite+ provides this Node.js. To use another one, run `vp env off node`. Uninstalling Vite+ removes it.");
+  // One method: the page names it, as it does for any tool.
+  expect(app.shows("id:methods")).toBe(false);
+  expect(texts).toContain("Toolup's install method here: Vite+");
+
+  const chinese = await launch({ catalog: withVitePlus, scan, locale: "zh-CN" }).app;
+  await chinese.press("text:Node.js");
+  await chinese.waitUntil(() => chinese.shows("id:uninstall-1"));
+  expect(chinese.texts()).toContain("这个 Node.js 由 Vite+ 提供。要改用别的，运行 `vp env off node`；卸载 Vite+ 会一并删除它。");
+  expect(chinese.texts()).toContain("Toolup 在本平台的装法：Vite+");
 });
 
 test("cancels a running task", async () => {

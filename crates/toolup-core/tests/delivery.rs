@@ -421,7 +421,7 @@ fn what_does_not_check_out_is_refused_and_the_catalog_stays() {
     left_alone(&fixture);
 
     // A package with no tool file this version reads.
-    let unreadable = NEW_TOOL.replace("format = 1", "format = 2");
+    let unreadable = NEW_TOOL.replace("format = 1", "format = 3");
     fixture.publish(NPM, V3, &[("newtool.toml", unreadable)]);
     let why = fixture.refused();
     assert_eq!(
@@ -821,11 +821,11 @@ fn a_file_this_version_cannot_read_gives_way_to_the_built_in_one() {
     let mut files = changed("bat.toml", &bat, "A cat with wings");
     for file in &mut files {
         if file.0 == "ripgrep.toml" {
-            file.1 = file.1.replace("format = 1", "format = 2");
+            file.1 = file.1.replace("format = 1", "format = 3");
             file.1 = file.1.replace(RIPGREP, "Searches lines");
         }
     }
-    files.push(("newtool.toml", NEW_TOOL.replace("format = 1", "format = 2")));
+    files.push(("newtool.toml", NEW_TOOL.replace("format = 1", "format = 3")));
     fixture.publish(NPM, V2, &files);
     assert_eq!(fixture.ask(Ask::Start, NOW), Outcome::Updated);
 
@@ -900,7 +900,7 @@ fn the_publisher_makes_a_package_of_data_and_sees_what_an_app_reads_from_it() {
     assert_eq!((info.version, info.unread.len()), (number(V2), 0));
 
     // What no app takes.
-    let unreadable = NEW_TOOL.replace("format = 1", "format = 2");
+    let unreadable = NEW_TOOL.replace("format = 1", "format = 3");
     let none = file(V2, &[("newtool.toml", unreadable)]);
     let refused = delivery::inspect(&none, number(V2)).unwrap_err();
     assert_eq!(refused, "no tool file that this version of Toolup reads");

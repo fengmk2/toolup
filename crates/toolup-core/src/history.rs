@@ -127,6 +127,7 @@ mod tests {
                 target: None,
                 path: None,
                 proxy: None,
+                recipe: None,
             },
             steps: Vec::new(),
             status: Status::Succeeded,

@@ -5,6 +5,15 @@ version may change what the one before it did. The Release workflow takes a vers
 
 ## Unreleased
 
+- Node.js and pnpm install through Vite+ (`vp env`). Without Vite+, the install asks which method to use, with
+  Vite+ selected: Vite+ (installed first), or Homebrew's `node` on macOS and Linux and pnpm's own script. Windows
+  installs Node.js through Vite+ alone. With Vite+ installed, Toolup offers Vite+ only, marks a Node.js or pnpm
+  from another source as not the recommended source, and offers the switch.
+- The Node.js and pnpm that Vite+ provides now show with the source Vite+, and Toolup updates them with
+  `vp env install`. It offers no uninstall: Vite+ downloads them again on the next run. A version you set as Vite+'s
+  default is held.
+- The catalog's format 2 allows several install methods for one platform. Toolup 0.4.0 keeps its own files for
+  Node.js and pnpm.
 - Each release carries the terminal app for Windows x86_64, `toolup-tui-<version>-windows-x86_64.zip`. Unzip it
   and run `Toolup\toolup.exe` in a terminal.
 - The update check says when Homebrew does not trust the tap a formula came from, and shows the `brew trust`

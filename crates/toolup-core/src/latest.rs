@@ -5,6 +5,8 @@
 //! package manager installs from: npm's registry, crates.io, PyPI. For a tool installed by its
 //! official script, the catalog says where the maker publishes the latest version (`[latest]`).
 //! For a binary Toolup installed itself, the recipe names the GitHub repository with the releases.
+//! For the Node.js Vite+ keeps, `vp env current` names the newest LTS, and for its pnpm the npm
+//! registry has the newest release.
 //!
 //! A registry whose mirror the user turned on is read at the mirror: an update installs from
 //! there, and a mirror may be behind. Every request goes through the proxy the user set.
@@ -14,12 +16,12 @@ use std::io::Read;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::catalog::{Catalog, Latest, Method, Platform, SourceKind};
+use crate::catalog::{Catalog, Component, Latest, Method, SourceKind};
 use crate::machine::Machine;
 use crate::scan::{Instance, Report};
 use crate::settings::{NPM, Registries, Settings};
 use crate::sources::{self, Layout};
-use crate::{process, rules, version, winget};
+use crate::{process, rules, version, vite_plus, winget};
 
 /// How long Homebrew gets to answer. It may download its formula list first.
 const BREW_LIMIT: Duration = Duration::from_secs(120);
@@ -283,6 +285,8 @@ type Question = (SourceKind, String);
 fn question(tool: &str, instance: &Instance) -> Option<Question> {
     match instance.source {
         SourceKind::Script | SourceKind::Direct => Some((instance.source, tool.to_string())),
+        // An exact default the user set in Vite+ holds the version.
+        SourceKind::VitePlus if !instance.held => Some((instance.source, tool.to_string())),
         // A held installation does not follow the registry.
         SourceKind::Npm | SourceKind::Cargo | SourceKind::Uv if !instance.held => {
             Some((instance.source, instance.package.clone()?))
@@ -291,16 +295,42 @@ fn question(tool: &str, instance: &Instance) -> Option<Question> {
     }
 }
 
-/// `None` when there is nowhere to ask.
+/// `None` when there is nowhere to ask. `report` has the installation a question about Vite+
+/// comes from, whose `vp` answers.
 fn answer(
     question: &Question,
     catalog: &Catalog,
-    platform: Platform,
+    machine: &Machine,
+    report: &Report,
     registries: &Registries,
     web: &dyn Web,
 ) -> Option<Result<String, String>> {
     let (source, name) = question;
+    let platform = machine.platform;
     match source {
+        SourceKind::VitePlus => {
+            let tool = catalog.tool(name)?;
+            let recipe = tool.recipe_from(platform, SourceKind::VitePlus);
+            let Some(Method::VitePlus(vite)) = recipe.map(|recipe| &recipe.method) else {
+                return None;
+            };
+            Some(match vite.component {
+                Component::Node => {
+                    let found = report.tools.iter().find(|found| found.id == *name)?;
+                    let kept = found
+                        .instances
+                        .iter()
+                        .find(|instance| instance.source == SourceKind::VitePlus)?;
+                    let vp = vite_plus::beside(machine, kept.path.as_deref()?)
+                        .ok_or("Vite+'s `vp` is not beside its `node`");
+                    vp.map_err(str::to_string)
+                        .and_then(|vp| vite_plus::current(&vp, machine))
+                        .map(|current| current.version)
+                }
+                // Vite+ downloads the npm registry's `latest` pnpm.
+                Component::Pnpm => upstream(tool.latest.as_ref()?, web),
+            })
+        }
         SourceKind::Script => {
             let latest = catalog.tool(name)?.latest.as_ref()?;
             Some(upstream(latest, web))
@@ -358,6 +388,7 @@ pub fn check(mut report: Report, catalog: &Catalog, machine: &Machine, web: &dyn
     let settings = Settings::load(machine);
     let registries = settings.mirrors.registries();
     let (settings, registries, tapped) = (&settings, &registries, &tapped);
+    let asking = &report;
     let (homebrew, winget, answers) = std::thread::scope(|scope| {
         let homebrew =
             has_homebrew.then(|| scope.spawn(|| homebrew_outdated(machine, settings, tapped)));
@@ -365,8 +396,7 @@ pub fn check(mut report: Report, catalog: &Catalog, machine: &Machine, web: &dyn
         let asked: Vec<_> = questions
             .iter()
             .map(|question| {
-                let platform = machine.platform;
-                scope.spawn(move || answer(question, catalog, platform, registries, web))
+                scope.spawn(move || answer(question, catalog, machine, asking, registries, web))
             })
             .collect();
         let answers: BTreeMap<&Question, Result<String, String>> = questions

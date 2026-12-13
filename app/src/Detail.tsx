@@ -1,12 +1,14 @@
 // The inspector of the selected tool: each of its installations with its version, where it is
 // and what Toolup can do with it, what the scan found wrong with them, how Toolup installs the
-// tool here, and the tool's latest tasks. Beside the table in a window, under it in a terminal.
-import { platform, resource, Text, View } from "nsh";
-import { Button, Link } from "nsh/base";
+// tool here (the user picks the method where the core offers several), and the tool's latest
+// tasks. Beside the table in a window, under it in a terminal.
+import { platform, resource, signal, Text, View } from "nsh";
+import { Button, Link, Radio, RadioGroup } from "nsh/base";
 import { t } from "nsh/i18n";
+import { dot } from "./Check";
 import type { Ask } from "./Confirm";
 import { byHand, catalogFile, leading, offer, plan, updatable } from "./core";
-import type { Choice, Finding, Instance, Offer, Recipe, Refusal, Scan, Source, Tool, ToolReport } from "./core";
+import type { Choice, Finding, Instance, Offer, Planned, Recipe, Refusal, Request, Scan, Source, Tool, ToolReport } from "./core";
 import type { Task } from "./tasks";
 import { buttonClass, findingText, idleButtonClass, linkClass, local, mono, note, primaryButtonClass, primaryTextClass, short, sourceName, statusName, when } from "./text";
 import { ToolIcon } from "./ToolIcon";
@@ -19,18 +21,44 @@ const part = terminal ? {} : { borderTopWidth: 1, paddingTop: 14 };
 /** How many of the tool's tasks the panel lists. The Tasks view has all of them. */
 const RECENT = 3;
 
-type Offers = {
+type Install = {
   /** `null`: not offered, for `refused`'s reason. */
-  install: Offer | null;
+  offer: Offer | null;
   refused: Refusal | null;
+};
+
+type Offers = {
+  /**
+   * The install methods the core offers here, as places in the tool's `recipes`, the recommended
+   * one first. `null`: the core does not say, and the method is the first recipe for the platform.
+   */
+  methods: number[] | null;
+  /** The install by each of `methods`, in their order. With fewer than two, the recommended one alone. */
+  installs: Install[];
   /** By the installation's place in the report. `migrate`: replace it by the catalog's own installation. */
   instances: { update: Offer | null; uninstall: Offer | null; migrate: Offer | null }[];
 };
 
+function installOf(request: Request, planned: Planned): Install {
+  return { offer: planned.plan ? { request, plan: planned.plan, lines: planned.lines } : null, refused: planned.refusal ?? null };
+}
+
 /** What Toolup offers to do with the tool, as the core plans it. */
 async function offersFor(scanned: Scan, id: string, found: ToolReport | null): Promise<Offers> {
   const report = scanned.report;
-  const install = await plan(report, { action: "install", tool: id });
+  const request: Request = { action: "install", tool: id };
+  const install = await plan(report, request);
+  const methods = install.methods ?? null;
+  // Each method the user can pick has its plan, so the Install button asks by the checked one.
+  const installs =
+    methods && methods.length > 1
+      ? await Promise.all(
+          methods.map(async (recipe) => {
+            const picked: Request = { ...request, recipe };
+            return installOf(picked, await plan(report, picked));
+          }),
+        )
+      : [installOf(request, install)];
   const instances = await Promise.all(
     (found?.instances ?? []).map(async (instance, index) => ({
       update: updatable(instance) ? await offer(report, { action: "update", tool: id, instance: index }) : null,
@@ -40,11 +68,7 @@ async function offersFor(scanned: Scan, id: string, found: ToolReport | null): P
         install.plan && instance.standing !== "recommended" ? await offer(report, { action: "migrate", tool: id, instance: index }) : null,
     })),
   );
-  return {
-    install: install.plan ? { request: { action: "install", tool: id }, plan: install.plan, lines: install.lines } : null,
-    refused: install.refusal ?? null,
-    instances,
-  };
+  return { methods, installs, instances };
 }
 
 export function Detail(props: {
@@ -72,9 +96,34 @@ export function Detail(props: {
   );
   // The offers belong to the report they were planned from.
   const current = () => (offers.loading() ? undefined : offers());
-  const recipe = (): Recipe | undefined =>
-    props.entry?.recipes.find((recipe) => recipe.platforms.includes(props.scanned.report.platform));
-  const refused = () => refusedText(current()?.refused, props.scanned);
+  // The method the user checked, by its place in `methods`, with the offers it was checked among.
+  // Other offers (another tool, a new report) start from the recommended method.
+  const checked = signal<{ among: Offers; at: number } | null>(null);
+  const at = () => {
+    const choice = checked();
+    return choice && choice.among === current() ? choice.at : 0;
+  };
+  const methods = () => current()?.methods ?? null;
+  // The methods to pick from: two or more, and a plain install on offer. A switch goes by the recommended one.
+  const choices = () => {
+    const offered = methods();
+    return offered && offered.length > 1 && !switches() ? offered : null;
+  };
+  const install = () => current()?.installs[at()];
+  // The checked method's recipe. Until the core says which methods it offers, the first recipe for the platform.
+  const recipe = (): Recipe | undefined => {
+    const offered = methods();
+    if (offered) return offered.length > 0 ? props.entry?.recipes[offered[at()]] : undefined;
+    return props.entry?.recipes.find((recipe) => recipe.platforms.includes(props.scanned.report.platform));
+  };
+  // A method's name among the choices: its source, and whether it is the recommended one.
+  const methodName = (index: number, place: number) => {
+    const source = sourceName({ source: (props.entry?.recipes[index]?.method.source ?? "unknown") as Source });
+    return place === 0 ? t("detail.method_recommended", { source }) : source;
+  };
+  // What `vp env` calls the tool, as the catalog's Vite+ method names it: `node` or `pnpm`.
+  const component = () => props.entry?.recipes.find((recipe) => recipe.method.source === "vite-plus")?.method.component ?? id();
+  const refused = () => refusedText(install()?.refused, props.scanned);
   const where = (instance: Instance) => {
     if (instance.active) return t("detail.active");
     return instance.path && instance.on_path !== false ? t("detail.shadowed") : t("detail.not_on_path");
@@ -183,6 +232,10 @@ export function Detail(props: {
           >
             {instance.path ? short(instance.path, props.scanned.report.home) : (instance.package ?? "")}
           </Text>
+          {/* Vite+ downloads a version again on the next run, so Toolup does not uninstall one: the ways out are Vite+'s. */}
+          {instance.source === "vite-plus" ? (
+            <Text class="text-muted-foreground">{t("detail.vite_plus", { tool: name(), component: component() })}</Text>
+          ) : null}
           {current()?.instances[index]?.update && (
             <View style={{ flexDirection: "row", paddingTop: terminal ? 0 : 4 }}>
               {act("update", t("detail.update", { version: instance.latest ?? "" }), current()?.instances[index]?.update, `update-${index}`, true)}
@@ -209,10 +262,30 @@ export function Detail(props: {
       ))}
 
       <View class="border-border" style={{ ...part, gap: terminal ? 8 : 10 }}>
-        <RecipeNote recipe={recipe()} file={props.entry ? catalogFile(props.entry.id) : null} />
-        {current()?.install && !switches() && (
+        {choices() && (
+          <View style={{ gap: terminal ? 0 : 4 }}>
+            <Text class="text-muted-foreground">{t("detail.method")}</Text>
+            <RadioGroup axis="vertical" accessibilityLabel={t("detail.method")} style={{ gap: terminal ? 0 : 6 }} testID="methods">
+              {choices()!.map((index, place) => (
+                <Radio
+                  checked={at() === place}
+                  onChange={() => checked.set({ among: current()!, at: place })}
+                  class="flex-row items-center"
+                  style={{ gap: terminal ? 0 : 8 }}
+                  testID={`method-${place}`}
+                >
+                  {/* A terminal draws its own mark. */}
+                  {terminal ? null : dot(at() === place)}
+                  <Text class="text-foreground">{methodName(index, place)}</Text>
+                </Radio>
+              ))}
+            </RadioGroup>
+          </View>
+        )}
+        <RecipeNote recipe={recipe()} file={props.entry ? catalogFile(props.entry.id) : null} picked={choices() !== null} />
+        {install()?.offer && !switches() && (
           <View style={{ flexDirection: "row" }}>
-            {act("install", props.tool ? t("detail.install_recommended") : t("detail.install"), current()?.install, "install", !props.tool)}
+            {act("install", props.tool ? t("detail.install_recommended") : t("detail.install"), install()?.offer, "install", !props.tool)}
           </View>
         )}
         {refused() ? <Text class="text-foreground">{refused()}</Text> : null}
@@ -249,11 +322,15 @@ function refusedText(refusal: Refusal | null | undefined, scanned: Scan): string
   if (refusal?.reason === "in-the-way") {
     return t("detail.in_the_way", { path: short(refusal.path, scanned.report.home) });
   }
+  if (refusal?.reason === "not-offered") return t("detail.not_offered");
   return "";
 }
 
-/** `file`: the tool's file in the catalog's source, where the recipe comes from. */
-function RecipeNote(props: { recipe: Recipe | undefined; file: string | null }) {
+/**
+ * `file`: the tool's file in the catalog's source, where the recipe comes from. `picked`: the user
+ * picks the method above, whose radio names it, so the note gives the reason alone.
+ */
+function RecipeNote(props: { recipe: Recipe | undefined; file: string | null; picked: boolean }) {
   const source = () => props.recipe?.method.source;
   const reason = () => (props.recipe ? local(props.recipe.reason) : "");
   const docs = () => props.recipe?.docs ?? "";
@@ -283,7 +360,7 @@ function RecipeNote(props: { recipe: Recipe | undefined; file: string | null }) 
         </>
       ) : (
         <>
-          <Text class="text-foreground">{t("detail.recipe", { source: t(`source.${source() as Source}`) })}</Text>
+          {props.picked ? null : <Text class="text-foreground">{t("detail.recipe", { source: t(`source.${source() as Source}`) })}</Text>}
           <Text class="text-muted-foreground">{reason()}</Text>
         </>
       )}
