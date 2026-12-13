@@ -1,6 +1,6 @@
 # RFC 0002: Releasing Toolup, starting with 0.1.0
 
-- Status: in use since 0.1.0. 0.1.0 (2026-12-11), 0.2.0 and 0.3.0 (both 2026-12-12) shipped the windowed app only, 0.3.0 with self-update; 0.4.0 (2026-12-12) added the terminal app for macOS and Linux and the Homebrew tap; 0.5.0 (2026-12-13) adds the terminal app for Windows x86_64; the rest is a draft for 0.6.0
+- Status: in use since 0.1.0. 0.1.0 (2026-12-11), 0.2.0 and 0.3.0 (both 2026-12-12) shipped the windowed app only, 0.3.0 with self-update; 0.4.0 (2026-12-12) added the terminal app for macOS and Linux and the Homebrew tap; 0.5.0 (2026-12-13) added the terminal app for Windows x86_64; the rest is a draft for 0.6.0
 - Date: 2026-12-11
 - Related: [product-design.md](../product-design.md) sections 8.8 (how the TUI ships) and 8.9, decision D16, and the open items in section 11 on the repository's location and a Windows code signing certificate; section 2 of [prototypes/README.md](../prototypes/README.md) (TUI packaging); [RFC 0001](0001-catalog-publish-to-npm.md) (publishing the catalog)
 
@@ -54,7 +54,7 @@ Facts that bear on releasing, all checked on 2026-12-11:
 
 - The Windows program and installer are unsigned. When a user downloads one in a browser and runs it, SmartScreen blocks it until the user clicks "More info" and then "Run anyway". The rehearsal will show whether SmartScreen also blocks files that the install script or Scoop downloads.
 - The Linux windowed app needs GTK 4.14 or later: Ubuntu 24.04 and later, Debian 13, and Fedora 40 and later work; Ubuntu 22.04 (GTK 4.6) and Debian 12 (GTK 4.8) do not, and users there can only use the terminal app. I found nothing on whether NSH's AppImage bundles GTK; the first packaging run will show.
-- Only CI has seen the terminal app in a Windows console. On 2026-12-12 `package-tui.yml` started it in a console of its own on the `windows-2025` image and read that console's screen ([run 48995699059](https://github.com/fengmk2/toolup/actions/runs/48995699059)): the title, the row of tabs and the empty tool list while the first scan ran, with the box-drawing characters intact. Ctrl+C, put into the console's input, ended it with exit code 0. Nobody has used it in Windows Terminal or over SSH, and nothing has run on Windows arm64.
+- Only CI has seen the terminal app in a Windows console. On 2026-12-12 `package-tui.yml` started it in a console of its own on the `windows-2025` image and read that console's screen ([run 48995699059](https://github.com/fengmk2/toolup/actions/runs/48995699059)): the title, the row of tabs and the empty tool list while the first scan ran, with the box-drawing characters intact. Ctrl+C, put into the console's input, ended it with exit code 0. The 0.5.0 Release run checked the released package the same way on 2026-12-13 ([run 49097388216](https://github.com/fengmk2/toolup/actions/runs/49097388216)). Nobody has used it in Windows Terminal or over SSH, and nothing has run on Windows arm64.
 - The macOS terminal app's x86_64 package builds on the `macos-15-intel` runner. GitHub says it is the last x86_64 macOS runner and retires with the macOS 15 image in fall 2027; after that, the build has to cross-compile.
 
 ## Scope of 0.6.0

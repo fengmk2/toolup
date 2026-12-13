@@ -183,6 +183,15 @@ installed it through Homebrew on all four runners and committed `Formula/toolup.
 so `brew tap fengmk2/toolup https://github.com/fengmk2/toolup`, `brew trust fengmk2/toolup` and `brew install toolup`
 (or `--cask`) install 0.4.0. Homebrew 7 refused the tap's formula until `brew trust`.
 
+Toolup 0.5.0 came out on 2026-12-13. It installs Node.js, pnpm, npm, Yarn and Bun through Vite+, switches the
+language and the appearance in the settings, and adds the terminal app for Windows x86_64,
+`toolup-tui-0.5.0-windows-x86_64.zip`. The Release workflow started each terminal package once, the Windows one in a
+console of its own, and drafted 15 files. After publishing installed 0.5.0 through Homebrew on all four runners and
+committed the tap's files to `main`. The catalog went to npm the same day as `toolup-catalog` 2026.1213.1150, with
+`npm.toml`, `yarn.toml` and `bun.toml`, and npmmirror copied it during the run. 0.4.0 lists npm and Yarn as needing a
+newer Toolup, since it does not know the source `vite-plus`. It leaves Bun out, and since the files of Node.js and
+pnpm now have format 2, it keeps the ones built into it.
+
 0.4.0-rc.3, a prerelease on 2026-12-12, is the first release with the terminal app: `toolup-tui-<version>-<system>-<arch>.tar.gz`
 for macOS (aarch64, x86_64) and Linux (x86_64, aarch64, linked against glibc 2.17). Publishing it started the new
 After publishing workflow, which wrote the Homebrew formula and cask, installed both through Homebrew on macOS and
