@@ -1,7 +1,7 @@
 # Catalog
 
 The tools Toolup knows, one TOML file per tool in `tools/`. Each file names the tool and gives its install methods
-(recipes) for each platform: one for most tools, two for Node.js and pnpm. `crates/toolup-core` builds these files into the app and checks them: `cargo test -p toolup-core`
+(recipes) for each platform: one for most tools, two for Node.js, pnpm and Bun. `crates/toolup-core` builds these files into the app and checks them: `cargo test -p toolup-core`
 fails when a file breaks a rule below.
 
 Beside `tools/`: `catalog.toml` names the npm package the apps take a newer catalog from, and says whether the
@@ -65,7 +65,7 @@ after = "version = '"         # optional: the version is the first one after thi
 A tool has at least one `[[recipe]]` for each of `macos`, `linux` and `windows`. One recipe can cover several platforms.
 Several recipes for one platform need `format = 2`. The first is the recommended method, and the app offers the others
 for the user to pick from when it installs the tool. Give a second method only when the tool's documentation names
-two that fit the rules and neither suits every user, as for Node.js and pnpm through Vite+ or another method
+two that fit the rules and neither suits every user, as for Node.js, pnpm and Bun through Vite+ or another method
 (decision D18 in [product-design.md](../product-design.md)).
 
 ```toml
@@ -87,7 +87,7 @@ zh = "..."
 
 `takes_over = true` makes the recipe the only method once a tool in `requires` is installed, from any source. An
 installation by one of the other methods then counts as from another source, and the app offers the switch. Such a
-recipe comes first among the recipes for its platforms. Node.js and pnpm through Vite+ take over once Vite+ is
+recipe comes first among the recipes for its platforms. Node.js, pnpm and Bun through Vite+ take over once Vite+ is
 installed. Under `VP_ENV_FORBIDDEN=1`, where `vp env` installs nothing, the app leaves out the `vite-plus` recipes.
 The app also leaves out a withdrawn, unsupported or unavailable recipe while the platform has another method.
 
@@ -107,7 +107,7 @@ The other fields depend on `source`:
 | `scoop` | `package`, optional `bucket` |
 | `cargo` | `package`, optional `locked = true` |
 | `unsupported` | None. The tool runs on these platforms, but Toolup has no install method there that fits the rules. The app lists the tool among the tools to install as not supported yet, and `docs` points to the official instructions. |
-| `vite-plus` | `component`: `node` or `pnpm`. `requires` names `vite-plus`. Toolup 0.4.0 does not know this source. |
+| `vite-plus` | `component`: `node`, `npm`, `pnpm`, `yarn` or `bun`. `requires` names `vite-plus`. An app that does not know the component marks the recipe as needing a newer app. Toolup 0.4.0 does not know this source. |
 | `unavailable` | None. The tool does not run on these platforms, such as Homebrew on Windows. The app leaves it out of the tools to install. `docs` points to the official instructions. Toolup 0.2.0 and earlier do not know this source, and list the tool as needing a newer Toolup. |
 
 A package manager's recipe has no commands of its own. Toolup runs the package manager's:
@@ -118,13 +118,14 @@ A package manager's recipe has no commands of its own. Toolup runs the package m
 | `npm` | `npm install -g <package>` | `npm install -g <package>@latest` | `npm uninstall -g <package>` |
 | `cargo` | `cargo install <package>` | `cargo install <package>` | `cargo uninstall <package>` |
 | `uv` | `uv tool install <package>` | `uv tool upgrade <package>` | `uv tool uninstall <package>` |
-| `vite-plus` | `vp env on <component>`, then `vp env install lts` (`pnpm` for pnpm) | `vp env install lts` (`pnpm`) | None: Vite+ keeps it |
+| `vite-plus` | `vp env on <component>`, then `vp env install lts` (the component for a package manager: `vp env install pnpm`). For npm, then `vp env default npm@latest` | `vp env install lts` (`vp env install pnpm`) | None: Vite+ keeps it |
 
 Without Vite+, the install of a `vite-plus` recipe installs Vite+ first by its own recipe, and runs the `vp` that
-recipe puts in place. Toolup never runs a Vite+ shim (`node`, `npm`, `pnpm`) to learn a version, because a shim
-downloads the version it runs first when it is missing. It asks `vp env list --json` and `vp env current --json`
-from the home directory instead. A version the user set as Vite+'s default (`vp env default 24.24.0`) is held: the
-update check skips it.
+recipe puts in place. Without a default, Vite+'s `npm` runs the npm that comes with its Node.js, so the install of npm
+sets the default `latest`. Toolup never runs a Vite+ shim (`node`, `npm`, `pnpm`) to learn a version, because a shim
+downloads the version it runs first when it is missing. It asks `vp env list --json` and `vp env current --json` from
+the home directory instead. A version the user set as Vite+'s default (`vp env default 24.24.0`) is held: the update
+check skips it.
 
 `cargo install` takes `--locked` when the recipe says `locked = true`. An update or an uninstall of an npm package
 adds `--prefix` with the prefix the package sits in: the npm on PATH may belong to another Node.js. Toolup offers no

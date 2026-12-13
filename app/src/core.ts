@@ -16,7 +16,7 @@ export type Source =
   | "npm"
   | "cargo"
   | "uv"
-  /** Vite+ keeps this Node.js or pnpm, through `vp env`. */
+  /** Vite+ keeps this Node.js or package manager, through `vp env`. */
   | "vite-plus"
   | "manager"
   | "system"
@@ -48,7 +48,7 @@ export type Recipe = {
    * the tool by hand, and Toolup updates it. A "vite-plus" one names what `vp env` installs in
    * `component`.
    */
-  method: { source: string; package?: string; install?: string[][] | null; component?: "node" | "pnpm" };
+  method: { source: string; package?: string; install?: string[][] | null; component?: "node" | "npm" | "pnpm" | "yarn" | "bun" };
 };
 
 export type Tool = {

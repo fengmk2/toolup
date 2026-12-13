@@ -32,6 +32,10 @@ The app runs on macOS as a window and in a terminal.
   page of a Homebrew `node` offers the switch. Toolup never runs Vite+'s `node`, `npm` or `pnpm` shims to learn a
   version, because a shim downloads its version first when it is missing: it asks `vp env list` and
   `vp env current` from the home directory. An update runs `vp env install`. There is no uninstall.
+- npm and Yarn install through Vite+ alone, and Bun through Vite+ or its own script. npm's install also runs
+  `vp env default npm@latest`: without a default, Vite+'s `npm` runs the npm of its Node.js. The npm that comes with
+  a Node.js and Corepack's shims show with the source Node.js and stay read-only, and the scan does not run a
+  Corepack shim.
 - It installs official binaries itself where the catalog's recipe is `direct`: today ripgrep, fd, bat, jq and the
   GitHub CLI on Linux. The task reads the latest version from the tool's GitHub releases, downloads the release
   file and compares its SHA-256 with the one the release publishes: a file of sums beside the release file, or the

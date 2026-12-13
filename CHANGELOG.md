@@ -16,6 +16,11 @@ version may change what the one before it did. The Release workflow takes a vers
   default is held.
 - The catalog's format 2 allows several install methods for one platform. Toolup 0.4.0 keeps its own files for
   Node.js and pnpm.
+- The catalog adds npm, Yarn and Bun. npm and Yarn install through Vite+, and Bun through Vite+ or its own script.
+  Installing npm also sets Vite+'s npm default to `latest`, since Vite+ otherwise runs the npm of its Node.js.
+- The npm that comes with a Node.js, and Corepack's `yarn` and `pnpm`, show with the source Node.js. Toolup leaves
+  them to that Node.js: removing one through Homebrew would remove Node.js. The scan no longer runs a Corepack
+  shim, which may download a package manager first.
 - Each release carries the terminal app for Windows x86_64, `toolup-tui-<version>-windows-x86_64.zip`. Unzip it
   and run `Toolup\toolup.exe` in a terminal.
 - The update check says when Homebrew does not trust the tap a formula came from, and shows the `brew trust`

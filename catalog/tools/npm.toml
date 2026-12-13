@@ -1,0 +1,27 @@
+# Through Vite+ alone. The npm that comes with a Node.js belongs to that Node.js: Toolup shows it
+# and leaves it to the Node.js.
+format = 1
+id = "npm"
+name = "npm"
+homepage = "https://www.npmjs.com/"
+category = "package-managers"
+bins = ["npm", "npx"]
+
+[description]
+en = "The package manager that comes with Node.js"
+zh = "Node.js 自带的包管理器"
+
+[latest]
+npm = "npm"
+
+# Without a default, Vite+'s `npm` runs the npm of its Node.js: the install sets `npm@latest`.
+[[recipe]]
+platforms = ["macos", "linux", "windows"]
+source = "vite-plus"
+component = "npm"
+requires = ["vite-plus", "node"]
+docs = "https://viteplus.dev/guide/env"
+
+[recipe.reason]
+en = "Each Node.js comes with an npm. Vite+ installs the newest npm without administrator rights, and runs the version a project asks for."
+zh = "每个 Node.js 都自带 npm。Vite+ 不需要管理员权限就能装上最新的 npm，并运行项目要求的版本。"

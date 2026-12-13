@@ -35,30 +35,37 @@ install scripts yourself. It is built with [NSH](https://github.com/longbridge/n
 
 ## Supported tools
 
-The catalog has 16 tools. Each row names the install method Toolup uses on each platform.
+The catalog has 19 tools. Each row names the install method Toolup uses on each platform. Where a row names two,
+the first is the recommended one, and the app asks which one to use ³.
 
-| Tool        | macOS          | Linux          | Windows        |
-| ----------- | -------------- | -------------- | -------------- |
-| bacon       | cargo          | cargo          | cargo          |
-| bat         | Homebrew       | release binary | WinGet         |
-| Claude Code | install script | install script | install script |
-| fd          | Homebrew       | release binary | WinGet         |
-| Gemini CLI  | npm            | npm            | npm            |
-| GitHub CLI  | Homebrew       | release binary | WinGet         |
-| Git         | Homebrew       | not managed ¹  | WinGet         |
-| Homebrew    | update only ²  | update only ²  | not managed ¹  |
-| jq          | Homebrew       | release binary | WinGet         |
-| Node.js     | not managed ¹  | not managed ¹  | not managed ¹  |
-| pnpm        | install script | install script | install script |
-| pre-commit  | uv             | uv             | uv             |
-| ripgrep     | Homebrew       | release binary | WinGet         |
-| rustup      | install script | install script | not managed ¹  |
-| uv          | install script | install script | install script |
-| Vite+       | install script | install script | install script |
+| Tool        | macOS                   | Linux                   | Windows                 |
+| ----------- | ----------------------- | ----------------------- | ----------------------- |
+| bacon       | cargo                   | cargo                   | cargo                   |
+| bat         | Homebrew                | release binary          | WinGet                  |
+| Bun         | Vite+ or install script | Vite+ or install script | Vite+ or install script |
+| Claude Code | install script          | install script          | install script          |
+| fd          | Homebrew                | release binary          | WinGet                  |
+| Gemini CLI  | npm                     | npm                     | npm                     |
+| GitHub CLI  | Homebrew                | release binary          | WinGet                  |
+| Git         | Homebrew                | not managed ¹           | WinGet                  |
+| Homebrew    | update only ²           | update only ²           | not managed ¹           |
+| jq          | Homebrew                | release binary          | WinGet                  |
+| Node.js     | Vite+ or Homebrew       | Vite+ or Homebrew       | Vite+                   |
+| npm         | Vite+                   | Vite+                   | Vite+                   |
+| pnpm        | Vite+ or install script | Vite+ or install script | Vite+ or install script |
+| pre-commit  | uv                      | uv                      | uv                      |
+| ripgrep     | Homebrew                | release binary          | WinGet                  |
+| rustup      | install script          | install script          | not managed ¹           |
+| uv          | install script          | install script          | install script          |
+| Vite+       | install script          | install script          | install script          |
+| Yarn        | Vite+                   | Vite+                   | Vite+                   |
 
 ¹ The scan finds the tool, and the app points to the official instructions.
 ² You install Homebrew with the command on brew.sh, which asks for an administrator password. Toolup checks for
   Homebrew's releases and updates it with `brew update`.
+³ Vite+ (`vp env`) installs Node.js and the package managers, and Toolup installs Vite+ first when it is missing.
+  With Vite+ on the machine, Vite+ is the only method. The npm that comes with a Node.js, and Corepack's `yarn`
+  and `pnpm`, stay with that Node.js: Toolup shows them and leaves them alone.
 
 A Homebrew recipe needs Homebrew: on a Mac without it, the app asks you to install Homebrew from brew.sh first.
 On Windows, Toolup asks WinGet for the installer that installs for the current user, so an install needs no

@@ -121,7 +121,7 @@ export function Detail(props: {
     const source = sourceName({ source: (props.entry?.recipes[index]?.method.source ?? "unknown") as Source });
     return place === 0 ? t("detail.method_recommended", { source }) : source;
   };
-  // What `vp env` calls the tool, as the catalog's Vite+ method names it: `node` or `pnpm`.
+  // What `vp env` calls the tool, as the catalog's Vite+ method names it: `node`, `pnpm`, `bun`.
   const component = () => props.entry?.recipes.find((recipe) => recipe.method.source === "vite-plus")?.method.component ?? id();
   const refused = () => refusedText(install()?.refused, props.scanned);
   const where = (instance: Instance) => {
@@ -235,6 +235,10 @@ export function Detail(props: {
           {/* Vite+ downloads a version again on the next run, so Toolup does not uninstall one: the ways out are Vite+'s. */}
           {instance.source === "vite-plus" ? (
             <Text class="text-muted-foreground">{t("detail.vite_plus", { tool: name(), component: component() })}</Text>
+          ) : null}
+          {/* npm and Corepack's shims come with a Node.js: removing one would take Node.js along. */}
+          {instance.source === "manager" && instance.manager === "Node.js" ? (
+            <Text class="text-muted-foreground">{t("detail.with_node", { tool: name() })}</Text>
           ) : null}
           {current()?.instances[index]?.update && (
             <View style={{ flexDirection: "row", paddingTop: terminal ? 0 : 4 }}>

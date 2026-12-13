@@ -877,6 +877,44 @@ test("a tool with two install methods lets the user pick one, the recommended on
   expect(started).toEqual([{ action: "install", tool: "node", recipe: 1 }]);
 });
 
+test("an npm that came with Node.js says so, and Toolup leaves it to that Node.js", async () => {
+  const npmTool: Tool = {
+    id: "npm",
+    name: "npm",
+    description: text("The package manager that comes with Node.js", "Node.js 自带的包管理器"),
+    homepage: "https://www.npmjs.com/",
+    category: "package-managers",
+    bins: ["npm", "npx"],
+    recipes: [
+      {
+        platforms: ["macos", "linux", "windows"],
+        reason: text("Vite+ installs the newest npm.", "Vite+ 装上最新的 npm。"),
+        docs: "https://viteplus.dev/guide/env",
+        requires: ["vite-plus", "node"],
+        method: { source: "vite-plus", component: "npm" },
+      },
+    ],
+  };
+  // Homebrew's node links its npm into Homebrew's bin.
+  const withNode = {
+    ...instance,
+    source: "manager" as const,
+    manager: "Node.js",
+    version: "11.21.3",
+    bin: "npm",
+    path: "/opt/homebrew/bin/npm",
+    real_path: "/opt/homebrew/lib/node_modules/npm/bin/npm-cli.js",
+    standing: "read-only" as const,
+  };
+  const tools = [...report.tools, { id: "npm", name: "npm", category: "package-managers", recipe_source: "vite-plus" as const, instances: [withNode] }];
+  const scan = () => JSON.stringify({ ...report, tools, findings: [] });
+  const app = await launch({ catalog: [...withVitePlus, npmTool], scan }).app;
+  await app.press("text:npm");
+  await app.waitUntil(() => app.shows("This npm came with Node.js. It updates and goes away with that Node.js."));
+  expect(standing(app.texts(), "11.21.3")).toBe("Node.js, on PATH, read-only");
+  expect(app.shows("id:uninstall-0")).toBe(false);
+});
+
 test("a Node.js that Vite+ provides says how to use another one, and offers no uninstall", async () => {
   // Vite+ is installed, so its method is the only one. The user set an exact default version in Vite+.
   const vp = "/Users/dev/.local/share/vite-plus/bin/vp";

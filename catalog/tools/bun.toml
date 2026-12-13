@@ -1,0 +1,54 @@
+# Format 2: each platform has two methods. Toolup 0.4.0 reads format 1 only, and does not list Bun.
+format = 2
+id = "bun"
+name = "Bun"
+homepage = "https://bun.com/"
+category = "runtimes"
+bins = ["bun", "bunx"]
+
+[description]
+en = "JavaScript runtime, package manager, bundler and test runner"
+zh = "JavaScript 运行时、包管理器、打包器和测试运行器"
+
+[latest]
+npm = "bun"
+
+# With Vite+ installed, this is the only method.
+[[recipe]]
+platforms = ["macos", "linux", "windows"]
+source = "vite-plus"
+component = "bun"
+requires = ["vite-plus"]
+takes_over = true
+docs = "https://viteplus.dev/guide/env"
+
+[recipe.reason]
+en = "Vite+ installs Bun without administrator rights, keeps it on the newest release, and runs the version a project asks for."
+zh = "Vite+ 不需要管理员权限就能安装 Bun，让它保持在最新版本，并运行项目要求的版本。"
+
+# On Linux the script needs `unzip`.
+[[recipe]]
+platforms = ["macos", "linux"]
+source = "script"
+docs = "https://bun.com/docs/installation"
+install = [["sh", "-c", "curl -fsSL https://bun.com/install | bash"]]
+update = [["bun", "upgrade"]]
+remove = ["~/.bun/bin"]
+bin_dirs = ["~/.bun/bin"]
+
+[recipe.reason]
+en = "The install script is the first method in Bun's documentation. It needs no administrator rights, and Bun updates itself."
+zh = "安装脚本是 Bun 文档列出的第一种方式，不需要管理员权限，Bun 自己能更新。"
+
+[[recipe]]
+platforms = ["windows"]
+source = "script"
+docs = "https://bun.com/docs/installation"
+install = [["powershell", "-NoProfile", "-Command", "irm https://bun.sh/install.ps1 | iex"]]
+update = [["bun", "upgrade"]]
+remove = ['%USERPROFILE%\.bun\bin']
+bin_dirs = ['%USERPROFILE%\.bun\bin']
+
+[recipe.reason]
+en = "The install script is the first method in Bun's documentation. It needs no administrator rights, and Bun updates itself."
+zh = "安装脚本是 Bun 文档列出的第一种方式，不需要管理员权限，Bun 自己能更新。"

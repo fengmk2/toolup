@@ -98,7 +98,7 @@ Windows 是 UniGetUI 最成熟的平台。我们在 Windows 上的卖点仍是�
 |---|---|---|
 | 工具（Tool） | 用户认知里的一个命令行工具 | ripgrep，可执行文件 `rg` |
 | 渠道（Source） | 安装途径。配方使用其中一种，本机已有的实例也归属到其中一种 | 官方脚本、官方二进制直装、Homebrew、WinGet、Scoop、npm 全局、cargo、uv tool、Vite+、未知 |
-| 安装配方（Recipe） | 目录为某个工具在某个平台登记的装法，一般只有一种（Node.js 和 pnpm 有两种，见 D18）：安装、更新、卸载、版本探测四组命令，加上选用理由和官方文档链接 | uv 在 macOS 和 Linux 用 astral.sh 的官方脚本安装，用 `uv self update` 更新 |
+| 安装配方（Recipe） | 目录为某个工具在某个平台登记的装法，一般只有一种（Node.js、pnpm 和 Bun 有两种，见 D18）：安装、更新、卸载、版本探测四组命令，加上选用理由和官方文档链接 | uv 在 macOS 和 Linux 用 astral.sh 的官方脚本安装，用 `uv self update` 更新 |
 | 目录（Catalog） | 我们维护的工具数据：名称、分类、可执行文件，以及三个平台各自的安装配方 | 每个工具一个数据文件。应用内置一份，新版本作为 npm 包独立下发（7.5 节） |
 | 安装实例（Installation） | 某个工具通过某个渠道装在某个路径的某个版本 | `rg` 16.0.0，Homebrew，`/opt/homebrew/bin/rg` |
 | 任务（Task） | 一次安装、更新或卸载，带状态、命令和日志 | "更新 pnpm 到 10.x" |
@@ -115,7 +115,7 @@ Windows 是 UniGetUI 最成熟的平台。我们在 Windows 上的卖点仍是�
 
 按第 2 条，直装（7.4 节）在 Linux 上经常胜出：它不需要管理员权限，也没有前置依赖。
 
-Node.js 和 pnpm 是例外（D18）：各登记两种装法，排第一的 Vite+ 是推荐方式。本机没有 Vite+ 时，安装确认框让用户二选一，默认选 Vite+。本机装了 Vite+ 时只提供 Vite+，别的渠道装的实例算非推荐渠道。
+Node.js、pnpm 和 Bun 是例外（D18）：各登记两种装法，排第一的 Vite+ 是推荐方式。本机没有 Vite+ 时，安装确认框让用户二选一，默认选 Vite+。本机装了 Vite+ 时只提供 Vite+，别的渠道装的实例算非推荐渠道。
 
 配方可以声明前置工具，例如走 npm 渠道的工具需要 Node.js。安装时，核心把缺少的前置工具按它自己的配方排在任务队列前面，并在确认框里一并列出。
 
@@ -323,7 +323,7 @@ Homebrew、Scoop、npm、cargo、uv 报告的顶层包即使不在目录里也�
 **包含：**
 
 - 平台：macOS、Linux、Windows（Windows 10 1809 及以上，x64；ARM64 要先确认 NSH 的支持情况）。
-- 渠道（配方使用，也用于识别已有实例）：官方脚本、官方二进制直装、Homebrew（macOS、Linux）、WinGet 和 Scoop（Windows）、npm 全局、cargo、uv tool，以及只装 Node.js 和 pnpm 的 Vite+（`vp env`，D18）。
+- 渠道（配方使用，也用于识别已有实例）：官方脚本、官方二进制直装、Homebrew（macOS、Linux）、WinGet 和 Scoop（Windows）、npm 全局、cargo、uv tool，以及只装 Node.js 和包管理器（npm、pnpm、Yarn、Bun）的 Vite+（`vp env`，D18）。
 - 目录：60 到 100 个精选工具，覆盖 8.3 的九个分类。每个工具在三个平台各有一条配方，或标为"暂不支持安装"。目录作为 npm 包独立下发（7.5 节）。
 - 功能：已安装（8.1）、更新（8.2，手动检查）、发现与安装（8.3）、卸载（8.4）、改用推荐方式（7.3）、任务与日志（8.5）、诊断的前两项（8.6）、设置（8.7，含代理和渠道镜像预设）。
 - 形态：三个平台的桌面 GUI 和终端 TUI，两者都是硬范围。
@@ -331,14 +331,14 @@ Homebrew、Scoop、npm、cargo、uv 报告的顶层包即使不在目录里也�
 
 **不包含：**
 
-- 让用户挑选安装方式。Node.js 和 pnpm 除外（D18）。
+- 让用户挑选安装方式。Node.js、pnpm 和 Bun 除外（D18）。
 - 批量迁移，以及版本管理器管着的语言运行时的迁移。
 - 直装走镜像地址。
 - 多数操作需要管理员权限的渠道：Chocolatey、apt、dnf。
 - 直装工具的多版本并存、指定版本安装和版本回退。
 - WSL 内的工具。用户可以在 WSL 里运行 Linux 版来管理它们。
 - GUI 应用（cask、IDE、Docker Desktop，以及 WinGet 里目录之外的程序）。
-- 语言运行时的多版本切换。v1 只展示 fnm、mise、rustup、vp 管着哪些版本，切换仍由它们负责。Vite+ 装的 Node.js 和 pnpm 由 Toolup 安装和更新（D18），切换版本仍用 `vp env`。
+- 语言运行时的多版本切换。v1 只展示 fnm、mise、rustup、vp 管着哪些版本，切换仍由它们负责。Vite+ 装的 Node.js 和包管理器由 Toolup 安装和更新（D18），切换版本仍用 `vp env`。
 - 清单导入导出、团队基线。
 - 命令行模式和 MCP 接口。
 - 后台检查和托盘提醒。
@@ -366,7 +366,7 @@ Homebrew、Scoop、npm、cargo、uv 报告的顶层包即使不在目录里也�
 | D2 | 首发平台 | macOS、Linux、Windows |
 | D3 | v1 形态 | GUI + TUI，TUI 是硬范围 |
 | D5 | 运行时多版本 | v1 只展示 fnm、mise、rustup、vp 管着哪些版本，不切换 |
-| D6 | 安装方式由谁决定 | 我们为每个工具在每个平台选定一种官方方式，用户不选。Node.js 和 pnpm 例外，见 D18 |
+| D6 | 安装方式由谁决定 | 我们为每个工具在每个平台选定一种官方方式，用户不选。Node.js、pnpm 和 Bun 例外，见 D18 |
 | D8 | 国内网络 | v1 支持代理和渠道镜像预设；直装只走官方地址 |
 | D10 | 本机已有实例的渠道和配方不一致时 | 通过原渠道管理，标记"非推荐渠道"；v1 提供一键改用推荐方式（7.3 节） |
 | D12 | Linux 上没有官方脚本的工具用什么渠道 | v1 做官方二进制直装（7.4 节） |
@@ -375,14 +375,14 @@ Homebrew、Scoop、npm、cargo、uv 报告的顶层包即使不在目录里也�
 | D15 | 产品名称和命令名 | Toolup，命令名 `toolup` |
 | D16 | Linux 上 TUI 出哪些包 | 每个架构两个：用 zig 对着 glibc 2.17 链接的 glibc 版，和 musl 静态版。两个都在 GitHub 的运行器上构建，安装脚本按系统的 C 库选包（`prototypes/README.md` 第 2 节） |
 | D17 | 镜像预设里每个渠道用哪家镜像 | npm 用 npmmirror（`registry.npmmirror.com`）；Homebrew 用清华 TUNA（`mirrors.tuna.tsinghua.edu.cn/homebrew-bottles`）；crates 用 RsProxy（`rsproxy.cn/index`，索引和下载都走它）；PyPI 用清华 TUNA（`pypi.tuna.tsinghua.edu.cn`，版本检查要用的 `/pypi/<包名>/json` 接口在 2026-12-10 只有它提供，阿里云和中科大返回 404）。2026-12-10 确认 |
-| D18 | Node.js 和 pnpm 怎么装 | 各有两种装法，推荐的是 Vite+（`vp env on`，再 `vp env install`）。第二种：Node.js 在 macOS 和 Linux 上用 Homebrew 的 `node`，pnpm 用它的官方脚本。Windows 上 Node.js 只有 Vite+，因为 WinGet 的 Node.js 安装程序要管理员权限。本机没有 Vite+ 时，安装确认框让用户二选一，默认选 Vite+，选它会先按 Vite+ 自己的配方装 Vite+。本机有 Vite+（任何渠道）时只提供 Vite+，别的渠道装的 Node.js 和 pnpm 标为非推荐渠道，Toolup 能卸载旧实例时提供改用 Vite+。Vite+ 装的由 Toolup 更新，不提供卸载：Vite+ 会在下次运行 `node` 时重新下载。设置了 `VP_ENV_FORBIDDEN=1` 时不提供 Vite+。这是 D6 和第 10 节的例外（RFC 0003，2026-12-13） |
+| D18 | Node.js 和 JavaScript 包管理器怎么装 | 各有两种装法，推荐的是 Vite+（`vp env on`，再 `vp env install`）。第二种：Node.js 在 macOS 和 Linux 上用 Homebrew 的 `node`，pnpm 用它的官方脚本。Windows 上 Node.js 只有 Vite+，因为 WinGet 的 Node.js 安装程序要管理员权限。本机没有 Vite+ 时，安装确认框让用户二选一，默认选 Vite+，选它会先按 Vite+ 自己的配方装 Vite+。本机有 Vite+（任何渠道）时只提供 Vite+，别的渠道装的 Node.js 和 pnpm 标为非推荐渠道，Toolup 能卸载旧实例时提供改用 Vite+。Vite+ 装的由 Toolup 更新，不提供卸载：Vite+ 会在下次运行 `node` 时重新下载。设置了 `VP_ENV_FORBIDDEN=1` 时不提供 Vite+。这是 D6 和第 10 节的例外（RFC 0003，2026-12-13）。npm、Yarn、Bun 同理（2026-12-13）：npm 和 Yarn 只用 Vite+ 装，都要求先有 Node.js；npm 装完还要 `vp env default npm@latest`，否则 Vite+ 的 `npm` 跑的是它那个 Node.js 自带的 npm。Bun 的第二种装法是它的官方脚本。Node.js 自带的 npm 和 Corepack 的 `yarn`、`pnpm` 归那个 Node.js，渠道显示为 Node.js，只读：经 Homebrew 卸载它们等于卸载 Node.js |
 
 **按推荐执行，有异议随时改：**
 
 | 编号 | 问题 | 推荐 | 其他选项 |
 |---|---|---|---|
 | D1 | 产品定位 | 以工具为单位、由我们选定官方装法的管家 | 以新机器搭建和套装为主，对标 Klim |
-| D4 | v1 配方可用的渠道 | 官方脚本、官方二进制直装、Homebrew、WinGet、Scoop、npm 全局、cargo、uv tool；Vite+ 只用于 Node.js 和 pnpm（D18） | 加 Chocolatey、pipx、go install |
+| D4 | v1 配方可用的渠道 | 官方脚本、官方二进制直装、Homebrew、WinGet、Scoop、npm 全局、cargo、uv tool；Vite+ 只用于 Node.js 和包管理器（D18） | 加 Chocolatey、pipx、go install |
 | D7 | 核心实现 | Rust 核心 crate + TSX 界面。TUI 的宿主二进制本来就是 Rust 程序，核心直接链接进去，将来的命令行也复用它 | 全 TSX（用 `process` 模块，起步快，做不了无界面的命令行）；全 Rust |
 | D9 | 进度紧张时先裁什么 | 按顺序：Linux GUI（Linux 先只发 TUI）、诊断页、目录规模降到 60 个 | 都不裁，接受更长周期 |
 | D11 | 需要 sudo 的步骤（主要是首次安装 Homebrew） | v1 展示命令，用户在自己的终端执行，回来点"重新扫描"；交互式任务放 v1.1 | v1 做交互式任务：GUI 用内嵌终端输入密码，TUI 暂时让出终端 |

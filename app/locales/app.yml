@@ -399,6 +399,9 @@ detail:
   vite_plus:
     en: "Vite+ provides this %{tool}. To use another one, run `vp env off %{component}`. Uninstalling Vite+ removes it."
     zh: "这个 %{tool} 由 Vite+ 提供。要改用别的，运行 `vp env off %{component}`；卸载 Vite+ 会一并删除它。"
+  with_node:
+    en: "This %{tool} came with Node.js. It updates and goes away with that Node.js."
+    zh: "这个 %{tool} 随 Node.js 而来，跟着那个 Node.js 更新和卸载。"
   no_recipe:
     en: Toolup has no install method for this tool on this platform yet.
     zh: Toolup 在本平台还没有这个工具的装法。

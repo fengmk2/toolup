@@ -2240,26 +2240,35 @@ fn rules_that_do_not_read_are_reported_and_left_as_they_are() {
 }
 
 /// Vite+ as far as these tests care: `vp env install` downloads, and `vp env list` and
-/// `vp env current` say what it has. `lts` in its directory holds the newest LTS.
+/// `vp env current` say what it has. `lts` in its directory holds the newest LTS, and
+/// `<manager>-default` marks an exact default of a package manager.
 const VP: &str = r#"dir="${0%/bin/*}"
 echo "${0##*/} $*" >> "$dir/calls"
 lts=$(cat "$dir/lts" 2>/dev/null || echo 26.15.0)
+version() { case "$1" in npm) echo 12.2.3 ;; pnpm) echo 12.29.0 ;; yarn) echo 4.19.0 ;; bun) echo 1.4.5 ;; esac; }
 case "$*" in
-  "env on node"|"env on pnpm")
+  "env on "*)
     echo "Run \`vp env off\` to prefer system tools instead." ;;
   "env install lts")
     echo "$lts" > "$dir/node-installed"
     echo "Installed Node.js v$lts" ;;
-  "env install pnpm")
-    touch "$dir/pnpm-installed"
-    echo "Installed pnpm v12.29.0" ;;
+  "env install npm"|"env install pnpm"|"env install yarn"|"env install bun")
+    touch "$dir/$3-installed"
+    echo "Installed $3 v$(version "$3")" ;;
+  "env default npm@latest")
+    echo "Default npm version set to latest" ;;
   "env list --json")
-    node='[]'; pnpm='[]'
+    node='[]'
     [ -e "$dir/node-installed" ] && node="[{\"version\": \"$(cat "$dir/node-installed")\", \"current\": true, \"default\": false}]"
-    default=false
-    [ -e "$dir/pnpm-default" ] && default=true
-    [ -e "$dir/pnpm-installed" ] && pnpm="[{\"version\": \"12.29.0\", \"current\": false, \"default\": $default}]"
-    echo "{\"node\": $node, \"package_managers\": {\"pnpm\": $pnpm}}" ;;
+    managers=""
+    for pm in npm pnpm yarn bun; do
+      default=false
+      [ -e "$dir/$pm-default" ] && default=true
+      list='[]'
+      [ -e "$dir/$pm-installed" ] && list="[{\"version\": \"$(version $pm)\", \"current\": false, \"default\": $default}]"
+      managers="$managers${managers:+, }\"$pm\": $list"
+    done
+    echo "{\"node\": $node, \"package_managers\": {$managers}}" ;;
   "env current --json")
     installed=false
     [ "$(cat "$dir/node-installed" 2>/dev/null)" = "$lts" ] && installed=true
@@ -2274,7 +2283,7 @@ esac"#;
 fn vite_plus(home: &Path) {
     let data = home.join(".local/share/vite-plus");
     script(&data.join("bin/vp"), VP);
-    for shim in ["node", "npm", "npx", "pnpm"] {
+    for shim in ["node", "npm", "npx", "pnpm", "yarn", "bun", "bunx"] {
         link(&data.join("bin/vp"), &data.join("bin").join(shim));
     }
 }
@@ -2506,4 +2515,173 @@ fn node_and_pnpm_install_through_vite_plus_or_another_method() {
     let forbidden = Fixture { machine, ..fixture };
     let report = forbidden.scan();
     assert_eq!(methods(&forbidden, &report, "node"), [1]);
+}
+
+#[test]
+fn npm_yarn_and_bun_install_through_vite_plus() {
+    let catalog = Catalog::builtin();
+    let methods = |fixture: &Fixture, report: &Report, id: &str| -> Vec<usize> {
+        let tool = catalog.tool(id).unwrap();
+        let offered = toolup_core::tasks::methods(tool, &fixture.machine, report);
+        offered
+            .iter()
+            .filter_map(|recipe| tool.index_of(recipe))
+            .collect()
+    };
+    let install = |id: &str, recipe: Option<usize>| Request {
+        recipe,
+        ..request(Action::Install, id, None)
+    };
+    use SourceKind::{Script, VitePlus};
+
+    // Without Vite+ and without Node.js. npm and Yarn need a Node.js to run, and Vite+ installs
+    // them alone. Bun has its own script beside Vite+.
+    let fixture = fixture(|_, brew| formula(brew, "jq", "1.8.2", &["jq"], true));
+    let report = fixture.scan();
+    assert_eq!(methods(&fixture, &report, "npm"), [0]);
+    assert_eq!(methods(&fixture, &report, "yarn"), [0]);
+    assert_eq!(methods(&fixture, &report, "bun"), [0, 1]);
+    assert_eq!(
+        plan(catalog, &fixture.machine, &report, &install("npm", None)),
+        Err(Refusal::Requires {
+            tools: vec!["node".to_string()]
+        })
+    );
+    let script = plan(catalog, &fixture.machine, &report, &install("bun", Some(1))).unwrap();
+    assert_eq!(
+        (script.source, script.recipe, lines(&script)),
+        (
+            Script,
+            Some(1),
+            vec!["sh -c 'curl -fsSL https://bun.com/install | bash'".to_string()]
+        )
+    );
+    // Through Vite+, the install puts Vite+ in place first and runs the `vp` it put there.
+    let vp = fixture.home.join(".local/share/vite-plus/bin/vp");
+    let through = plan(catalog, &fixture.machine, &report, &install("bun", None)).unwrap();
+    let steps = lines(&through);
+    assert_eq!(through.source, VitePlus);
+    assert_eq!(
+        steps[steps.len() - 2..],
+        [
+            format!("{} env on bun", vp.display()),
+            format!("{} env install bun", vp.display())
+        ]
+    );
+
+    // With Vite+ and a Node.js. npm's install sets npm's default: without one, Vite+'s `npm`
+    // runs the npm that comes with its Node.js.
+    let fixture = self::fixture(|home, brew| {
+        vite_plus(home);
+        formula(brew, "node", "25.2.1", &["node"], true);
+        executable(&home.join(".bun/bin/bun"), "1.4.4");
+    });
+    let data = fixture.home.join(".local/share/vite-plus");
+    let mut machine = fixture.machine.clone();
+    machine.path.insert(0, data.join("bin"));
+    let fixture = Fixture { machine, ..fixture };
+    let report = fixture.scan();
+    assert_eq!(methods(&fixture, &report, "bun"), [0]);
+    let npm = plan(catalog, &fixture.machine, &report, &install("npm", None)).unwrap();
+    assert_eq!(
+        (npm.source, lines(&npm)),
+        (
+            VitePlus,
+            vec![
+                "vp env on npm".to_string(),
+                "vp env install npm".to_string(),
+                "vp env default npm@latest".to_string()
+            ]
+        )
+    );
+    let yarn = plan(catalog, &fixture.machine, &report, &install("yarn", None)).unwrap();
+    assert_eq!(lines(&yarn), ["vp env on yarn", "vp env install yarn"]);
+    // Bun from its script is from another source now: the switch installs through Vite+, checks,
+    // and only then removes the script's directory.
+    let script = instance(&report, "bun", Script);
+    let switch = plan(
+        catalog,
+        &fixture.machine,
+        &report,
+        &request(Action::Migrate, "bun", script),
+    )
+    .unwrap();
+    assert_eq!(
+        lines(&switch)[..3],
+        [
+            "vp env on bun",
+            "vp env install bun",
+            "check the new installation"
+        ]
+    );
+
+    let tasks = Arc::new(Tasks::default());
+    for planned in [npm, yarn, switch] {
+        let id = tasks.start(planned, fixture.machine.clone());
+        let told = follow(&tasks).remove(&id).unwrap();
+        assert_eq!(told.statuses.last(), Some(&Status::Succeeded), "{told:?}");
+    }
+    assert!(!fixture.home.join(".bun/bin").exists());
+
+    // Vite+ keeps them now. An update downloads the newest release, and nothing uninstalls them.
+    let report = fixture.scan();
+    for (id, version) in [("npm", "12.2.3"), ("yarn", "4.19.0"), ("bun", "1.4.5")] {
+        let all = &found(&report, id).instances;
+        assert_eq!(
+            all.iter()
+                .map(|i| (i.source, i.version.as_deref(), i.standing))
+                .collect::<Vec<_>>(),
+            [(VitePlus, Some(version), Standing::Recommended)],
+            "{id}"
+        );
+        let kept = instance(&report, id, VitePlus);
+        let update = plan(
+            catalog,
+            &fixture.machine,
+            &report,
+            &request(Action::Update, id, kept),
+        )
+        .unwrap();
+        assert_eq!(
+            lines(&update),
+            [format!(
+                "{} env install {id}",
+                data.join("bin/vp").display()
+            )]
+        );
+        assert_eq!(
+            plan(
+                catalog,
+                &fixture.machine,
+                &report,
+                &request(Action::Uninstall, id, kept)
+            ),
+            Err(Refusal::KeptByVitePlus)
+        );
+    }
+
+    // They follow the npm registry's newest releases, unless the user set an exact default.
+    let web = Pages(&[
+        (
+            "https://registry.npmjs.org/npm/latest",
+            r#"{"name": "npm", "version": "12.3.0"}"#,
+        ),
+        (
+            "https://registry.npmjs.org/@yarnpkg/cli-dist/latest",
+            r#"{"name": "@yarnpkg/cli-dist", "version": "4.19.0"}"#,
+        ),
+        (
+            "https://registry.npmjs.org/bun/latest",
+            r#"{"name": "bun", "version": "1.4.6"}"#,
+        ),
+    ]);
+    std::fs::write(data.join("bun-default"), "").unwrap();
+    let checked = latest::check(fixture.scan(), catalog, &fixture.machine, &web);
+    let newest = |id: &str| {
+        let kept = &found(&checked, id).instances[0];
+        (kept.held, kept.latest.clone(), kept.outdated)
+    };
+    assert_eq!(newest("npm"), (false, Some("12.3.0".to_string()), true));
+    assert_eq!(newest("yarn"), (false, Some("4.19.0".to_string()), false));
+    assert_eq!(newest("bun"), (true, None, false));
 }

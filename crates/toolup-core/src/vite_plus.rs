@@ -1,6 +1,6 @@
-//! Node.js and pnpm through Vite+: where `vp` is, and what `vp env` says it keeps.
+//! Node.js and package managers through Vite+: where `vp` is, and what `vp env` says it keeps.
 //!
-//! Vite+ puts shims named `node`, `npm`, `pnpm` and others into its `bin` directory. A shim runs
+//! Vite+ puts shims named `node`, `npm`, `pnpm`, `yarn`, `bun` and others into its `bin` directory. A shim runs
 //! the version the directory it runs in asks for, and downloads that version first when it is
 //! missing. So Toolup never runs a shim to learn a version: it asks `vp env`, from the home
 //! directory, where Vite+ uses its global default.
@@ -108,13 +108,36 @@ pub struct Current {
     /// PATH first, as `vp env off node` asks.
     #[serde(default)]
     pub mode: String,
+    /// Where that Node.js's `node` lies, downloaded or not.
+    #[serde(default)]
+    pub bin_path: Option<PathBuf>,
+}
+
+impl Current {
+    /// The version of the npm that comes with this Node.js, once it is downloaded. Vite+'s `npm`
+    /// runs that one while the user has no npm of Vite+'s own.
+    pub fn npm(&self) -> Option<String> {
+        let node = self.bin_path.as_deref().filter(|_| self.installed)?;
+        let dir = node.parent()?;
+        // `bin/node` and `lib/node_modules`, or `node.exe` beside `node_modules` on Windows.
+        let packages = match dir.file_name().is_some_and(|name| name == "bin") {
+            true => dir.parent()?.join("lib/node_modules"),
+            false => dir.join("node_modules"),
+        };
+        let text = std::fs::read_to_string(packages.join("npm/package.json")).ok()?;
+        let manifest: serde_json::Value = serde_json::from_str(&text).ok()?;
+        manifest["version"].as_str().map(str::to_string)
+    }
 }
 
 /// What Vite+ keeps.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct State {
     pub node: Vec<Listed>,
+    pub npm: Vec<Listed>,
     pub pnpm: Vec<Listed>,
+    pub yarn: Vec<Listed>,
+    pub bun: Vec<Listed>,
     pub current: Option<Current>,
 }
 
@@ -122,7 +145,10 @@ impl State {
     pub fn listed(&self, component: Component) -> &[Listed] {
         match component {
             Component::Node => &self.node,
+            Component::Npm => &self.npm,
             Component::Pnpm => &self.pnpm,
+            Component::Yarn => &self.yarn,
+            Component::Bun => &self.bun,
         }
     }
 
@@ -192,12 +218,22 @@ pub fn state(vp: &Path, machine: &Machine) -> Option<State> {
     #[derive(Deserialize, Default)]
     struct Managers {
         #[serde(default)]
+        npm: Vec<Listed>,
+        #[serde(default)]
         pnpm: Vec<Listed>,
+        #[serde(default)]
+        yarn: Vec<Listed>,
+        #[serde(default)]
+        bun: Vec<Listed>,
     }
     let list: List = ask(vp, machine, &["list"]).ok()?;
+    let managers = list.package_managers;
     Some(State {
         node: list.node,
-        pnpm: list.package_managers.pnpm,
+        npm: managers.npm,
+        pnpm: managers.pnpm,
+        yarn: managers.yarn,
+        bun: managers.bun,
         current: current(vp, machine).ok(),
     })
 }

@@ -327,8 +327,10 @@ fn answer(
                         .and_then(|vp| vite_plus::current(&vp, machine))
                         .map(|current| current.version)
                 }
-                // Vite+ downloads the npm registry's `latest` pnpm.
-                Component::Pnpm => upstream(tool.latest.as_ref()?, web),
+                // Vite+ downloads the npm registry's `latest` of a package manager.
+                Component::Npm | Component::Pnpm | Component::Yarn | Component::Bun => {
+                    upstream(tool.latest.as_ref()?, web)
+                }
             })
         }
         SourceKind::Script => {

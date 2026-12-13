@@ -1,6 +1,6 @@
 # RFC 0003: Node.js and pnpm through Vite+, or a second method
 
-- Status: accepted, implemented for 0.5.0
+- Status: accepted, implemented for 0.5.0. Extended to npm, Yarn and Bun on 2026-12-13 (see "Addendum")
 - Date: 2026-12-13
 - Related: [product-design.md](../product-design.md) sections 7.1 (the rules for choosing a method), 7.3 (installations from another source) and 10 (v1 leaves out "letting the user pick an install method"), decision D1; [catalog/README.md](../catalog/README.md) "Recipes" and "Compatibility"; [RFC 0002](0002-release-process.md) "Scope of 0.5.0"
 
@@ -182,8 +182,49 @@ In CI, on macOS, Linux and Windows runners with a temporary home: install Vite+ 
 5. `node.toml` and `pnpm.toml`.
 6. The product design: decision D18, and section 10's exception.
 
+## Addendum: npm, Yarn and Bun (2026-12-13)
+
+The catalog adds three tools on the same pattern. `component` also takes `npm`, `yarn` and `bun`, and an app that
+meets a component it does not know marks the recipe as needing a newer app instead of refusing the file.
+
+| Tool | Methods | Requires |
+| --- | --- | --- |
+| npm | Vite+ | `vite-plus`, `node` |
+| Yarn | Vite+ | `vite-plus`, `node` |
+| Bun | Vite+, then Bun's script (`curl -fsSL https://bun.com/install \| bash`, `irm https://bun.sh/install.ps1 \| iex`) | `vite-plus` |
+
+npm and Yarn need a Node.js to run, and have no second method: each Node.js comes with an npm, and Yarn's
+documentation installs Yarn per project through Corepack, which has no global install. The npm package `yarn` is
+Yarn 1. Their latest versions come from the npm registry: `npm`, `@yarnpkg/cli-dist` and `bun`.
+
+What Vite+ 1.10.0 did in a temporary home, with nothing configured:
+
+- Its install script left Node.js 24.23.0 and pnpm 10.34.9 in `vp env list --json`: the installer used them to
+  install Vite+'s own `vite-plus` package (its installation runtime, and the `packageManager` that
+  `current/package.json` pins). `vp env current --json` named Node.js 26.15.0 as not installed, and the pnpm shim
+  ran 12.29.0, which it downloaded at that run. The scan section above assumed empty lists on a fresh install. With
+  Vite+ alone, Toolup therefore shows Node.js 24.23.0 and pnpm 10.34.9 through Vite+, each with an update. The JSON
+  has nothing that tells these copies from the user's, and Toolup leaves this as it is:
+  [voidzero-dev/vite-plus#3847](https://github.com/voidzero-dev/vite-plus/issues/3847) asks `vp env list` to leave
+  them out or mark them.
+- `vp env install npm` downloaded npm 12.2.3, and the `npm` shim still ran 11.21.3, the npm of Vite+'s Node.js.
+  `vp env default npm@latest` made it run 12.2.3. So npm's install runs `vp env on npm`, `vp env install npm`, then
+  `vp env default npm@latest`. A default that follows releases marks no version `default` in the list, so the
+  installation is not held.
+- `vp env install yarn` and `vp env install bun` downloaded Yarn 4.19.0 and Bun 1.4.5, and their shims ran those
+  without a default.
+- `vp env off npm` removed the `npm` shim from Vite+'s `bin`, and `vp env on npm` put it back.
+- `vp env which <tool>` and `vp env default` print text only.
+
+The scan gives the npm that comes with a Node.js, and Corepack's shims (`yarn`, `pnpm`), the source `manager`
+named `Node.js`. They stay read-only: Homebrew's `node` copies its npm into Homebrew's `lib/node_modules`, and
+Corepack, which Node.js 24 and earlier ship, lies inside the Node.js, so a switch would uninstall Node.js. Version
+managers keep their own name (an nvm Node.js's npm stays nvm's). The scan
+reads that npm's version from its `package.json`, and runs no Corepack shim, which may download a package manager
+first. Vite+'s `npm` with no npm of Vite+'s own runs the npm of Vite+'s Node.js: the scan shows that one the same
+way, once that Node.js is downloaded and the shims run it.
+
 ## Out of scope
 
-- npm, Yarn and Bun through Vite+. Vite+ shims them too; they can follow the same pattern later.
 - Choosing a Node.js version in Toolup. `vp env default` and `vp env pin` do that.
 - Several methods for other tools. The format allows it; each tool needs its own decision.

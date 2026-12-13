@@ -1,5 +1,5 @@
 //! The catalog: one file per tool, with the install methods chosen for each platform. Most tools
-//! have one method per platform. Node.js and pnpm have two: through Vite+, or another.
+//! have one method per platform. Node.js, pnpm and Bun have two: through Vite+, or another.
 //!
 //! `catalog/README.md` documents the file format.
 
@@ -86,10 +86,11 @@ pub enum SourceKind {
     Npm,
     Cargo,
     Uv,
-    /// Vite+ keeps this Node.js or pnpm, through `vp env`.
+    /// Vite+ keeps this Node.js or package manager (npm, pnpm, Yarn, Bun), through `vp env`.
     #[serde(rename = "vite-plus")]
     VitePlus,
-    /// A version manager (fnm, mise, nvm, rustup, Volta, vp) keeps this executable.
+    /// A version manager (fnm, mise, nvm, rustup, Volta, vp) keeps this executable, or it came
+    /// with a Node.js (npm, Corepack's shims): `manager` names which.
     Manager,
     /// Part of the operating system, or installed by its package manager.
     System,
@@ -338,24 +339,47 @@ pub struct VitePlus {
 #[serde(rename_all = "lowercase")]
 pub enum Component {
     Node,
+    Npm,
     Pnpm,
+    Yarn,
+    Bun,
 }
 
 impl Component {
-    /// The name `vp env on` and `vp env off` take.
+    pub const ALL: [Component; 5] = [
+        Component::Node,
+        Component::Npm,
+        Component::Pnpm,
+        Component::Yarn,
+        Component::Bun,
+    ];
+
+    /// The name `vp env on` and `vp env off` take, and `vp env list` lists a package manager by.
     pub fn as_str(self) -> &'static str {
         match self {
             Component::Node => "node",
+            Component::Npm => "npm",
             Component::Pnpm => "pnpm",
+            Component::Yarn => "yarn",
+            Component::Bun => "bun",
         }
     }
 
     /// What `vp env install` takes to install the version Vite+ follows by default: the newest
-    /// LTS of Node.js, the newest pnpm.
+    /// LTS of Node.js, the newest release of a package manager.
     pub fn install_arg(self) -> &'static str {
         match self {
             Component::Node => "lts",
-            Component::Pnpm => "pnpm",
+            other => other.as_str(),
+        }
+    }
+
+    /// The default an install sets, when Vite+'s own would not run what it downloaded: without
+    /// a default, Vite+'s `npm` runs the npm that comes with its Node.js.
+    pub fn default_arg(self) -> Option<&'static str> {
+        match self {
+            Component::Npm => Some("npm@latest"),
+            _ => None,
         }
     }
 }
@@ -675,6 +699,8 @@ fn parse_recipe(mut table: toml::Table, problems: &mut Vec<String>) -> Result<Re
         .map(String::as_str)
         .filter(|key| !fields.contains(key))
         .collect();
+    let component = table.get("component").and_then(toml::Value::as_str);
+    let known = |name: &str| Component::ALL.iter().any(|known| known.as_str() == name);
     let method = if let Some(key) = unknown.first() {
         problems.push(format!(
             "unknown field `{key}` in a `{}` recipe: the recipe needs a newer app",
@@ -682,6 +708,15 @@ fn parse_recipe(mut table: toml::Table, problems: &mut Vec<String>) -> Result<Re
         ));
         Method::NeedsNewerApp {
             detail: format!("field `{key}`"),
+        }
+    } else if let Some(other) =
+        component.filter(|name| common.source == "vite-plus" && !known(name))
+    {
+        problems.push(format!(
+            "unknown component `{other}`: the recipe needs a newer app"
+        ));
+        Method::NeedsNewerApp {
+            detail: format!("component `{other}`"),
         }
     } else {
         let rest = toml::Value::Table(table);
@@ -1176,6 +1211,27 @@ reason = { en = "Homebrew", zh = "Homebrew" }
     }
 
     #[test]
+    fn a_component_from_a_newer_catalog_needs_a_newer_app() {
+        let text = NODE.replacen(r#"component = "node""#, r#"component = "deno""#, 1);
+        let (catalog, problems) = parse_one("node.toml", &text);
+        assert!(
+            problems
+                .contains(&"unknown component `deno`: the recipe needs a newer app".to_string())
+        );
+        let tool = catalog.tool("node").unwrap();
+        assert!(matches!(
+            tool.recipe(Platform::Macos).unwrap().method,
+            Method::NeedsNewerApp { .. }
+        ));
+        // The method beside it still installs.
+        assert_eq!(
+            tool.recipe_from(Platform::Macos, SourceKind::Homebrew)
+                .and_then(|recipe| tool.index_of(recipe)),
+            Some(1)
+        );
+    }
+
+    #[test]
     fn a_method_takes_over_once_the_tools_it_requires_are_installed() {
         let (catalog, _) = parse_one("node.toml", NODE);
         let tool = catalog.tool("node").unwrap();
@@ -1238,14 +1294,6 @@ reason = { en = "Homebrew", zh = "Homebrew" }
         );
         assert!(
             problems.contains(&"recipe 1: a `vite-plus` recipe requires `vite-plus`".to_string())
-        );
-
-        let unknown = NODE.replace("component = \"node\"", "component = \"deno\"");
-        let (_, problems) = parse_one("node.toml", &unknown);
-        assert!(
-            problems
-                .iter()
-                .any(|problem| problem.starts_with("recipe 1: unknown variant `deno`"))
         );
     }
 

@@ -11,33 +11,39 @@ terms below are the ones the source states. Nobody has read each owner's brand g
 
 ## From Simple Icons
 
-Eleven marks come from [Simple Icons](https://simpleicons.org) 16 (`simple-icons` on npm), which draws each brand's
-logo as one path. Homebrew's came later, from 16.40.0 (2026-12-11). The collection is CC0 1.0, and its disclaimer leaves permissions and brand guidelines to
+Fourteen marks come from [Simple Icons](https://simpleicons.org) 16 (`simple-icons` on npm), which draws each brand's
+logo as one path. Homebrew's came later, from 16.40.0 (2026-12-11), and Bun's, npm's and Yarn's from 16.41.0
+(2026-12-13). The collection is CC0 1.0, and its disclaimer leaves permissions and brand guidelines to
 whoever uses a mark. The source and the license of each are from the collection's own data.
 
 | File | Mark | Source the collection names | Terms it names |
 | --- | --- | --- | --- |
 | `bat.svg` | bat | `doc/logo-header.svg` in sharkdp/bat | none (the repository is MIT or Apache 2.0) |
+| `bun.svg` | Bun | bun.sh/press-kit | none |
 | `claude-code.svg` | Claude Code | code.claude.com | none |
 | `gemini-cli.svg` | Google Gemini | gemini.google.com | none |
 | `gh.svg` | GitHub | github.com/logos | guidelines on that page |
 | `git.svg` | Git | git-scm.com/community/logos | CC BY 3.0 |
 | `homebrew.svg` | Homebrew | `assets/img/homebrew.svg` in Homebrew/brew.sh | none (the repository is BSD 2-Clause) |
 | `node.svg` | Node.js | nodejs.org/en/about/branding | guidelines on that page |
+| `npm.svg` | npm | npmjs.com | guidelines at docs.npmjs.com/policies/logos-and-usage |
 | `pnpm.svg` | pnpm | pnpm.io/logos | none |
 | `pre-commit.svg` | pre-commit | `logo.svg` in pre-commit/pre-commit.com | none (that repository has no license file) |
 | `rustup.svg` | Rust | rust-lang.org | CC BY-SA 4.0, and the Rust media guide |
 | `uv.svg` | uv | docs.astral.sh/uv | none |
+| `yarn.svg` | Yarn | `yarn-kitten-circle.svg` in yarnpkg/assets | CC BY 4.0, and guidelines in that repository |
 
 The GitHub CLI, the Gemini CLI and rustup have no mark of their own: they carry GitHub's, Gemini's and Rust's.
 
-Two of these need a credit:
+Three of these need a credit:
 
 - The Git logo is by Jason Long, under the Creative Commons Attribution 3.0 Unported License
   (https://creativecommons.org/licenses/by/3.0/). Simple Icons redrew it in one color.
 - The Rust logo belongs to the Rust Foundation. Its trademark policy gives the logo under the Creative Commons
   Attribution license 4.0 (https://creativecommons.org/licenses/by/4.0/), where the collection's data says
   CC BY-SA 4.0. Simple Icons redrew it in one color. The policy also limits uses that look official or endorsed.
+- The Yarn logo is from yarnpkg/assets, under the Creative Commons Attribution 4.0 International License
+  (https://creativecommons.org/licenses/by/4.0/). Simple Icons redrew it in one color.
 
 ## From the project
 

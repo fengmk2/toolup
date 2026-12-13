@@ -267,11 +267,17 @@ fn find(
     keep_vite_plus(&mut found_tools, machine);
 
     // Ask the tools whose version no record gave, while the slow sources finish. A Vite+ shim
-    // would download a version first: `vp env` answers for those.
+    // would download a version first: `vp env` answers for those. So would a shim of Corepack,
+    // which comes with Node.js: its version stays unknown.
     let mut probes = Vec::new();
     for (tool_index, (tool, instances)) in found_tools.iter().enumerate() {
         for (index, instance) in instances.iter().enumerate() {
-            if instance.source == SourceKind::VitePlus {
+            let corepack = instance
+                .real_path
+                .as_deref()
+                .and_then(bundled)
+                .is_some_and(|package| package.name == "corepack");
+            if instance.source == SourceKind::VitePlus || corepack {
                 continue;
             }
             if let (None, Some(path)) = (&instance.version, &instance.path) {
@@ -381,10 +387,11 @@ fn find(
     (tools, packages)
 }
 
-/// The installations of Node.js and pnpm that Vite+ keeps: their versions and whether the user
-/// set an exact default, as `vp env` says. A shim with nothing downloaded behind it goes, and so
-/// the tool is not installed. While the shims run another Node.js first (`vp env off node`), the
-/// next installation on PATH is the one that runs.
+/// The installations of Node.js and the package managers that Vite+ keeps: their versions and
+/// whether the user set an exact default, as `vp env` says. A shim with nothing downloaded behind
+/// it goes, and so the tool is not installed. Vite+'s `npm` without an npm of Vite+'s own runs
+/// the npm that comes with Vite+'s Node.js: that one belongs to the Node.js. While the shims run
+/// another Node.js first (`vp env off node`), the next installation on PATH is the one that runs.
 fn keep_vite_plus(found_tools: &mut [(&Tool, Vec<Instance>)], machine: &Machine) {
     let shim = found_tools.iter().find_map(|(_, instances)| {
         let kept = instances
@@ -405,6 +412,21 @@ fn keep_vite_plus(found_tools: &mut [(&Tool, Vec<Instance>)], machine: &Machine)
             continue;
         };
         let kept = |instance: &Instance| instance.source == SourceKind::VitePlus;
+        let with_node = state
+            .current
+            .as_ref()
+            .filter(|_| component == Component::Npm && !state.system_first())
+            .and_then(vite_plus::Current::npm);
+        if state.listed(component).is_empty()
+            && let Some(version) = with_node
+        {
+            for instance in instances.iter_mut().filter(|instance| kept(instance)) {
+                instance.source = SourceKind::Manager;
+                instance.manager = Some(NODE.to_string());
+                instance.version = Some(version.clone());
+            }
+            continue;
+        }
         if state.listed(component).is_empty() {
             instances.retain(|instance| !kept(instance));
             if let Some(first) = instances.iter_mut().find(|instance| instance.on_path) {
@@ -568,8 +590,8 @@ fn attribute(
     if let Some(package) = npm.as_ref().filter(linked_by_npm) {
         return package.origin();
     }
-    // Vite+ installs Node.js and pnpm for the catalog: Toolup updates those. `VP_HOME` may put its
-    // shims anywhere.
+    // Vite+ installs Node.js and package managers for the catalog: Toolup updates those. `VP_HOME`
+    // may put its shims anywhere.
     if component(tool, machine.platform).is_some() && vite_plus::shim(machine, path).is_some() {
         return Origin::of(SourceKind::VitePlus);
     }
@@ -584,7 +606,7 @@ fn attribute(
             .iter()
             .any(|marker| texts.iter().any(|text| text.contains(marker)))
         {
-            // Vite+ installs Node.js and pnpm for the catalog: Toolup updates those.
+            // Vite+ installs Node.js and package managers for the catalog: Toolup updates those.
             if *manager == "vp" && component(tool, machine.platform).is_some() {
                 return Origin::of(SourceKind::VitePlus);
             }
@@ -595,6 +617,15 @@ fn attribute(
         }
     }
 
+    // npm and Corepack come with Node.js. The commands they provide (`npm`, Corepack's `yarn`)
+    // belong to that Node.js, whoever installed it: removing them would take Node.js along.
+    if let Some(package) = bundled(real_path) {
+        return Origin {
+            manager: Some(NODE.to_string()),
+            version: (package.name == "npm").then(|| package.version()).flatten(),
+            ..Origin::of(SourceKind::Manager)
+        };
+    }
     if real_path.starts_with(&layout.toolup_data) {
         // The receipt has the version as the release names it.
         let receipt = direct::receipt(&layout.toolup_data.join("tools").join(&tool.id));
@@ -699,21 +730,36 @@ pub(crate) struct NpmPackage {
 
 impl NpmPackage {
     fn origin(&self) -> Origin {
-        let manifest = std::fs::read_to_string(self.dir.join("package.json")).ok();
-        let manifest: Option<serde_json::Value> =
-            manifest.and_then(|text| serde_json::from_str(&text).ok());
         Origin {
             package: Some(self.name.clone()),
-            version: manifest.and_then(|manifest| manifest["version"].as_str().map(str::to_string)),
+            version: self.version(),
             ..Origin::of(SourceKind::Npm)
         }
     }
+
+    fn version(&self) -> Option<String> {
+        let manifest = std::fs::read_to_string(self.dir.join("package.json")).ok()?;
+        let manifest: serde_json::Value = serde_json::from_str(&manifest).ok()?;
+        manifest["version"].as_str().map(str::to_string)
+    }
 }
+
+/// The source the scan names for npm and Corepack's commands, which come with Node.js.
+const NODE: &str = "Node.js";
 
 /// The global npm package that owns `real_path`: a file under `lib/node_modules/<package>`
 /// (`node_modules/<package>` in npm's directory on Windows). npm and corepack come with Node.js,
-/// so the commands they provide (corepack's `pnpm`) belong to that Node.js.
+/// so the commands they provide (corepack's `pnpm`) belong to that Node.js: see [`bundled`].
 pub(crate) fn npm_package(real_path: &Path) -> Option<NpmPackage> {
+    global_package(real_path).filter(|package| !matches!(package.name.as_str(), "npm" | "corepack"))
+}
+
+/// npm or Corepack, which come with Node.js, when they own `real_path`.
+fn bundled(real_path: &Path) -> Option<NpmPackage> {
+    global_package(real_path).filter(|package| matches!(package.name.as_str(), "npm" | "corepack"))
+}
+
+fn global_package(real_path: &Path) -> Option<NpmPackage> {
     let parts: Vec<String> = real_path
         .components()
         .map(|part| part.as_os_str().to_string_lossy().into_owned())
@@ -727,7 +773,7 @@ pub(crate) fn npm_package(real_path: &Path) -> Option<NpmPackage> {
         false => (name.clone(), 1),
     };
     let global = under_lib || in_npm_dir;
-    if !global || parts.len() <= at + 1 + length || matches!(name.as_str(), "npm" | "corepack") {
+    if !global || parts.len() <= at + 1 + length {
         return None;
     }
     Some(NpmPackage {

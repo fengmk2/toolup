@@ -85,10 +85,17 @@ fn fixture() -> Fixture {
     );
     executable(&package.join("dist/index.js"), "gemini, not asked");
     link(&package.join("dist/index.js"), &brew.join("bin/gemini"));
+    // Homebrew's node puts its npm among the global packages and links `bin/npm` to it.
+    let npm = brew.join("lib/node_modules/npm");
+    write(
+        &npm.join("package.json"),
+        r#"{"name": "npm", "version": "11.21.3"}"#,
+    );
     executable(
-        &brew.join("bin/npm"),
+        &npm.join("bin/npm-cli.js"),
         r#"{"dependencies": {"npm": {"version": "11.21.3"}, "@google/gemini-cli": {"version": "0.20.0"}, "typescript": {"version": "5.9.3"}}}"#,
     );
+    link(&npm.join("bin/npm-cli.js"), &brew.join("bin/npm"));
 
     // Vite+ keeps node. Its shim on PATH links to Vite+'s own executable, which says what it
     // keeps.
@@ -170,6 +177,7 @@ fn finds_the_tools_and_where_each_came_from() {
             "git",
             "jq",
             "node",
+            "npm",
             "pre-commit",
             "ripgrep",
             "rustup",
@@ -222,6 +230,16 @@ fn finds_the_tools_and_where_each_came_from() {
     assert_eq!(
         summary(report, "git"),
         [(Unknown, None, Some("2.50.1"), ReadOnly, true)]
+    );
+    // The npm that came with Homebrew's node belongs to that Node.js: removing it through
+    // Homebrew would remove Node.js. Its version is the one its package says.
+    assert_eq!(
+        summary(report, "npm"),
+        [(Manager, None, Some("11.21.3"), ReadOnly, true)]
+    );
+    assert_eq!(
+        instances(report, "npm")[0].manager.as_deref(),
+        Some("Node.js")
     );
 }
 
@@ -800,4 +818,171 @@ fn vite_plus_keeps_node_where_path_does_not_look_yet() {
             "VP_HOME {vp_home:?}"
         );
     }
+}
+
+#[test]
+fn vite_plus_keeps_npm_yarn_and_bun_and_a_node_keeps_its_own() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().canonicalize().unwrap();
+    let (home, brew) = (base.join("home"), base.join("brew"));
+    let data = home.join(".local/share/vite-plus");
+    std::fs::create_dir_all(&home).unwrap();
+
+    // Homebrew's node@24 ships Corepack, enabled into Homebrew's bin. Its `yarn` would download a
+    // Yarn first: the scan does not run it, and so does not learn this version.
+    let corepack = brew.join("Cellar/node@24/24.13.0/lib/node_modules/corepack");
+    write(
+        &corepack.join("package.json"),
+        r#"{"name": "corepack", "version": "0.34.0"}"#,
+    );
+    executable(&corepack.join("dist/yarn.js"), "1.22.22");
+    link(&corepack.join("dist/yarn.js"), &brew.join("bin/yarn"));
+    // `npm install -g bun` with Homebrew's npm.
+    let package = brew.join("lib/node_modules/bun");
+    write(
+        &package.join("package.json"),
+        r#"{"name": "bun", "version": "1.4.4"}"#,
+    );
+    executable(&package.join("bin/bun.exe"), "1.4.4");
+    link(&package.join("bin/bun.exe"), &brew.join("bin/bun"));
+
+    // Vite+'s Node.js, with the npm that comes with it.
+    let node = data.join("js_runtime/node/26.15.0");
+    executable(&node.join("bin/node"), "v26.15.0");
+    write(
+        &node.join("lib/node_modules/npm/package.json"),
+        r#"{"name": "npm", "version": "11.21.3"}"#,
+    );
+    let machine = Machine {
+        platform: Platform::Macos,
+        arch: Arch::Arm64,
+        home: home.clone(),
+        path: vec![data.join("bin"), brew.join("bin")],
+        pathext: Vec::new(),
+        env: BTreeMap::from([("HOMEBREW_PREFIX".to_string(), brew.display().to_string())]),
+    };
+    let lay_out = |managers: &str, installed: bool, mode: &str| {
+        let list = format!(
+            r#"{{"node": [{{"version": "26.15.0", "current": true, "default": false}}], "package_managers": {managers}}}"#
+        );
+        let current = format!(
+            r#"{{"node": {{"version": "26.15.0", "source": "lts", "bin_path": "{}", "installed": {installed}, "mode": "{mode}"}}}}"#,
+            node.join("bin/node").display()
+        );
+        let _ = std::fs::remove_dir_all(data.join("bin"));
+        vite_plus(&data.join("current/bin/vp"), "1.10.0", &list, &current);
+        for bin in ["vp", "node", "npm", "npx", "pnpm", "yarn", "bun", "bunx"] {
+            link(&data.join("current/bin/vp"), &data.join("bin").join(bin));
+        }
+        scan(Catalog::builtin(), &machine)
+    };
+    type Seen = (
+        SourceKind,
+        Option<String>,
+        Option<String>,
+        bool,
+        bool,
+        Standing,
+    );
+    let seen = |report: &Report, id: &str| -> Vec<Seen> {
+        let all = instances(report, id).iter();
+        all.map(|i| {
+            let manager = i.manager.clone();
+            (
+                i.source,
+                manager,
+                i.version.clone(),
+                i.held,
+                i.active,
+                i.standing,
+            )
+        })
+        .collect()
+    };
+    let text = |text: &str| Some(text.to_string());
+    let node_js = || text("Node.js");
+    use SourceKind::{Manager, Npm, VitePlus};
+    use Standing::{OtherSource, ReadOnly, Recommended};
+
+    // Vite+ keeps one of each. The user set Bun 1.4.5 as Vite+'s default.
+    let report = lay_out(
+        r#"{"npm": [{"version": "12.2.3", "current": false, "default": false}],
+            "pnpm": [],
+            "yarn": [{"version": "4.19.0", "current": false, "default": false}],
+            "bun": [{"version": "1.4.5", "current": false, "default": true}]}"#,
+        true,
+        "managed",
+    );
+    assert_eq!(
+        seen(&report, "npm"),
+        [(VitePlus, None, text("12.2.3"), false, true, Recommended)]
+    );
+    assert_eq!(
+        seen(&report, "yarn"),
+        [
+            (VitePlus, None, text("4.19.0"), false, true, Recommended),
+            (Manager, node_js(), None, false, false, ReadOnly)
+        ]
+    );
+    assert_eq!(
+        seen(&report, "bun"),
+        [
+            (VitePlus, None, text("1.4.5"), true, true, Recommended),
+            (Npm, None, text("1.4.4"), false, false, OtherSource)
+        ]
+    );
+    assert!(report.tools.iter().all(|tool| tool.id != "pnpm"));
+
+    // Vite+ keeps no npm and no Yarn. Its `npm` runs the npm of its Node.js, which belongs to that
+    // Node.js. Its `yarn` would download a Yarn: Corepack's runs.
+    let none = r#"{"npm": [], "pnpm": [], "yarn": [], "bun": []}"#;
+    let report = lay_out(none, true, "managed");
+    assert_eq!(
+        seen(&report, "npm"),
+        [(Manager, node_js(), text("11.21.3"), false, true, ReadOnly)]
+    );
+    assert_eq!(
+        seen(&report, "yarn"),
+        [(Manager, node_js(), None, false, true, ReadOnly)]
+    );
+    assert_eq!(
+        seen(&report, "bun"),
+        [(Npm, None, text("1.4.4"), false, true, OtherSource)]
+    );
+
+    // Its Node.js is not downloaded yet, or the shims run another Node.js first: its `npm` runs
+    // no npm of Vite+'s.
+    for (installed, mode) in [(false, "managed"), (true, "system_first")] {
+        let report = lay_out(none, installed, mode);
+        assert!(report.tools.iter().all(|tool| tool.id != "npm"), "{mode}");
+    }
+}
+
+#[test]
+fn bun_from_its_script_is_found_where_the_script_puts_it() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().canonicalize().unwrap().join("home");
+    executable(&home.join(".bun/bin/bun"), "1.4.5");
+    // The script adds `~/.bun/bin` to the shell's profile, which this PATH has not read yet.
+    let machine = Machine {
+        platform: Platform::Macos,
+        arch: Arch::Arm64,
+        home: home.clone(),
+        path: vec![],
+        pathext: Vec::new(),
+        env: BTreeMap::new(),
+    };
+    let report = scan(Catalog::builtin(), &machine);
+    assert_eq!(
+        summary(&report, "bun"),
+        [(
+            SourceKind::Script,
+            None,
+            Some("1.4.5"),
+            Standing::Recommended,
+            false
+        )]
+    );
+    let bun = report.tools.iter().find(|tool| tool.id == "bun").unwrap();
+    assert_eq!(bun.recipe_source, Some(SourceKind::VitePlus));
 }

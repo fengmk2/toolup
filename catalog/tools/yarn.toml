@@ -1,0 +1,26 @@
+# Through Vite+ alone. Yarn's documentation installs Yarn per project through Corepack, which has
+# no global install, and the npm package `yarn` is Yarn 1, which no longer gets new features.
+format = 1
+id = "yarn"
+name = "Yarn"
+homepage = "https://yarnpkg.com/"
+category = "package-managers"
+bins = ["yarn", "yarnpkg"]
+
+[description]
+en = "JavaScript package and project manager"
+zh = "JavaScript 包和项目管理器"
+
+[latest]
+npm = "@yarnpkg/cli-dist"
+
+[[recipe]]
+platforms = ["macos", "linux", "windows"]
+source = "vite-plus"
+component = "yarn"
+requires = ["vite-plus", "node"]
+docs = "https://viteplus.dev/guide/env"
+
+[recipe.reason]
+en = "Vite+ installs the newest Yarn without administrator rights, and runs the version a project asks for."
+zh = "Vite+ 不需要管理员权限就能装上最新的 Yarn，并运行项目要求的版本。"

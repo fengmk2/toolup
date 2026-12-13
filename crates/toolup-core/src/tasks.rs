@@ -19,8 +19,8 @@
 //! first, checks that the new installation is there and runs, and only then uninstalls the old
 //! one through the source it came from. When the install fails, the old installation stays.
 //!
-//! A tool may have several install methods on a platform ([`methods`]): Node.js and pnpm through
-//! Vite+, or another. The request names the one the user picked. The method through Vite+
+//! A tool may have several install methods on a platform ([`methods`]): Node.js, pnpm and Bun
+//! through Vite+, or another. The request names the one the user picked. The method through Vite+
 //! installs Vite+ first when the machine does not have it.
 
 use std::io::Read;
@@ -219,8 +219,8 @@ pub enum Refusal {
     InTheWay { path: PathBuf },
     /// The request names an install method that this machine is not offered.
     NotOffered,
-    /// Vite+ keeps this Node.js or pnpm and downloads it again when a shim runs: `vp env off`
-    /// prefers another one, and uninstalling Vite+ removes it.
+    /// Vite+ keeps this Node.js or package manager and downloads it again when a shim runs:
+    /// `vp env off` prefers another one, and uninstalling Vite+ removes it.
     KeptByVitePlus,
 }
 
@@ -506,6 +506,9 @@ impl<'a> Planner<'a> {
                 let component = vite.component;
                 first.push(self.run_as(&vp, &["env", "on", component.as_str()]));
                 first.push(self.run_as(&vp, &["env", "install", component.install_arg()]));
+                if let Some(default) = component.default_arg() {
+                    first.push(self.run_as(&vp, &["env", "default", default]));
+                }
                 (SourceKind::VitePlus, first)
             }
             Method::Script(script) => {
