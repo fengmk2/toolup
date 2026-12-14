@@ -41,15 +41,27 @@ The app runs on macOS as a window and in a terminal.
 - It installs official binaries itself where the catalog's recipe is `direct`: today ripgrep, fd, bat, jq and the
   GitHub CLI on Linux. The task reads the latest version from the tool's GitHub releases, downloads the release
   file and compares its SHA-256 with the one the release publishes: a file of sums beside the release file, or the
-  digest GitHub keeps for it. It unpacks the file into `~/.local/share/toolup/tools/<tool>/<version>` and links the
-  command into `~/.local/bin`. A sum that differs stops the task before anything is installed, and so does an
-  archive that holds a link or a path outside its own directory. An update unpacks the new version, moves the link
+  digest GitHub keeps for it. The release file may be a `.tar.gz`, a `.zip` (since 0.6.0) or the executable itself.
+  It unpacks the file into `~/.local/share/toolup/tools/<tool>/<version>` and links the command into `~/.local/bin`.
+  A sum that differs stops the task before anything is installed, and so does an archive that holds a link or a
+  path outside its own directory. An update unpacks the new version, moves the link
   and deletes the old directory. An uninstall deletes the link and the tool's directory. A file in `~/.local/bin`
   that Toolup did not put there is left alone: the app offers no install, and names the file.
 - When PATH does not have `~/.local/bin`, the question before such a task shows the line that puts it there and the
   file it goes to: `.zshrc`, `.bashrc` (`.bash_profile` on macOS), or a file of its own in fish's `conf.d`. The box
   beside it is ticked. The task adds the line once, at the end of the file, under a comment that names Toolup. A
   user who unticks the box gets no line, and the box starts unticked from then on.
+- On Windows the same box puts the bin directory first in the `Path` value of `HKEY_CURRENT_USER\Environment`, the
+  PATH of the user's account, and tells running programs that the environment changed, so a new terminal has the
+  directory. The settings page adds it and takes it out again, and takes out only an entry Toolup put there. Tests
+  check the value's text on every system, and CI's Windows job runs one that writes a key of its own under
+  `HKEY_CURRENT_USER`. Nobody has used it on a real Windows machine yet.
+- It reads what Scoop installed for the user: an app in `scoop\apps`, or a command in `scoop\shims`, whose `.shim`
+  file names the app's executable. The version comes from the app's directory, and the newest one from the app's
+  bucket on disk, as of the last `scoop update`. It updates and uninstalls those apps with `scoop update` and
+  `scoop uninstall`, and a recipe with the source `scoop` installs with `scoop install`, after `scoop bucket add` for
+  a bucket Scoop does not have. Apps installed for all users (`scoop install -g`) stay unknown. No recipe in the
+  catalog uses Scoop yet, and no task has run through it on Windows.
 - It keeps a history. A task that ended is a file with its plan, its status and every line it printed, and the next
   run of the app lists it. The newest 200 stay. A failed task stays at the top of the list until a later task of the
   same tool succeeds or fails, and it can run once more: the app plans it again on the machine as it is now, and
@@ -255,9 +267,8 @@ size of the system's own apps, with no gray tile, and the Dock of `nsh run` matc
 
 ## Not built yet
 
-Tasks through Scoop, archives other than `.tar.gz` for official binaries, the PATH setting on Windows,
-the setting of the design that picks the sources to scan, and the run of every recipe on three
-platforms before a catalog is published.
+The setting of the design that picks the sources to scan, archives other than `.tar.gz` and `.zip` for official
+binaries, and the run of every recipe on three platforms before a catalog is published.
 
 Git needs a run on a Windows account without administrator rights. Its WinGet manifest
 (`Git.Git`) offers an install for the current user, and the Git for Windows installer asks for no elevation

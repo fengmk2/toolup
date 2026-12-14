@@ -146,7 +146,11 @@ impl Fixture {
     }
 
     fn plan(&self, action: Action, tool: &str) -> Result<Plan, Refusal> {
-        let report = self.scan();
+        self.plan_in(Catalog::builtin(), action, tool)
+    }
+
+    fn plan_in(&self, catalog: &Catalog, action: Action, tool: &str) -> Result<Plan, Refusal> {
+        let report = scan(catalog, &self.machine);
         let found = report.tools.iter().find(|found| found.id == tool);
         let direct = |found: &toolup_core::scan::ToolReport| {
             let mut instances = found.instances.iter();
@@ -162,14 +166,18 @@ impl Fixture {
             path: None,
             recipe: None,
         };
-        plan(Catalog::builtin(), &self.machine, &report, &request)
+        plan(catalog, &self.machine, &report, &request)
     }
 
     fn run(&self, plan: &Plan, web: &Releases) -> (Outcome, Vec<String>) {
+        self.run_in(Catalog::builtin(), plan, web)
+    }
+
+    fn run_in(&self, catalog: &Catalog, plan: &Plan, web: &Releases) -> (Outcome, Vec<String>) {
         let cancel = web.cancel.clone().unwrap_or_default();
         let mut lines = Vec::new();
         let said = &mut |line| lines.push(line);
-        let outcome = run(plan, Catalog::builtin(), &self.machine, web, &cancel, said);
+        let outcome = run(plan, catalog, &self.machine, web, &cancel, said);
         (outcome, lines)
     }
 
@@ -549,6 +557,94 @@ fn an_archive_with_a_link_or_a_path_outside_is_not_unpacked() {
     assert_eq!(names(&fixture.data().join("ripgrep")), [] as [&str; 0]);
 }
 
+/// A `.zip` with these files, and a link to nowhere at `link`.
+fn zip(files: &[(&str, &str)], link: Option<&str>) -> Vec<u8> {
+    use zip::write::SimpleFileOptions;
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    for (path, body) in files {
+        zip.start_file(*path, options).unwrap();
+        zip.write_all(body.as_bytes()).unwrap();
+    }
+    if let Some(link) = link {
+        zip.add_symlink(link, "nowhere/at-all", options).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+#[test]
+fn a_release_file_may_be_a_zip_archive() {
+    let fixture = linux();
+    // ripgrep's recipe, with a zip in place of the `.tar.gz`, as most releases for Windows come.
+    let text = include_str!("../../../catalog/tools/ripgrep.toml");
+    let text = text.replace("unknown-linux-musl.tar.gz", "unknown-linux-musl.zip");
+    let homebrew = include_str!("../../../catalog/tools/homebrew.toml");
+    let files = [("homebrew.toml", homebrew), ("ripgrep.toml", text.as_str())];
+    let (catalog, problems) = Catalog::parse(files);
+    assert!(problems.is_empty(), "{problems:?}");
+    let planned = fixture
+        .plan_in(&catalog, Action::Install, "ripgrep")
+        .unwrap();
+
+    let asset = format!("{RG}/download/15.1.0/{RG_DIR}.zip");
+    let serve = |archive: Vec<u8>| {
+        Releases::default()
+            .latest(RG, "15.1.0")
+            .text(
+                format!("{asset}.sha256"),
+                format!("{}  {RG_DIR}.zip\n", sha256(&archive)),
+            )
+            .file(asset.clone(), archive)
+    };
+
+    // A link and a path outside stop it, as they do in a `.tar.gz`.
+    let link = serve(zip(&[], Some(&format!("{RG_DIR}/rg"))));
+    let (outcome, _) = fixture.run_in(&catalog, &planned, &link);
+    assert_eq!(
+        failed(outcome),
+        format!(
+            "the release file has {RG_DIR}/rg, which is neither a file nor a directory. \
+             Nothing was installed."
+        )
+    );
+    for outside in ["../../.local/bin/rg", "/tmp/rg", "..\\..\\rg", "C:rg"] {
+        let (outcome, _) = fixture.run_in(&catalog, &planned, &serve(zip(&[(outside, "x")], None)));
+        assert_eq!(
+            failed(outcome),
+            format!(
+                "the release file has {outside}, which is outside its own directory. Nothing \
+                 was installed."
+            )
+        );
+    }
+    assert!(!fixture.home.join(".local/bin").exists());
+
+    let rg = "#!/bin/sh\necho 'ripgrep 15.1.0 (rev abc)'\n".to_string();
+    let files = [
+        (format!("{RG_DIR}/rg"), rg.as_str()),
+        (format!("{RG_DIR}/doc/rg.1"), "the manual"),
+    ];
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, body)| (path.as_str(), *body))
+        .collect();
+    let (outcome, lines) = fixture.run_in(&catalog, &planned, &serve(zip(&files, None)));
+    assert_eq!(outcome.status, Status::Succeeded, "{outcome:?}\n{lines:#?}");
+    let version = fixture.data().join("ripgrep/15.1.0");
+    assert_eq!(names(&version.join(RG_DIR)), ["doc", "rg"]);
+    let command = fixture.home.join(".local/bin/rg");
+    assert_eq!(
+        std::fs::read_link(&command).unwrap(),
+        version.join(RG_DIR).join("rg")
+    );
+    // A zip made on Windows has no Unix mode: the command still runs.
+    let output = std::process::Command::new(&command).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "ripgrep 15.1.0 (rev abc)\n"
+    );
+}
+
 #[test]
 fn a_cancelled_download_leaves_the_old_version_as_it_is() {
     let fixture = linux();
@@ -610,7 +706,7 @@ echo "$*" >> "$prefix/calls"
             Step::Verify { .. } => "verify",
             Step::Run { .. } => "run",
             Step::Remove { .. } => "remove",
-            Step::Path { .. } => "path",
+            Step::Path { .. } | Step::AccountPath { .. } => "path",
         })
         .collect();
     assert_eq!(kinds, ["direct", "verify", "run", "verify"]);
@@ -678,8 +774,8 @@ fn a_plan_offers_the_line_that_puts_the_bin_directory_on_path() {
     let offer = |add: bool| {
         Some(PathLine {
             dir: home.join(".local/bin"),
-            file: zshrc.clone(),
-            line: EXPORT.to_string(),
+            file: Some(zshrc.clone()),
+            line: Some(EXPORT.to_string()),
             add,
         })
     };
@@ -756,8 +852,12 @@ fn a_plan_offers_the_line_that_puts_the_bin_directory_on_path() {
 fn the_line_goes_to_the_file_the_users_shell_reads() {
     let offered = |fixture: &Fixture| {
         let offer = shell::offer(&fixture.machine)?;
-        let file = offer.file.strip_prefix(&fixture.home).unwrap();
-        Some((file.display().to_string(), offer.line))
+        let file = offer
+            .file?
+            .strip_prefix(&fixture.home)
+            .unwrap()
+            .to_path_buf();
+        Some((file.display().to_string(), offer.line?))
     };
     let export = EXPORT.to_string();
     assert_eq!(

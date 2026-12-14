@@ -13,7 +13,7 @@ use crate::diagnose::{self, Finding};
 use crate::machine::Machine;
 use crate::rules::{self, Rule};
 use crate::sources::{self, Layout, Package};
-use crate::{direct, process, version, vite_plus, winget};
+use crate::{direct, process, scoop, version, vite_plus, winget};
 
 /// How many version checks run at once.
 const PROBES: usize = 8;
@@ -732,6 +732,14 @@ fn attribute(
             ..Origin::of(SourceKind::Uv)
         };
     }
+    // Scoop keeps an app in its own root, and a shim in `shims` for each of its commands.
+    if let Some(app) = scoop::app_of(machine, path, real_path) {
+        return Origin {
+            package: app.name,
+            version: app.version,
+            ..Origin::of(SourceKind::Scoop)
+        };
+    }
     // WinGet keeps a portable package in a directory named by its id, and links its commands
     // into a Links directory.
     if let Some(id) = winget::portable(machine, real_path) {
@@ -890,6 +898,45 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, "#!/bin/sh\n").unwrap();
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn an_app_of_scoop_is_found_through_its_shim() {
+        let root = tempfile::tempdir().unwrap();
+        let base = sources::real(root.path());
+        let home = base.join("home");
+        let shims = home.join("scoop/shims");
+        let rg = home.join("scoop/apps/ripgrep/15.1.0/rg.exe");
+        executable(&rg);
+        executable(&shims.join("rg.exe"));
+        let shim = format!("path = \"{}\"\nargs = \n", rg.display());
+        std::fs::write(shims.join("rg.shim"), shim).unwrap();
+        let machine = Machine {
+            platform: Platform::Windows,
+            arch: Arch::X64,
+            home,
+            path: vec![shims.clone()],
+            pathext: vec![".exe".to_string()],
+            env: BTreeMap::new(),
+        };
+        let catalog = Catalog::builtin();
+        let (tools, _, _) = find(
+            catalog,
+            &machine,
+            &Layout::of(&machine),
+            Vec::new(),
+            Vec::new,
+        );
+        let ripgrep = tools.iter().find(|tool| tool.id == "ripgrep").unwrap();
+        let found: Vec<_> = ripgrep
+            .instances
+            .iter()
+            .map(|i| (i.source, i.package.as_deref(), i.version.as_deref()))
+            .collect();
+        assert_eq!(
+            found,
+            [(SourceKind::Scoop, Some("ripgrep"), Some("15.1.0"))]
+        );
     }
 
     #[test]

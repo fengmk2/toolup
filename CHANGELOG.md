@@ -3,6 +3,17 @@
 Toolup's releases, newest first. Versions follow [Semantic Versioning](https://semver.org): before 1.0, a minor
 version may change what the one before it did. The Release workflow takes a version's notes from its section here.
 
+## Unreleased
+
+- Official binaries may come as `.zip` archives, as most releases for Windows do. Toolup unpacks them under the same
+  rules as a `.tar.gz`: no links, and nothing outside the archive's own directory.
+- On Windows, Toolup puts its bin directory first in the PATH of your account, from the question before an install
+  or from the settings, and takes it out again from the settings. A new terminal has the directory.
+- Toolup reads the apps Scoop installed for you, with their versions and the newest one in their bucket, and updates
+  and uninstalls them through Scoop. A catalog recipe may install through Scoop.
+- The settings of the terminal app say how to update it: `brew upgrade toolup` for Homebrew's, `scoop update toolup`
+  for Scoop's, and the releases page for a copy from a release.
+
 ## 0.5.2 - 2026-12-14
 
 The desktop app shows its own update as it downloads.

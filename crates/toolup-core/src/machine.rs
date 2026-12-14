@@ -188,6 +188,28 @@ fn is_executable(path: &Path) -> bool {
     path.is_file()
 }
 
+/// How the Toolup at `exe` was installed, judged by where it lies: Homebrew keeps a formula in
+/// `Cellar/toolup/<version>`, and Scoop an app in `scoop/apps/toolup/<version>`. `None` for a copy
+/// from a release or an install script, which the user updates by installing the next one.
+pub fn installed_by(exe: &Path) -> Option<crate::SourceKind> {
+    let parts: Vec<String> = exe
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy().to_lowercase())
+        .collect();
+    let follows = |first: &str, second: &str| {
+        parts
+            .windows(2)
+            .any(|pair| pair[0] == first && pair[1] == second)
+    };
+    if follows("cellar", "toolup") {
+        Some(crate::SourceKind::Homebrew)
+    } else if follows("apps", "toolup") && parts.iter().any(|part| part == "scoop") {
+        Some(crate::SourceKind::Scoop)
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -313,5 +335,25 @@ mod tests {
         assert_eq!(machine.find_all("pnpm"), [bin.join("pnpm.cmd")]);
         assert_eq!(machine.find_all("python"), Vec::<PathBuf>::new());
         assert_eq!(machine.find_all("winget"), [apps.join("winget.exe")]);
+    }
+
+    #[test]
+    fn tells_how_toolup_itself_was_installed() {
+        use crate::SourceKind;
+        let by = |path: &str| installed_by(Path::new(path));
+        assert_eq!(
+            by("/opt/homebrew/Cellar/toolup/0.5.2/bin/toolup"),
+            Some(SourceKind::Homebrew)
+        );
+        assert_eq!(
+            by("/home/linuxbrew/.linuxbrew/Cellar/toolup/0.5.2/libexec/toolup"),
+            Some(SourceKind::Homebrew)
+        );
+        assert_eq!(
+            by("/Users/me/scoop/apps/toolup/0.6.0/toolup.exe"),
+            Some(SourceKind::Scoop)
+        );
+        assert_eq!(by("/Users/me/.local/bin/toolup"), None);
+        assert_eq!(by("/Applications/Toolup.app/Contents/MacOS/Toolup"), None);
     }
 }

@@ -4,6 +4,7 @@
 //! tasks, the user's rules about updates, and the user's settings. The interface is a separate
 //! program that calls this crate.
 
+pub mod account_path;
 pub mod catalog;
 pub mod delivery;
 pub mod diagnose;
@@ -14,6 +15,7 @@ pub mod machine;
 mod process;
 pub mod rules;
 pub mod scan;
+pub mod scoop;
 pub mod settings;
 pub mod shell;
 mod sources;

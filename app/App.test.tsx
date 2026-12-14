@@ -6,6 +6,7 @@
 // Stand-ins work in headless runs only: `machine.test.tsx` is the file to run on a platform
 // (`--target`).
 import { expect, open, test } from "nsh/test";
+import { updateCommand } from "./src/selfUpdate";
 import type { Appearance, CatalogStatus, Finding, Mirror, Mirrors, Past, PathLine, PathState, Plan, Preferences, Recipe, Report, Language, Request, Rule, Settings, Status, Step, TaskEvent, Tool } from "./src/core";
 
 const text = (en: string, zh: string) => ({ en, zh });
@@ -255,6 +256,8 @@ function checked(from: Report): Report {
 
 /** The core's planner, as far as these tests go. */
 const BREW_MIRROR = "https://mirrors.tuna.tsinghua.edu.cn/homebrew-bottles";
+/** Where the commands of official binaries go on Windows. */
+const WINDOWS_BIN = "C:\\Users\\dev\\AppData\\Local\\toolup\\bin";
 const mirrors: Mirror[] = [
   { source: "npm", by: "npmmirror", url: "https://registry.npmmirror.com" },
   { source: "homebrew", by: "TUNA", url: BREW_MIRROR },
@@ -280,6 +283,7 @@ function plan(reportJson: string, requestJson: string, settings?: Settings, chos
     if (step.kind === "verify") return "check the new installation";
     if (step.kind === "direct") return `https://github.com/${step.repo}/releases/download/${step.tag}/${step.asset}`;
     if (step.kind === "path") return `${step.line} >> ${step.file}`;
+    if (step.kind === "account_path") return `${step.dir} first in Path of HKEY_CURRENT_USER\\Environment`;
     if (step.kind !== "run") return step.path;
     return [...(step.env ?? []).map(([name, value]) => `${name}=${value}`), step.program, ...step.args].join(" ");
   };
@@ -314,10 +318,15 @@ function plan(reportJson: string, requestJson: string, settings?: Settings, chos
     if (request.tool === "jq") {
       // An official binary, on a machine whose PATH does not have the bin directory. Like the
       // core: the line is added unless the request says no.
-      const offer = { dir: "/Users/dev/.local/bin", file: "/Users/dev/.zshrc", line: 'export PATH="$HOME/.local/bin:$PATH"', add: request.path ?? true };
+      // On Windows the directory goes into the PATH of the user's account.
+      const offer =
+        from.platform === "windows"
+          ? { dir: WINDOWS_BIN, file: null, line: null, add: request.path ?? true }
+          : { dir: "/Users/dev/.local/bin", file: "/Users/dev/.zshrc", line: 'export PATH="$HOME/.local/bin:$PATH"', add: request.path ?? true };
       const links = [{ at: "/Users/dev/.local/bin/jq", file: "jq" }];
       const download: Step = { kind: "direct", repo: "jqlang/jq", tag: "jq-{version}", asset: "jq-macos-arm64", checksum: "sha256sum.txt", dir: "/Users/dev/.local/share/toolup/tools/jq", links };
-      const steps: Step[] = offer.add ? [download, { kind: "path", file: offer.file, line: offer.line }] : [download];
+      const addsPath: Step = offer.file && offer.line ? { kind: "path", file: offer.file, line: offer.line } : { kind: "account_path", dir: offer.dir };
+      const steps: Step[] = offer.add ? [download, addsPath] : [download];
       return planned("direct", steps, [], null, offer);
     }
     return refused({ reason: "already-installed" });
@@ -419,6 +428,7 @@ function launch(
   // The settings, and what the app asked to keep.
   const settings: Settings = {
     path_declined: false,
+    path_account: false,
     proxy: "",
     mirrors: { ...noMirrors, ...options.mirrors },
     catalog: { auto: options.delivery?.auto ?? true, url: "" },
@@ -437,7 +447,16 @@ function launch(
   };
   const looks: string[] = [];
   const autoSet: boolean[] = [];
-  const shell: PathState = { dir: "/Users/dev/.local/bin", on_path: true, file: "/Users/dev/.zshrc", line: 'export PATH="$HOME/.local/bin:$PATH"', added: false, ours: false, ...options.shell };
+  const shell: PathState = {
+    dir: "/Users/dev/.local/bin",
+    on_path: true,
+    file: "/Users/dev/.zshrc",
+    line: 'export PATH="$HOME/.local/bin:$PATH"',
+    account: false,
+    added: false,
+    ours: false,
+    ...options.shell,
+  };
   const kept: { proxy: string; mirrors: Mirrors }[] = [];
   const pathSet: boolean[] = [];
   const preferences = (): string => {
@@ -449,6 +468,7 @@ function launch(
       path: shell,
       // Like the core: with the npm mirror on, the app downloads from it first.
       catalog: { ...delivered, mirror: delivered.address !== null && settings.mirrors.on && settings.mirrors.npm ? "https://registry.npmmirror.com" : null },
+      installed_by: null,
     };
     return JSON.stringify(answer);
   };
@@ -1425,6 +1445,66 @@ test("leaves a line for PATH that the user wrote, and a shell it does not know",
   // PATH has the directory: there is no line to offer.
   expect(onPath.shows("id:path-add")).toBe(false);
   expect(onPath.shows("The line for ~/.zshrc:")).toBe(false);
+});
+
+test("on Windows, puts the bin directory in the Path of the account, and takes it out again", async () => {
+  const windows = { dir: WINDOWS_BIN, on_path: false, file: null, line: null, account: true };
+  const { app: opening, pathSet } = launch({ shell: windows });
+  const app = await opening;
+  await app.press("Settings");
+  await app.waitUntil(() => app.shows("id:path-add"));
+  expect(app.texts()).toContain(`PATH does not have ${WINDOWS_BIN}, where the commands of official binaries go.`);
+  expect(app.texts()).toContain("Toolup puts the directory first in the Path of your Windows account, in HKEY_CURRENT_USER\\Environment.");
+  expect(app.texts()).toContain("Add to PATH");
+  expect(app.shows("Toolup does not know the configuration file of this shell. Add the directory to PATH yourself.")).toBe(false);
+
+  await app.press("id:path-add");
+  await app.waitUntil(() => app.shows("id:path-remove"));
+  expect(app.texts()).toContain(`The Path of your Windows account has ${WINDOWS_BIN}: a new terminal has it. The PATH Toolup was started with does not.`);
+  await app.press("id:path-remove");
+  await app.waitUntil(() => app.shows("id:path-add"));
+  expect(pathSet).toEqual([true, false]);
+
+  // A directory the user put there stays.
+  const theirs = await launch({ shell: { ...windows, added: true, ours: false } }).app;
+  await theirs.press("Settings");
+  await theirs.waitUntil(() => theirs.shows("The Path of your account has this directory, and Toolup did not put it there: it stays."));
+  expect(theirs.shows("id:path-add") || theirs.shows("id:path-remove")).toBe(false);
+});
+
+test("on Windows, the box of an official binary offers the Path of the account", async () => {
+  const jq: Tool = {
+    ...homebrew("jq", "jq", "The tool jq."),
+    recipes: [{ ...homebrew("jq", "jq", "").recipes[0], platforms: ["windows"], method: { source: "direct" } }],
+  };
+  const windows = JSON.stringify({ ...report, platform: "windows" });
+  const { app: opening, started } = launch({ catalog: [...catalog, jq], scan: () => windows });
+  const app = await opening;
+  await app.waitUntil(() => app.shows("Not installed 3"));
+  await app.press("Not installed 3");
+  await app.press("text:jq");
+  await app.waitUntil(() => app.shows("id:install"));
+  await app.press("id:install");
+  const texts = app.texts();
+  expect(texts).toContain(`Add ${WINDOWS_BIN} to PATH`);
+  expect(texts).toContain(
+    `PATH does not have ${WINDOWS_BIN}, so a terminal does not find the command there. Toolup puts the directory first in the Path of your Windows account, once.`,
+  );
+  expect(texts.some((text) => text.includes("export PATH"))).toBe(false);
+  expect(texts).toContain("A new terminal has the directory on PATH.");
+
+  await app.press("id:confirm-path");
+  expect(app.texts()).toContain("Toolup leaves the Path of your account as it is, and does not ask again. Add the directory to PATH yourself.");
+  await app.press("Run");
+  await app.waitUntil(() => started.length === 1);
+  expect(started).toEqual([{ action: "install", tool: "jq", path: false }]);
+});
+
+test("the terminal app names the command that updates it, by how it was installed", () => {
+  expect(updateCommand("homebrew")).toBe("brew upgrade toolup");
+  expect(updateCommand("scoop")).toBe("scoop update toolup");
+  // A copy from a release: the settings point at the releases.
+  expect(updateCommand(null)).toBe(null);
 });
 
 test("asks a user whose language is Chinese about mirrors, once", async () => {

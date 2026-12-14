@@ -143,16 +143,21 @@ export type Link = { at: string; file: string };
  * `direct`: an official binary that Toolup downloads, verifies, unpacks and links itself. `{version}` in
  * its names stands for the latest version, which the task finds when it runs.
  * `path`: a line the task adds to the configuration of the user's shell.
+ * `account_path`: on Windows, the directory the task puts first in the PATH of the user's account.
  */
 export type Step =
   | { kind: "run"; program: string; args: string[]; env?: [string, string][] }
   | { kind: "remove"; path: string }
   | { kind: "verify"; last: boolean }
   | { kind: "direct"; repo: string; tag: string; asset: string; checksum: string | null; dir: string; links: Link[] }
-  | { kind: "path"; file: string; line: string };
+  | { kind: "path"; file: string; line: string }
+  | { kind: "account_path"; dir: string };
 
-/** PATH does not have `dir`. `line` in `file` puts it there, and `add` says whether the plan adds it. */
-export type PathLine = { dir: string; file: string; line: string; add: boolean };
+/**
+ * PATH does not have `dir`. `line` in `file` puts it there, and `add` says whether the plan adds it. On Windows
+ * `file` and `line` are `null`: the directory goes into the PATH of the user's account.
+ */
+export type PathLine = { dir: string; file: string | null; line: string | null; add: boolean };
 
 export type Plan = {
   tool: string;
@@ -294,6 +299,8 @@ export type Appearance = "system" | "light" | "dark";
 /** `proxy`: `http://host:port`, or empty for none of Toolup's own. `catalog.auto`: the app looks for a newer catalog at start and once a day. */
 export type Settings = {
   path_declined: boolean;
+  /** Toolup put the bin directory in the PATH of the user's account, on Windows. */
+  path_account: boolean;
   proxy: string;
   mirrors: Mirrors;
   catalog: { auto: boolean; url: string };
@@ -321,13 +328,31 @@ export type Mirror = { source: "npm" | "homebrew" | "cargo" | "uv"; by: string; 
 
 /**
  * Where the bin directory of official binaries stands with PATH. `file` and `line`: the configuration file of
- * the user's shell and the line for it, `null` for a shell Toolup does not know. `added`: the file has the
- * line. `ours`: under Toolup's comment, so Toolup can take it out.
+ * the user's shell and the line for it, `null` for a shell Toolup does not know and on Windows. `account`: on
+ * Windows, the directory goes into the PATH of the user's account. `added`: the file has the line, or the PATH
+ * of the account has the directory. `ours`: Toolup put it there, so Toolup can take it out.
  */
-export type PathState = { dir: string; on_path: boolean; file: string | null; line: string | null; added: boolean; ours: boolean };
+export type PathState = {
+  dir: string;
+  on_path: boolean;
+  file: string | null;
+  line: string | null;
+  account: boolean;
+  added: boolean;
+  ours: boolean;
+};
 
 /** The settings and what the settings page shows beside them. `inherited_proxy`: the proxy this program started with. */
-export type Preferences = { settings: Settings; file: string; mirrors: Mirror[]; inherited_proxy: string | null; path: PathState; catalog: CatalogStatus };
+export type Preferences = {
+  settings: Settings;
+  file: string;
+  mirrors: Mirror[];
+  inherited_proxy: string | null;
+  path: PathState;
+  catalog: CatalogStatus;
+  /** How this program was installed, which says how the terminal app updates. `null`: from a release. */
+  installed_by: Source | null;
+};
 
 function preferencesOf(text: string): Preferences {
   const answer = JSON.parse(text);

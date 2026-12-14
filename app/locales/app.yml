@@ -238,6 +238,12 @@ confirm:
   path_without:
     en: Toolup leaves the file as it is, and does not ask again. Add the directory to PATH yourself.
     zh: Toolup 不改这个文件，之后也不再默认勾选。请自己把这个目录加入 PATH。
+  path_why_account:
+    en: "PATH does not have %{dir}, so a terminal does not find the command there. Toolup puts the directory first in the Path of your Windows account, once."
+    zh: "%{dir} 不在 PATH 上，终端找不到放在那里的命令。Toolup 把这个目录加到 Windows 账户的 Path 最前面，只加一次。"
+  path_without_account:
+    en: Toolup leaves the Path of your account as it is, and does not ask again. Add the directory to PATH yourself.
+    zh: Toolup 不改账户的 Path，之后也不再默认勾选。请自己把这个目录加入 PATH。
   proxy:
     en: "Through the proxy %{proxy}."
     zh: "经过代理 %{proxy}。"
@@ -613,6 +619,21 @@ settings:
   path_unknown:
     en: "Toolup does not know the configuration file of this shell. Add the directory to PATH yourself."
     zh: "Toolup 不认识这个 shell 的配置文件，请自己把这个目录加入 PATH。"
+  path_added_account:
+    en: "The Path of your Windows account has %{dir}: a new terminal has it. The PATH Toolup was started with does not."
+    zh: "Windows 账户的 Path 里已有 %{dir}，新开的终端里有它。Toolup 启动时的 PATH 里还没有。"
+  path_account:
+    en: 'Toolup puts the directory first in the Path of your Windows account, in HKEY_CURRENT_USER\Environment.'
+    zh: 'Toolup 把这个目录加到 Windows 账户的 Path 最前面，位置在 HKEY_CURRENT_USER\Environment。'
+  path_add_account:
+    en: Add to PATH
+    zh: 加入 PATH
+  path_remove_account:
+    en: Take it out
+    zh: 撤销
+  path_yours_account:
+    en: "The Path of your account has this directory, and Toolup did not put it there: it stays."
+    zh: "账户的 Path 里已有这个目录，不是 Toolup 加的，保持原样。"
   file:
     en: "These settings are in %{file}."
     zh: "这些设置保存在 %{file}。"
@@ -631,6 +652,12 @@ settings:
   app_development:
     en: "A development build, which does not update itself."
     zh: "开发版本，不会自动更新。"
+  app_update_terminal:
+    en: "The terminal app does not update itself. This command updates it:"
+    zh: "终端版不会自动更新，用这条命令更新："
+  app_update_release:
+    en: "The terminal app does not update itself. Download the newest release from https://github.com/fengmk2/toolup/releases/latest and put it in place of this one."
+    zh: "终端版不会自动更新。请从 https://github.com/fengmk2/toolup/releases/latest 下载最新版本，替换当前这一份。"
 self_update:
   available:
     en: "Toolup %{version} is available"

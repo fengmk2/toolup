@@ -1,8 +1,9 @@
 //! The one change Toolup makes outside its own directories: a line in the configuration of the
-//! user's shell that puts the bin directory of the binaries it installs on PATH. A plan shows
-//! the file and the line before a task adds them. The task adds them once, under a comment that
-//! says what added them, and a user who said no is not asked to say it again. The settings page
-//! shows where the directory stands with PATH, adds the line, and takes it out again.
+//! user's shell that puts the bin directory of the binaries it installs on PATH, or on Windows
+//! the directory in the PATH of the user's account ([`account_path`]). A plan shows the file and
+//! the line before a task adds them. The task adds them once, under a comment that says what
+//! added them, and a user who said no is not asked to say it again. The settings page shows where
+//! the directory stands with PATH, adds the line, and takes it out again.
 
 use std::fs;
 use std::io::Write;
@@ -13,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::catalog::Platform;
 use crate::machine::Machine;
 use crate::settings::Settings;
-use crate::{sources, store};
+use crate::{account_path, sources, store};
 
 /// The comment above the line.
 pub const MARK: &str = "# Added by Toolup: the commands of the tools it installed";
@@ -23,9 +24,10 @@ pub const MARK: &str = "# Added by Toolup: the commands of the tools it installe
 pub struct PathLine {
     /// The directory that PATH does not have.
     pub dir: PathBuf,
-    /// The configuration file of the user's shell.
-    pub file: PathBuf,
-    pub line: String,
+    /// The configuration file of the user's shell, and the line for it. `None` on Windows, where
+    /// the directory goes into the PATH of the user's account.
+    pub file: Option<PathBuf>,
+    pub line: Option<String>,
     /// The plan adds the line. `false` when the user said no, for this plan or an earlier one.
     pub add: bool,
 }
@@ -37,18 +39,24 @@ pub fn on_path(machine: &Machine, dir: &Path) -> bool {
 }
 
 /// The line that puts the bin directory of Toolup's own installs on PATH. `None` when PATH has
-/// the directory, when the shell's configuration has the line already (a new terminal has the
-/// directory then), for a shell Toolup does not know, and on Windows, where PATH is a setting of
-/// the user's account that this version does not change.
+/// the directory, when the shell's configuration or the PATH of the account has it already (a new
+/// terminal has the directory then), and for a shell Toolup does not know.
 pub fn offer(machine: &Machine) -> Option<PathLine> {
     let dir = machine.bin_dir();
-    if on_path(machine, &dir) {
+    if on_path(machine, &dir) || configured(machine) {
         return None;
     }
-    let (file, line) = line_for(machine, &dir)?;
-    if has_line(&file, &line) {
-        return None;
-    }
+    let (file, line) = match machine.platform {
+        // A PATH of the account that does not read is no place to offer.
+        Platform::Windows => {
+            account_path::value().ok()?;
+            (None, None)
+        }
+        _ => {
+            let (file, line) = line_for(machine, &dir)?;
+            (Some(file), Some(line))
+        }
+    };
     Some(PathLine {
         dir,
         file,
@@ -57,10 +65,16 @@ pub fn offer(machine: &Machine) -> Option<PathLine> {
     })
 }
 
-/// Whether the configuration of the user's shell has the line: a new terminal has the bin
-/// directory on PATH, also when this program was started without it.
+/// Whether the configuration of the user's shell has the line, or on Windows the PATH of the
+/// account has the directory: a new terminal has the bin directory on PATH, also when this
+/// program was started without it.
 pub fn configured(machine: &Machine) -> bool {
-    let line = line_for(machine, &machine.bin_dir());
+    let dir = machine.bin_dir();
+    if machine.platform == Platform::Windows {
+        let value = account_path::value();
+        return value.is_ok_and(|value| account_path::has(&value, &dir, machine));
+    }
+    let line = line_for(machine, &dir);
     line.is_some_and(|(file, line)| has_line(&file, &line))
 }
 
@@ -186,14 +200,34 @@ pub struct State {
     /// does not know, and on Windows.
     pub file: Option<PathBuf>,
     pub line: Option<String>,
-    /// The file has the line: a new terminal has the directory on PATH.
+    /// On Windows: the directory goes into the PATH of the user's account, which reads.
+    pub account: bool,
+    /// The file has the line, or the PATH of the account has the directory: a new terminal has
+    /// the directory on PATH.
     pub added: bool,
-    /// The line stands under Toolup's comment, so Toolup can take it out again.
+    /// The line stands under Toolup's comment, or Toolup put the directory in the PATH of the
+    /// account, so Toolup can take it out again.
     pub ours: bool,
 }
 
 pub fn state(machine: &Machine) -> State {
     let dir = machine.bin_dir();
+    if machine.platform == Platform::Windows {
+        let value = account_path::value();
+        let entry = dir.display().to_string();
+        let ours = value.as_ref().is_ok_and(|value| {
+            Settings::load(machine).path_account && value.split(';').any(|found| found == entry)
+        });
+        return State {
+            on_path: on_path(machine, &dir),
+            account: value.is_ok(),
+            added: value.is_ok_and(|value| account_path::has(&value, &dir, machine)),
+            ours,
+            file: None,
+            line: None,
+            dir,
+        };
+    }
     let known = line_for(machine, &dir);
     let text = known
         .as_ref()
@@ -205,6 +239,7 @@ pub fn state(machine: &Machine) -> State {
     State {
         on_path: on_path(machine, &dir),
         dir,
+        account: false,
         added: at.is_some(),
         ours: lines
             .windows(2)
@@ -217,21 +252,47 @@ pub fn state(machine: &Machine) -> State {
 /// Adds the line or takes it out, as the user asked on the settings page, and keeps that as the
 /// answer the next plan starts from. `false` when there was nothing to change.
 pub fn set(machine: &Machine, add_it: bool) -> Result<bool, String> {
-    let (file, line) = line_for(machine, &machine.bin_dir())
-        .ok_or("Toolup does not know the configuration file of this shell")?;
-    let changed = match add_it {
-        true => add(&file, &line),
-        false => remove(&file, &line),
-    };
-    let changed =
-        changed.map_err(|error| format!("{} was not changed: {error}", file.display()))?;
+    let dir = machine.bin_dir();
     let mut settings = Settings::load(machine);
-    if settings.path_declined == add_it {
+    let changed = if machine.platform == Platform::Windows {
+        let changed = match add_it {
+            true => account_path::add(&dir, machine)?,
+            // Only an entry Toolup put there goes.
+            false if settings.path_account => account_path::remove(&dir)?,
+            false => false,
+        };
+        if changed {
+            settings.path_account = add_it;
+        }
+        changed
+    } else {
+        let (file, line) = line_for(machine, &dir)
+            .ok_or("Toolup does not know the configuration file of this shell")?;
+        let changed = match add_it {
+            true => add(&file, &line),
+            false => remove(&file, &line),
+        };
+        changed.map_err(|error| format!("{} was not changed: {error}", file.display()))?
+    };
+    if settings.path_declined == add_it || changed {
         settings.path_declined = !add_it;
         let kept = settings.save(machine);
         kept.map_err(|error| format!("the answer was not kept: {error}"))?;
     }
     Ok(changed)
+}
+
+/// Puts the bin directory in the PATH of the user's account, for a task, and keeps that Toolup
+/// put it there. `false` when the PATH of the account has it already.
+pub fn add_to_account(machine: &Machine) -> Result<bool, String> {
+    let added = account_path::add(&machine.bin_dir(), machine)?;
+    if added {
+        let mut settings = Settings::load(machine);
+        settings.path_account = true;
+        let kept = settings.save(machine);
+        kept.map_err(|error| format!("the change was not kept: {error}"))?;
+    }
+    Ok(added)
 }
 
 /// Whether the user said no to the line before.

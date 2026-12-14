@@ -153,9 +153,10 @@ A `direct` recipe uses placeholders: `{version}` and `{arch}` in `tag`, `asset` 
 for the release file.
 
 The latest version is the tag that the `releases/latest` page of `repo` leads to. `asset` is the name of one release
-file: a `.tar.gz` (or `.tgz`) with the executables inside, at the paths `[recipe.bins]` gives, or the executable
-itself, and then the recipe has no `[recipe.bins]`. A recipe with another kind of archive stays in the catalog, and
-the app says that it needs a newer version. `checksum` names a release file with lines of `<sha256>  <file name>`,
+file: a `.tar.gz` (or `.tgz`) or a `.zip` with the executables inside, at the paths `[recipe.bins]` gives, or the
+executable itself, and then the recipe has no `[recipe.bins]`. A recipe with another kind of archive stays in the
+catalog, and the app says that it needs a newer version. Toolup reads `.zip` from 0.6.0: an older app says the same
+of a recipe with one. `checksum` names a release file with lines of `<sha256>  <file name>`,
 or with the one sum alone. Toolup unpacks files and directories only: an archive with a link in it is not installed.
 
 ## Compatibility

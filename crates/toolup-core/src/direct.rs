@@ -106,18 +106,21 @@ pub(crate) enum Unfit {
 
 enum Format {
     TarGz,
+    Zip,
     /// The release file is the executable.
     Bare,
 }
 
 fn format(asset: &str) -> Option<Format> {
     const OTHERS: &[&str] = &[
-        ".zip", ".tar", ".xz", ".txz", ".bz2", ".tbz", ".zst", ".7z", ".gz", ".pkg", ".dmg",
-        ".msi", ".deb", ".rpm", ".apk",
+        ".tar", ".xz", ".txz", ".bz2", ".tbz", ".zst", ".7z", ".gz", ".pkg", ".dmg", ".msi",
+        ".deb", ".rpm", ".apk",
     ];
     let name = asset.to_ascii_lowercase();
     if name.ends_with(".tar.gz") || name.ends_with(".tgz") {
         Some(Format::TarGz)
+    } else if name.ends_with(".zip") {
+        Some(Format::Zip)
     } else if OTHERS.iter().any(|suffix| name.ends_with(suffix)) {
         None
     } else {
@@ -126,7 +129,7 @@ fn format(asset: &str) -> Option<Format> {
 }
 
 /// Whether `asset` is an archive, with the executables at paths inside it. This version of
-/// Toolup unpacks `.tar.gz`, and a recipe with another archive waits for a newer one.
+/// Toolup unpacks `.tar.gz` and `.zip`, and a recipe with another archive waits for a newer one.
 pub(crate) fn is_archive(asset: &str) -> bool {
     !matches!(format(asset), Some(Format::Bare))
 }
@@ -150,7 +153,7 @@ pub(crate) fn download(
         _ => bin.to_string(),
     };
     let links: Vec<Link> = match format(&asset).ok_or(Unfit::Format)? {
-        Format::TarGz => recipe
+        Format::TarGz | Format::Zip => recipe
             .bins
             .iter()
             .map(|(bin, file)| Link {
@@ -322,6 +325,7 @@ pub(crate) fn install(
 
     match format(&asset) {
         Some(Format::TarGz) => unpack(&file, &stage, cancel)?,
+        Some(Format::Zip) => unzip(&file, &stage, cancel)?,
         Some(Format::Bare) => {
             let to = stage.join(fill(&download.links[0].file));
             fs::rename(&file, &to).map_err(|error| format!("{}: {error}", to.display()))?;
@@ -527,11 +531,7 @@ fn unpack(archive: &Path, to: &Path, cancel: &AtomicBool) -> Result<(), Stop> {
         files += 1;
         bytes += entry.size();
         if files > FILE_LIMIT || bytes > UNPACK_LIMIT {
-            return Err(format!(
-                "the release file holds more than {FILE_LIMIT} files or {UNPACK_LIMIT} bytes. \
-                 {NOTHING}"
-            )
-            .into());
+            return Err(too_much().into());
         }
         let wrote = |error: std::io::Error| format!("{}: {error}", target.display());
         if kind.is_dir() {
@@ -544,6 +544,83 @@ fn unpack(archive: &Path, to: &Path, cancel: &AtomicBool) -> Result<(), Stop> {
         }
     }
     Ok(())
+}
+
+/// Unpacks the files and directories of a `.zip` into `to`, under the rules of [`unpack`]. Zip
+/// names part with `/`, and some tools on Windows write `\`.
+fn unzip(archive: &Path, to: &Path, cancel: &AtomicBool) -> Result<(), Stop> {
+    let name = archive.display();
+    let problem = |error: std::io::Error| format!("{name}: {error}");
+    let file = fs::File::open(archive).map_err(problem)?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|error| format!("{name}: {error}"))?;
+    if zip.len() > FILE_LIMIT {
+        return Err(too_much().into());
+    }
+    let mut bytes = 0u64;
+    for index in 0..zip.len() {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Stop::Cancelled);
+        }
+        let mut entry = zip
+            .by_index(index)
+            .map_err(|error| format!("{name}: {error}"))?;
+        let path = entry
+            .name()
+            .map_err(|error| format!("{name}: {error}"))?
+            .into_owned();
+        if entry.is_symlink() {
+            return Err(format!(
+                "the release file has {path}, which is neither a file nor a directory. {NOTHING}"
+            )
+            .into());
+        }
+        let target = zip_target(to, &path).ok_or_else(|| {
+            format!("the release file has {path}, which is outside its own directory. {NOTHING}")
+        })?;
+        if target == to {
+            continue;
+        }
+        let wrote = |error: std::io::Error| format!("{}: {error}", target.display());
+        if entry.is_dir() {
+            fs::create_dir_all(&target).map_err(wrote)?;
+            continue;
+        }
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(wrote)?;
+        }
+        let mut out = fs::File::create(&target).map_err(wrote)?;
+        // The size a zip states may be a lie: what counts is what it unpacks to.
+        let room = UNPACK_LIMIT - bytes + 1;
+        bytes += std::io::copy(&mut (&mut entry).take(room), &mut out).map_err(wrote)?;
+        if bytes > UNPACK_LIMIT {
+            return Err(too_much().into());
+        }
+    }
+    Ok(())
+}
+
+fn too_much() -> String {
+    format!(
+        "the release file holds more than {FILE_LIMIT} files or {UNPACK_LIMIT} bytes. {NOTHING}"
+    )
+}
+
+/// Where the zip entry `name` lands in `to`. `None` for a name that leads out of it: a part
+/// `..`, a name from the root, or a drive.
+fn zip_target(to: &Path, name: &str) -> Option<PathBuf> {
+    if name.starts_with(['/', '\\']) {
+        return None;
+    }
+    let mut target = to.to_path_buf();
+    for part in name.split(['/', '\\']) {
+        match part {
+            "" | "." => {}
+            ".." => return None,
+            part if part.contains(':') => return None,
+            part => target.push(part),
+        }
+    }
+    Some(target)
 }
 
 /// Lets everyone read and run `path`.
@@ -620,7 +697,9 @@ mod tests {
         assert!(unpacks("gh_2.80.0_linux_arm64.tgz") && is_archive("gh_2.80.0_linux_arm64.tgz"));
         assert!(unpacks("jq-linux-arm64") && !is_archive("jq-linux-arm64"));
         assert!(unpacks("jq-windows-amd64.exe") && !is_archive("jq-windows-amd64.exe"));
-        for other in ["fd.zip", "bat.tar.xz", "tool.pkg", "tool.gz"] {
+        assert!(unpacks("ripgrep-15.1.0-x86_64-pc-windows-msvc.zip"));
+        assert!(is_archive("fd-v10.4.0-x86_64-pc-windows-msvc.ZIP"));
+        for other in ["bat.tar.xz", "tool.pkg", "tool.gz", "tool.7z"] {
             assert!(!unpacks(other) && is_archive(other), "{other}");
         }
     }

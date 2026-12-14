@@ -10,6 +10,7 @@ use serde_json::json;
 use toolup_core::delivery::{self, Ask, Current, Outcome, Shipped};
 use toolup_core::history::History;
 use toolup_core::latest;
+use toolup_core::machine;
 use toolup_core::rules;
 use toolup_core::settings::{self, MIRRORS, PROXY_VARS};
 use toolup_core::shell;
@@ -301,8 +302,8 @@ fn current() -> Current {
 }
 
 /// The settings, the file they are in, the mirrors of the preset, the proxy this program
-/// started with (without a login), where the bin directory stands with PATH, and which catalog
-/// the app works with. The proxy the user set crosses with its login: the settings page is
+/// started with (without a login), where the bin directory stands with PATH, which catalog the
+/// app works with, and how this program was installed (Homebrew, Scoop, or `null`). The proxy the user set crosses with its login: the settings page is
 /// where the user typed it.
 fn preferences(machine: &Machine) -> serde_json::Value {
     let inherited = PROXY_VARS.iter().find_map(|name| machine.var(name));
@@ -313,6 +314,9 @@ fn preferences(machine: &Machine) -> serde_json::Value {
         "inherited_proxy": inherited.map(settings::without_login),
         "path": shell::state(machine),
         "catalog": delivery::status(machine, &Shipped::builtin(), &current()),
+        "installed_by": std::env::current_exe()
+            .ok()
+            .and_then(|exe| machine::installed_by(&exe.canonicalize().unwrap_or(exe))),
     })
 }
 

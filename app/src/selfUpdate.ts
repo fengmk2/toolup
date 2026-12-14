@@ -18,6 +18,13 @@ export function appVersion(): { version: string; build: number | null } | null {
 /** Whether this app updates itself: a packaged windowed app. Homebrew installs and updates the terminal app. */
 export const updatesItself = () => platform.idiom !== "terminal" && appVersion() !== null;
 
+/** The command that updates a terminal app the package manager `by` installed. `null`: one from a release. */
+export function updateCommand(by: string | null): string | null {
+  if (by === "homebrew") return "brew upgrade toolup";
+  if (by === "scoop") return "scoop update toolup";
+  return null;
+}
+
 /** Where the app's own update stands. */
 export type Stage =
   /** No check found anything yet, or a check the user did not ask for failed. */

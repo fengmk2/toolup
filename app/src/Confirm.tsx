@@ -48,7 +48,7 @@ export function Confirm(props: { ask: Ask | null; home: string; onConfirm: (path
     offer.plan.steps.slice(from, to).flatMap((step, index) => {
       const text = shortLine(offer.lines[from + index], props.home);
       // The line for PATH has its own place in the box, with the user's answer.
-      if (step.kind === "verify" || step.kind === "path") return [];
+      if (step.kind === "verify" || step.kind === "path" || step.kind === "account_path") return [];
       if (step.kind === "direct") return directLines(step);
       return [step.kind === "run" ? `$ ${text}` : t("confirm.remove", { path: text })];
     });
@@ -138,11 +138,20 @@ export function Confirm(props: { ask: Ask | null; home: string; onConfirm: (path
                   {t("confirm.path", { dir: short(pathLine()!.dir, props.home) })}
                 </Text>
               </Checkbox>
+              {pathLine()!.file && pathLine()!.line ? (
+                <View style={{ gap: 0 }}>
+                  <Text class="text-muted-foreground">
+                    {t("confirm.path_why", { dir: short(pathLine()!.dir, props.home), file: short(pathLine()!.file!, props.home) })}
+                  </Text>
+                  <Text class="text-foreground" style={{ ...mono, fontSize: 12, userSelect: "text" }}>{pathLine()!.line!}</Text>
+                </View>
+              ) : (
+                // Windows: the directory goes into the PATH of the user's account.
+                <Text class="text-muted-foreground">{t("confirm.path_why_account", { dir: short(pathLine()!.dir, props.home) })}</Text>
+              )}
               <Text class="text-muted-foreground">
-                {t("confirm.path_why", { dir: short(pathLine()!.dir, props.home), file: short(pathLine()!.file, props.home) })}
+                {t(addsPath() ? "confirm.path_after" : pathLine()!.file ? "confirm.path_without" : "confirm.path_without_account")}
               </Text>
-              <Text class="text-foreground" style={{ ...mono, fontSize: 12, userSelect: "text" }}>{pathLine()!.line}</Text>
-              <Text class="text-muted-foreground">{t(addsPath() ? "confirm.path_after" : "confirm.path_without")}</Text>
             </View>
           ) : null}
         </View>

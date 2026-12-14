@@ -33,6 +33,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use crate::account_path;
 use crate::catalog::{self, Catalog, Method, Recipe, SourceKind, Tool};
 use crate::direct::{self, Download, Stop, Unfit};
 use crate::history::{self, History, Record};
@@ -42,7 +43,7 @@ use crate::scan::{self, Instance, Place, Report, Standing, ToolReport};
 use crate::settings::{MIRRORS, Mirrors, Settings};
 use crate::shell::{self, PathLine};
 use crate::vite_plus;
-use crate::{latest, process, sources, version, winget};
+use crate::{latest, process, scoop, sources, version, winget};
 
 /// How long a command gets to end after it was asked to, before it is killed.
 const GRACE: Duration = Duration::from_secs(5);
@@ -101,6 +102,10 @@ pub enum Step {
     /// A line to add to the configuration of the user's shell, which puts the bin directory of
     /// the official binaries on PATH.
     Path { file: PathBuf, line: String },
+    /// On Windows: the bin directory of the official binaries, to put first in the PATH of the
+    /// user's account.
+    #[serde(rename = "account_path")]
+    AccountPath { dir: PathBuf },
 }
 
 impl Step {
@@ -119,6 +124,9 @@ impl Step {
             Step::Verify { .. } => "check the new installation".to_string(),
             Step::Direct(download) => download.url(),
             Step::Path { file, line } => format!("{line} >> {}", file.display()),
+            Step::AccountPath { dir } => {
+                format!("{} first in Path of {}", dir.display(), account_path::SHOWN)
+            }
         }
     }
 }
@@ -334,8 +342,13 @@ pub fn plan(
     {
         offer.add = request.path.unwrap_or(offer.add);
         if offer.add {
-            let (file, line) = (offer.file.clone(), offer.line.clone());
-            plan.steps.insert(at + 1, Step::Path { file, line });
+            let step = match (offer.file.clone(), offer.line.clone()) {
+                (Some(file), Some(line)) => Step::Path { file, line },
+                _ => Step::AccountPath {
+                    dir: offer.dir.clone(),
+                },
+            };
+            plan.steps.insert(at + 1, step);
         }
         plan.path = Some(offer);
     }
@@ -527,6 +540,20 @@ impl<'a> Planner<'a> {
                 SourceKind::Winget,
                 vec![self.winget("install", &package.package)],
             ),
+            Method::Scoop(package) => {
+                let mut steps = Vec::new();
+                let name = match &package.bucket {
+                    Some(bucket) => {
+                        if !scoop::has_bucket(self.machine, bucket) {
+                            steps.push(self.run("scoop", &["bucket", "add", bucket]));
+                        }
+                        format!("{bucket}/{}", package.package)
+                    }
+                    None => package.package.clone(),
+                };
+                steps.push(self.run("scoop", &["install", &name]));
+                (SourceKind::Scoop, steps)
+            }
             Method::Npm(package) => {
                 let registry = self.mirrors.npm_args();
                 let mut args = vec!["install", "-g"];
@@ -545,10 +572,6 @@ impl<'a> Planner<'a> {
             Method::Direct(recipe) => (SourceKind::Direct, vec![self.direct(recipe)?]),
             Method::Unsupported | Method::Unavailable => return Err(Refusal::NoRecipe),
             Method::NeedsNewerApp { .. } => return Err(Refusal::NeedsNewerApp),
-            method => match method.kind() {
-                Some(source) => return Err(Refusal::SourceNotReady { source }),
-                None => return Err(Refusal::NoRecipe),
-            },
         })
     }
 
@@ -653,6 +676,10 @@ impl<'a> Planner<'a> {
             SourceKind::Winget => {
                 let verb = if update { "upgrade" } else { "uninstall" };
                 vec![self.winget(verb, package()?)]
+            }
+            SourceKind::Scoop => {
+                let verb = if update { "update" } else { "uninstall" };
+                vec![self.run("scoop", &[verb, package()?])]
             }
             // A shim downloads a removed version again at its next run.
             SourceKind::VitePlus if !update => return Err(Refusal::KeptByVitePlus),
@@ -901,7 +928,8 @@ pub fn run(
                 Ok(()) => {
                     // The last check of a migration says the same, with what PATH resolves.
                     let dir = machine.bin_dir();
-                    let adds = |step: &Step| matches!(step, Step::Path { .. });
+                    let adds =
+                        |step: &Step| matches!(step, Step::Path { .. } | Step::AccountPath { .. });
                     if plan.action != Action::Migrate
                         && !plan.steps.iter().any(adds)
                         && !shell::on_path(machine, &dir)
@@ -933,6 +961,24 @@ pub fn run(
                          yourself: {text}",
                         plan.name,
                         file.display()
+                    ));
+                }
+            },
+            Step::AccountPath { dir } => match shell::add_to_account(machine) {
+                Ok(true) => line(format!(
+                    "put {} first in the Path of your account. A new terminal has it on PATH.",
+                    dir.display()
+                )),
+                Ok(false) => line(format!(
+                    "the Path of your account has {} already",
+                    dir.display()
+                )),
+                Err(error) => {
+                    return failed(format!(
+                        "{} is installed. The Path of your account was not changed ({error}): \
+                         add {} to it yourself",
+                        plan.name,
+                        dir.display()
                     ));
                 }
             },
@@ -1070,13 +1116,22 @@ fn execute(
             .then(|| winget::command(machine))
             .flatten()
     };
+    // Scoop's installer puts its shims on the PATH of the account, which this program may have
+    // started before.
+    let scoop_shim = || {
+        (program == "scoop")
+            .then(|| scoop::command(machine))
+            .flatten()
+    };
     let resolved = match named_by_path {
         true => PathBuf::from(program),
         false => on_path()
             .or_else(beside_the_cellar)
             .or_else(alias)
+            .or_else(scoop_shim)
             .ok_or_else(|| match program {
                 "winget" => winget::missing(),
+                "scoop" => scoop::missing(),
                 _ => format!("`{program}` was not found on PATH"),
             })?,
     };

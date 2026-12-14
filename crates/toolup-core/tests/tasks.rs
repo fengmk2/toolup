@@ -423,6 +423,135 @@ fn winget_installs_updates_and_uninstalls_its_packages() {
 }
 
 #[test]
+fn scoop_installs_updates_and_uninstalls_its_apps() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().canonicalize().unwrap().join("home");
+    let scoop = home.join("scoop");
+    let machine = Machine {
+        platform: Platform::Windows,
+        arch: Arch::X64,
+        home: home.clone(),
+        path: vec![scoop.join("shims")],
+        pathext: vec![".exe".to_string()],
+        env: BTreeMap::new(),
+    };
+    // ripgrep and bat through Scoop, bat from the extras bucket.
+    let recipe = |id: &str, scoop: &str| {
+        let text = FILES
+            .iter()
+            .find(|(name, _)| *name == format!("{id}.toml"))
+            .unwrap()
+            .1;
+        let (start, end) = (
+            text.find("[[recipe]]\nplatforms = [\"windows\"]").unwrap(),
+            text.len(),
+        );
+        let windows = &text[start..end];
+        let end = windows[1..]
+            .find("[[recipe]]")
+            .map_or(windows.len(), |at| at + 1);
+        text.replace(&windows[..end], &format!("[[recipe]]\nplatforms = [\"windows\"]\nsource = \"scoop\"\n{scoop}\ndocs = \"https://scoop.sh\"\n\n[recipe.reason]\nen = \"Scoop.\"\nzh = \"Scoop。\"\n\n"))
+    };
+    let files = [
+        (
+            "homebrew.toml".to_string(),
+            FILES
+                .iter()
+                .find(|(name, _)| *name == "homebrew.toml")
+                .unwrap()
+                .1
+                .to_string(),
+        ),
+        (
+            "ripgrep.toml".to_string(),
+            recipe("ripgrep", "package = \"ripgrep\""),
+        ),
+        (
+            "bat.toml".to_string(),
+            recipe("bat", "package = \"bat\"\nbucket = \"extras\""),
+        ),
+    ];
+    let (catalog, problems) = Catalog::parse(
+        files
+            .iter()
+            .map(|(name, text)| (name.as_str(), text.as_str())),
+    );
+    assert!(problems.is_empty(), "{problems:?}");
+    let planned = |report: &Report, action, tool, instance| {
+        let plan = plan(&catalog, &machine, report, &request(action, tool, instance))?;
+        Ok((plan.source, lines(&plan)))
+    };
+    let scoop_does = |lines: &[&str]| {
+        Ok((
+            SourceKind::Scoop,
+            lines
+                .iter()
+                .map(|line| line.to_string())
+                .collect::<Vec<_>>(),
+        ))
+    };
+
+    // An app from another bucket adds the bucket first, once.
+    let report = scan(&catalog, &machine);
+    assert_eq!(
+        planned(&report, Action::Install, "ripgrep", None),
+        scoop_does(&["scoop install ripgrep"])
+    );
+    assert_eq!(
+        planned(&report, Action::Install, "bat", None),
+        scoop_does(&["scoop bucket add extras", "scoop install extras/bat"])
+    );
+    std::fs::create_dir_all(scoop.join("buckets/extras/bucket")).unwrap();
+    assert_eq!(
+        planned(&report, Action::Install, "bat", None),
+        scoop_does(&["scoop install extras/bat"])
+    );
+
+    // ripgrep, once Scoop installed it: its shim names the executable in the app's directory.
+    let rg = scoop.join("apps/ripgrep/15.0.0/rg.exe");
+    executable(&rg, "ripgrep 15.0.0");
+    executable(&scoop.join("shims/rg.exe"), "ripgrep 15.0.0");
+    write(
+        &scoop.join("shims/rg.shim"),
+        &format!("path = \"{}\"\n", rg.display()),
+    );
+    write(
+        &scoop.join("apps/ripgrep/current/install.json"),
+        r#"{"bucket": "main"}"#,
+    );
+    write(
+        &scoop.join("buckets/main/bucket/ripgrep.json"),
+        r#"{"version": "15.1.0"}"#,
+    );
+    let report = scan(&catalog, &machine);
+    let ripgrep = instance(&report, "ripgrep", SourceKind::Scoop);
+    assert!(
+        ripgrep.is_some(),
+        "{:?}",
+        found(&report, "ripgrep").instances
+    );
+    assert_eq!(
+        planned(&report, Action::Install, "ripgrep", None),
+        Err(Refusal::AlreadyInstalled)
+    );
+    assert_eq!(
+        planned(&report, Action::Update, "ripgrep", ripgrep),
+        scoop_does(&["scoop update ripgrep"])
+    );
+    assert_eq!(
+        planned(&report, Action::Uninstall, "ripgrep", ripgrep),
+        scoop_does(&["scoop uninstall ripgrep"])
+    );
+
+    // The update check reads the app's bucket.
+    let report = latest::check(report, &catalog, &machine, &Pages(&[]));
+    assert_eq!(
+        checked(&report, "ripgrep"),
+        [(SourceKind::Scoop, Some("15.0.0"), Some("15.1.0"), true)]
+    );
+}
+
+#[test]
 fn installing_through_homebrew_needs_homebrew() {
     // A Mac without Homebrew: `brew install` could only fail, so the app asks for Homebrew first.
     let fixture = fixture(|_, _| {});
@@ -964,9 +1093,11 @@ fn a_failed_command_stops_the_task_and_keeps_its_output() {
             .contains(&r#"Error: No available formula with the name "broken"."#.to_string())
     );
 
-    // A command that is not there. For `winget`, App Installer may not be registered yet.
+    // A command that is not there. For `winget`, App Installer may not be registered yet, and
+    // Scoop installs for one user.
     for (program, said) in [
-        ("scoop", "`scoop` was not found on PATH"),
+        ("pipx", "`pipx` was not found on PATH"),
+        ("scoop", "Scoop is not installed for this user"),
         (
             "winget",
             "run in PowerShell: Add-AppxPackage -RegisterByFamilyName",

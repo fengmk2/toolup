@@ -19,6 +19,9 @@ use crate::store;
 pub struct Settings {
     /// The user said no to the line that puts the bin directory on PATH.
     pub path_declined: bool,
+    /// Toolup put the bin directory in the PATH of the user's account, on Windows, and may take
+    /// it out again.
+    pub path_account: bool,
     /// `http://host:port`. Empty: Toolup sets no proxy of its own, and the commands see the
     /// proxy variables this program started with.
     pub proxy: String,

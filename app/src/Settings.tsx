@@ -7,7 +7,7 @@ import { t } from "nsh/i18n";
 import { configure, display, lookForCatalog, onLook, preferences, setPath } from "./core";
 import type { Appearance, CatalogStatus, Language, Mirror, Mirrors, Preferences } from "./core";
 import { dot, mark } from "./Check";
-import { appVersion, updatesItself } from "./selfUpdate";
+import { appVersion, updateCommand, updatesItself } from "./selfUpdate";
 import type { SelfUpdate } from "./selfUpdate";
 import { Notes, UpdateSteps } from "./AppUpdate";
 import { buttonClass, inputClass, mono, short, when } from "./text";
@@ -187,6 +187,7 @@ export function Settings(props: { home: string; update: SelfUpdate; onChanged: (
     const dir = short(state.dir, props.home);
     if (state.on_path) return t("settings.path_on", { dir });
     if (state.added && state.file) return t("settings.path_added", { dir, file: short(state.file, props.home) });
+    if (state.added && state.account) return t("settings.path_added_account", { dir });
     return t("settings.path_off", { dir });
   };
 
@@ -292,7 +293,24 @@ export function Settings(props: { home: string; update: SelfUpdate; onChanged: (
           <View class="border-border" style={{ ...part, gap: terminal ? 0 : 6 }}>
             {heading(t("settings.path"))}
             <Text class="text-foreground">{pathStatus(prefs()!.path)}</Text>
-            {prefs()!.path.on_path && !prefs()!.path.ours ? null : prefs()!.path.file && prefs()!.path.line ? (
+            {prefs()!.path.on_path && !prefs()!.path.ours ? null : prefs()!.path.account ? (
+              <View style={{ gap: terminal ? 0 : 6 }}>
+                {muted(t("settings.path_account"))}
+                <View style={{ flexDirection: "row", gap: 12 }}>
+                  {!prefs()!.path.added ? (
+                    <Button onPress={() => void path(true)} class={buttonClass} testID="path-add">
+                      <Text class="text-foreground">{t("settings.path_add_account")}</Text>
+                    </Button>
+                  ) : prefs()!.path.ours ? (
+                    <Button onPress={() => void path(false)} class={buttonClass} testID="path-remove">
+                      <Text class="text-foreground">{t("settings.path_remove_account")}</Text>
+                    </Button>
+                  ) : (
+                    muted(t("settings.path_yours_account"))
+                  )}
+                </View>
+              </View>
+            ) : prefs()!.path.file && prefs()!.path.line ? (
               <View style={{ gap: terminal ? 0 : 6 }}>
                 {muted(t("settings.path_line", { file: short(prefs()!.path.file!, props.home) }))}
                 <Text class="text-foreground" style={{ ...mono, fontSize: 12, userSelect: "text" }}>{prefs()!.path.line!}</Text>
@@ -345,6 +363,18 @@ export function Settings(props: { home: string; update: SelfUpdate; onChanged: (
                     )}
                     {muted(t("settings.app_update_why"))}
                   </View>
+                ) : terminal ? (
+                  // The terminal app does not update itself: the way it was installed does.
+                  updateCommand(prefs()!.installed_by) ? (
+                    <View style={{ gap: 0 }}>
+                      {muted(t("settings.app_update_terminal"))}
+                      <Text class="text-foreground" style={{ ...mono, userSelect: "text" }}>
+                        {updateCommand(prefs()!.installed_by)!}
+                      </Text>
+                    </View>
+                  ) : (
+                    muted(t("settings.app_update_release"))
+                  )
                 ) : null}
               </View>
             ) : (

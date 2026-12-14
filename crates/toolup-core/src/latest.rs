@@ -21,7 +21,7 @@ use crate::machine::Machine;
 use crate::scan::{Instance, Report};
 use crate::settings::{NPM, Registries, Settings};
 use crate::sources::{self, Layout};
-use crate::{process, rules, version, vite_plus, winget};
+use crate::{process, rules, scoop, version, vite_plus, winget};
 
 /// How long Homebrew gets to answer. It may download its formula list first.
 const BREW_LIMIT: Duration = Duration::from_secs(120);
@@ -358,7 +358,7 @@ fn answer(
 }
 
 /// Fills `latest` and `outdated` for the installations Toolup can update: the ones from
-/// Homebrew, WinGet, npm, cargo and uv, the ones an official script installed, and the binaries
+/// Homebrew, WinGet, Scoop, npm, cargo and uv, the ones an official script installed, and the binaries
 /// Toolup installed itself. What it could not find out goes to `problems`, such as a formula
 /// from a tap Homebrew does not trust. The user's rules about updates are applied again, so
 /// `outdated` with a rule means: newer, and held back.
@@ -443,6 +443,18 @@ pub fn check(mut report: Report, catalog: &Catalog, machine: &Machine, web: &dyn
                     },
                     _ => (None, false),
                 },
+                // Scoop's buckets are on disk, as of the last `scoop update`.
+                (SourceKind::Scoop, _) => {
+                    let name = instance.package.as_deref();
+                    match name.and_then(|name| scoop::latest(machine, name)) {
+                        Some(latest) => {
+                            let current = instance.version.as_deref();
+                            let newer = current.is_some_and(|now| version::newer(&latest, now));
+                            (Some(latest), newer)
+                        }
+                        None => (None, false),
+                    }
+                }
                 (SourceKind::Winget, _) => match (&winget, &instance.package) {
                     (Some(Ok(outdated)), Some(package)) => {
                         let newer = outdated
