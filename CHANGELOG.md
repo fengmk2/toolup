@@ -3,13 +3,31 @@
 Toolup's releases, newest first. Versions follow [Semantic Versioning](https://semver.org): before 1.0, a minor
 version may change what the one before it did. The Release workflow takes a version's notes from its section here.
 
-## Unreleased
+## 0.5.2 - 2026-12-14
+
+The desktop app shows its own update as it downloads.
 
 - The desktop app shows its own update at the foot of the sidebar: the new version and its notes, the download as it
   runs, with Cancel, then Restart to update. A downloaded update also installs when you quit Toolup. Until now an
   alert asked, and nothing showed while the update downloaded.
 - With a language picked in the settings, the window no longer builds its views twice at start, which ran the scan
   and the update check twice.
+
+Packages:
+
+- macOS: one universal desktop app for Apple silicon and Intel, and the terminal app for each of them.
+- Linux: the desktop app and the terminal app for x86_64 and aarch64. The desktop app needs GTK 4.14 or newer:
+  Ubuntu 24.04, Debian 13, Fedora 40 or later.
+- Windows: the desktop app for x86_64, as a zip and as an installer that needs no administrator rights, and the
+  terminal app for x86_64, `toolup-tui-<version>-windows-x86_64.zip`. Unzip it and run `Toolup\toolup.exe` in a
+  terminal.
+
+Linux and Windows are still previews: the app has not run an install, an update or a removal on them.
+
+`SHA256SUMS` holds each file's SHA-256. `gh attestation verify <file> --repo fengmk2/toolup` checks that a file was
+built by this repository's Release workflow. `latest.json` and `latest.json.sig` are the signed manifest the desktop
+app updates from. The desktop app 0.3.0 and later offers this version on its own, 0.5.1 and earlier in an alert.
+From 0.5.2 on, the sidebar shows the next update.
 
 ## 0.5.1 - 2026-12-13
 
