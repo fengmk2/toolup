@@ -196,6 +196,11 @@ installed it through Homebrew on all four runners and committed `Formula/toolup.
 so `brew tap fengmk2/toolup https://github.com/fengmk2/toolup`, `brew trust fengmk2/toolup` and `brew install toolup`
 (or `--cask`) install 0.4.0. Homebrew 7 refused the tap's formula until `brew trust`.
 
+Toolup 0.5.2 came out on 2026-12-14 with the app's own update steps, after 0.5.1 fixed the scan with Vite+ on
+2026-12-13. The Release workflow drafted 15 files, After publishing installed 0.5.2 through Homebrew on all four
+runners and committed the tap's files to `main`, and the manifest at `releases/latest/download/latest.json` names
+0.5.2. No installed app has taken 0.5.2 from GitHub yet.
+
 Toolup 0.5.0 came out on 2026-12-13. It installs Node.js, pnpm, npm, Yarn and Bun through Vite+, switches the
 language and the appearance in the settings, and adds the terminal app for Windows x86_64,
 `toolup-tui-0.5.0-windows-x86_64.zip`. The Release workflow started each terminal package once, the Windows one in a
