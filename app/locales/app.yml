@@ -655,6 +655,9 @@ settings:
   app_update_terminal:
     en: "The terminal app does not update itself. This command updates it:"
     zh: "终端版不会自动更新，用这条命令更新："
+  app_update_scoop:
+    en: "Scoop installed Toolup, and updates it with this command:"
+    zh: "Toolup 由 Scoop 安装，用这条命令更新："
   app_update_release:
     en: "The terminal app does not update itself. Download the newest release from https://github.com/fengmk2/toolup/releases/latest and put it in place of this one."
     zh: "终端版不会自动更新。请从 https://github.com/fengmk2/toolup/releases/latest 下载最新版本，替换当前这一份。"

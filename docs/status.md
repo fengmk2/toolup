@@ -213,6 +213,13 @@ Toolup 0.5.2 came out on 2026-12-14 with the app's own update steps, after 0.5.1
 runners and committed the tap's files to `main`, and the manifest at `releases/latest/download/latest.json` names
 0.5.2. No installed app has taken 0.5.2 from GitHub yet.
 
+0.6.0 will be the first release with the install scripts, the musl build and the Scoop bucket (2026-12-14, not
+released). `install.sh` passed its tests against stand-in releases on macOS, Debian and Alpine, and `install.ps1`
+has tests for PowerShell 7 and 5.1 that only CI's Windows job runs. The musl build of the core, made with
+cargo-zigbuild as `package-tui.yml` makes it, ran in Alpine and read GitHub's releases over HTTPS. The musl build of
+the whole terminal app, the Release workflow's installs from the scripts, and the Scoop installs after publishing run
+for the first time with 0.6.0.
+
 Toolup 0.5.0 came out on 2026-12-13. It installs Node.js, pnpm, npm, Yarn and Bun through Vite+, switches the
 language and the appearance in the settings, and adds the terminal app for Windows x86_64,
 `toolup-tui-0.5.0-windows-x86_64.zip`. The Release workflow started each terminal package once, the Windows one in a

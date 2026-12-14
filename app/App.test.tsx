@@ -7,7 +7,7 @@
 // (`--target`).
 import { expect, open, test } from "nsh/test";
 import { updateCommand } from "./src/selfUpdate";
-import type { Appearance, CatalogStatus, Finding, Mirror, Mirrors, Past, PathLine, PathState, Plan, Preferences, Recipe, Report, Language, Request, Rule, Settings, Status, Step, TaskEvent, Tool } from "./src/core";
+import type { Appearance, CatalogStatus, Finding, Mirror, Mirrors, Past, PathLine, PathState, Plan, Preferences, Recipe, Report, Language, Request, Rule, Settings, Source, Status, Step, TaskEvent, Tool } from "./src/core";
 
 const text = (en: string, zh: string) => ({ en, zh });
 
@@ -423,6 +423,8 @@ function launch(
     display?: { language: Language; appearance: Appearance };
     /** Stand-ins for NSH's updater (`packaged`): a packaged app. Without them, a development run. */
     updater?: Record<string, {} | null | ((...args: any[]) => unknown)>;
+    /** How the app was installed: "homebrew", "scoop", "script", or a copy from a release (the default). */
+    installedBy?: Source;
   } = {},
 ) {
   // The settings, and what the app asked to keep.
@@ -468,7 +470,7 @@ function launch(
       path: shell,
       // Like the core: with the npm mirror on, the app downloads from it first.
       catalog: { ...delivered, mirror: delivered.address !== null && settings.mirrors.on && settings.mirrors.npm ? "https://registry.npmmirror.com" : null },
-      installed_by: null,
+      installed_by: options.installedBy ?? null,
     };
     return JSON.stringify(answer);
   };
@@ -592,6 +594,7 @@ function launch(
       log.push({ event: "status", id, status: "cancelled", message: null, at: NOW });
     },
     "Toolup.settings": preferences,
+    "Toolup.installedBy": () => JSON.stringify(options.installedBy ?? null),
     // Like the core: an address without a scheme is an HTTP proxy, and a scheme that is no proxy's is refused.
     "Toolup.configure": (wanted: string) => {
       const asked: { proxy: string; mirrors: Mirrors; catalog?: { auto: boolean } } = JSON.parse(wanted);
@@ -1500,11 +1503,18 @@ test("on Windows, the box of an official binary offers the Path of the account",
   expect(started).toEqual([{ action: "install", tool: "jq", path: false }]);
 });
 
-test("the terminal app names the command that updates it, by how it was installed", () => {
-  expect(updateCommand("homebrew")).toBe("brew upgrade toolup");
-  expect(updateCommand("scoop")).toBe("scoop update toolup");
+test("an app that does not update itself names the command that updates it, by how it was installed", () => {
+  // The terminal app.
+  expect(updateCommand("homebrew", true, false)).toBe("brew upgrade toolup");
+  expect(updateCommand("scoop", true, true)).toBe("scoop update toolup");
+  expect(updateCommand("script", true, false)).toBe("curl -fsSL https://github.com/fengmk2/toolup/releases/latest/download/install.sh | sh");
+  expect(updateCommand("script", true, true)).toBe("irm https://github.com/fengmk2/toolup/releases/latest/download/install.ps1 | iex");
   // A copy from a release: the settings point at the releases.
-  expect(updateCommand(null)).toBe(null);
+  expect(updateCommand(null, true, false)).toBe(null);
+  // The desktop app updates itself, except Scoop's copy.
+  expect(updateCommand("scoop", false, true)).toBe("scoop update toolup-app");
+  expect(updateCommand("homebrew", false, false)).toBe(null);
+  expect(updateCommand(null, false, true)).toBe(null);
 });
 
 test("asks a user whose language is Chinese about mirrors, once", async () => {
@@ -1767,6 +1777,19 @@ test("a check the user asks for says what it found", async () => {
     await app.waitUntil(() => app.shows(`text:${line}`));
     expect(app.shows("id:app-update")).toBe(false);
   }
+});
+
+test("the desktop app from Scoop leaves its updates to Scoop", async () => {
+  const { updater, calls } = packaged();
+  const app = await launch({ updater, installedBy: "scoop" }).app;
+  await app.press("Settings");
+  await app.waitUntil(() => app.shows("id:app-update-command"));
+  expect(app.texts()).toContain("Scoop installed Toolup, and updates it with this command:");
+  expect(app.texts()).toContain("scoop update toolup-app");
+  expect(app.shows("id:app-update-check")).toBe(false);
+  // No check at start, so no card in the sidebar.
+  expect(calls.filter((call) => call.startsWith("check"))).toHaveLength(0);
+  expect(app.shows("id:app-update")).toBe(false);
 });
 
 test("the settings show the notes of the update", async () => {

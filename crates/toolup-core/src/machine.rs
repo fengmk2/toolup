@@ -189,8 +189,9 @@ fn is_executable(path: &Path) -> bool {
 }
 
 /// How the Toolup at `exe` was installed, judged by where it lies: Homebrew keeps a formula in
-/// `Cellar/toolup/<version>`, and Scoop an app in `scoop/apps/toolup/<version>`. `None` for a copy
-/// from a release or an install script, which the user updates by installing the next one.
+/// `Cellar/toolup/<version>`, Scoop an app in `scoop/apps/toolup/<version>` (the desktop app in
+/// `toolup-app`), and the install scripts unpack the terminal app into `toolup/self`. `None` for
+/// any other copy, such as one from a release.
 pub fn installed_by(exe: &Path) -> Option<crate::SourceKind> {
     let parts: Vec<String> = exe
         .components()
@@ -201,10 +202,13 @@ pub fn installed_by(exe: &Path) -> Option<crate::SourceKind> {
             .windows(2)
             .any(|pair| pair[0] == first && pair[1] == second)
     };
+    let scoop = parts.iter().any(|part| part == "scoop");
     if follows("cellar", "toolup") {
         Some(crate::SourceKind::Homebrew)
-    } else if follows("apps", "toolup") && parts.iter().any(|part| part == "scoop") {
+    } else if scoop && (follows("apps", "toolup") || follows("apps", "toolup-app")) {
         Some(crate::SourceKind::Scoop)
+    } else if parts.len() >= 3 && follows("toolup", "self") && parts[parts.len() - 2] == "self" {
+        Some(crate::SourceKind::Script)
     } else {
         None
     }
@@ -353,6 +357,22 @@ mod tests {
             by("/Users/me/scoop/apps/toolup/0.6.0/toolup.exe"),
             Some(SourceKind::Scoop)
         );
+        // The desktop app from Scoop's bucket.
+        assert_eq!(
+            by("/Users/me/scoop/apps/toolup-app/0.6.0/Toolup.exe"),
+            Some(SourceKind::Scoop)
+        );
+        // install.sh and install.ps1 unpack the terminal app into <data>/toolup/self.
+        assert_eq!(
+            by("/home/me/.local/share/toolup/self/toolup"),
+            Some(SourceKind::Script)
+        );
+        assert_eq!(
+            by("/Users/me/AppData/Local/toolup/self/toolup.exe"),
+            Some(SourceKind::Script)
+        );
+        // install.sh --app puts the desktop app beside it: that one updates itself.
+        assert_eq!(by("/home/me/.local/share/toolup/app/Toolup"), None);
         assert_eq!(by("/Users/me/.local/bin/toolup"), None);
         assert_eq!(by("/Applications/Toolup.app/Contents/MacOS/Toolup"), None);
     }

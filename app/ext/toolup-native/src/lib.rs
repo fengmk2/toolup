@@ -21,6 +21,12 @@ use toolup_core::{Catalog, Machine, Report, Settings, Tasks};
 /// output, and the history file has all of it.
 const SHOWN_LINES: usize = 400;
 
+/// How this program was installed, from where its executable lies.
+fn installed_by() -> Option<toolup_core::SourceKind> {
+    let exe = std::env::current_exe().ok()?;
+    machine::installed_by(&exe.canonicalize().unwrap_or(exe))
+}
+
 #[native_module("toolup-native")]
 fn native(registry: &mut Registry) {
     registry.module::<Toolup>();
@@ -226,6 +232,12 @@ impl Toolup {
         }
     }
 
+    /// How this program was installed, as JSON: "homebrew", "scoop", "script" or `null`. The
+    /// desktop app does not update itself under Scoop.
+    pub fn installed_by() -> String {
+        serde_json::to_string(&installed_by()).unwrap_or_default()
+    }
+
     /// The user's settings and what the settings page shows beside them, as JSON: `Preferences`.
     pub fn settings() -> String {
         preferences(&Machine::current()).to_string()
@@ -314,9 +326,7 @@ fn preferences(machine: &Machine) -> serde_json::Value {
         "inherited_proxy": inherited.map(settings::without_login),
         "path": shell::state(machine),
         "catalog": delivery::status(machine, &Shipped::builtin(), &current()),
-        "installed_by": std::env::current_exe()
-            .ok()
-            .and_then(|exe| machine::installed_by(&exe.canonicalize().unwrap_or(exe))),
+        "installed_by": installed_by(),
     })
 }
 

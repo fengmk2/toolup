@@ -1,6 +1,7 @@
 name: CI
 
-# The core library's checks and tests, and the app's tests, on macOS, Linux and Windows.
+# The core library's checks and tests, the app's tests, and the install scripts' tests, on macOS,
+# Linux and Windows.
 
 on:
   push:
@@ -13,6 +14,7 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/ci.yml"
+      - ".github/scripts/**"
   pull_request:
     paths:
       - "crates/**"
@@ -22,6 +24,7 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/ci.yml"
+      - ".github/scripts/**"
   workflow_dispatch:
 
 permissions:
@@ -65,6 +68,50 @@ jobs:
       # version. scripts/version.sh sets it in all of them.
       - name: Version numbers agree
         run: scripts/version.sh
+
+  # install.sh and install.ps1 against stand-in releases (scripts/install-test.*): install.sh on
+  # macOS, on Linux and in Alpine, which takes the musl build; install.ps1 in PowerShell 7 and in
+  # Windows PowerShell 5.1, which `irm | iex` may run in.
+  install-scripts:
+    name: Install scripts (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS
+            os: macos-latest
+          - name: Linux
+            os: ubuntu-latest
+          - name: Alpine
+            os: ubuntu-latest
+            container: alpine:3.21
+          - name: Windows
+            os: windows-latest
+    container: ${{ matrix.container }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: shellcheck
+        if: matrix.name == 'Linux'
+        run: shellcheck scripts/install.sh scripts/install-test.sh .github/scripts/musl.sh .github/scripts/scoop.sh .github/scripts/toolup-in-alpine.sh
+
+      - name: install.sh
+        if: runner.os != 'Windows'
+        run: sh scripts/install-test.sh
+
+      - name: install.ps1 in PowerShell 7
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: scripts/install-test.ps1
+
+      - name: install.ps1 in Windows PowerShell 5.1
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: scripts/install-test.ps1
 
   core:
     name: Core (${{ matrix.os }})

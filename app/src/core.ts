@@ -360,6 +360,11 @@ function preferencesOf(text: string): Preferences {
   return answer;
 }
 
+/** How this program was installed, which says how it updates. `null`: a copy from a release. */
+export async function installedBy(): Promise<Source | null> {
+  return JSON.parse(await Toolup.installedBy());
+}
+
 export async function preferences(): Promise<Preferences> {
   return preferencesOf(await Toolup.settings());
 }

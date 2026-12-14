@@ -5,8 +5,9 @@ name: Release
 # started by hand, on the Actions page with "Run workflow" or with
 # `gh workflow run release.yml -f version=0.1.0`, builds the draft again after a failed run.
 # It checks the version, packages the windowed app with the Package workflow and the terminal
-# app with Package the terminal app, and puts the files, their SHA-256 sums, the update manifest
-# and the CHANGELOG section on a draft release.
+# app with Package the terminal app, installs the terminal app from those files with the install
+# scripts on each system, and puts the files, their SHA-256 sums, the update manifest, the
+# install scripts and the CHANGELOG section on a draft release.
 # Nobody else sees the draft. A maintainer reads it and publishes it by hand, and that creates
 # the tag.
 #
@@ -112,16 +113,15 @@ jobs:
     if: needs.check.outputs.release == 'true'
     uses: ./.github/workflows/package-tui.yml
 
-  draft:
-    name: Draft the release
+  files:
+    name: Gather the release's files
     needs: [check, package, package-tui]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # The secret key that signs the update manifest. The environment takes main alone.
     environment: release
     permissions:
-      # The draft release and its files.
-      contents: write
+      contents: read
       # The attestations.
       id-token: write
       attestations: write
@@ -153,6 +153,8 @@ jobs:
             "toolup-tui-$VERSION-macos-x86_64.tar.gz" \
             "toolup-tui-$VERSION-linux-x86_64.tar.gz" \
             "toolup-tui-$VERSION-linux-aarch64.tar.gz" \
+            "toolup-tui-musl-$VERSION-linux-x86_64.tar.gz" \
+            "toolup-tui-musl-$VERSION-linux-aarch64.tar.gz" \
             "toolup-tui-$VERSION-windows-x86_64.zip"; do
             found=$(find artifacts -type f -name "$file" -not -path '*/update/*')
             if [ "$(printf '%s\n' "$found" | grep -c .)" -ne 1 ]; then
@@ -161,6 +163,8 @@ jobs:
             fi
             cp "$found" dist/
           done
+          # `releases/latest/download/install.sh` serves the latest release's copy.
+          cp scripts/install.sh scripts/install.ps1 dist/
 
       - name: Notes from CHANGELOG.md
         run: |
@@ -252,10 +256,112 @@ jobs:
           subject-path: |
             dist/Toolup-*
             dist/toolup-tui-*
+            dist/install.*
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: |
+            dist/
+            notes.md
+          retention-days: 5
+
+  # Installs the terminal app from the gathered files with the install scripts, as a user does,
+  # and starts it: on macOS and Linux with install.sh, also the desktop app (--app), on Linux also
+  # the musl build in Alpine, and on Windows with install.ps1. A failure here leaves no draft.
+  smoke:
+    name: Install with the script (${{ matrix.name }})
+    needs: files
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS aarch64
+            os: macos-latest
+          - name: macOS x86_64
+            os: macos-15-intel
+          - name: Linux x86_64
+            os: ubuntu-24.04
+          - name: Linux aarch64
+            os: ubuntu-24.04-arm
+          - name: Windows x86_64
+            os: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      ALPINE: alpine:3.21
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+
+      - name: Install with install.sh
+        if: runner.os != 'Windows'
+        run: |
+          TOOLUP_RELEASE_URL="$RUNNER_TEMP/release/dist" sh "$RUNNER_TEMP/release/dist/install.sh" --app
+          ls -l "$HOME/.local/bin/toolup" "$HOME/.local/share/toolup/self"
+          if ! command -v ruby > /dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ruby
+          fi
+          ruby .github/scripts/tui-first-screen.rb "$HOME/.local/bin/toolup"
+          if [ "$RUNNER_OS" = macOS ]; then
+            codesign --verify --deep --strict "$HOME/Applications/Toolup.app"
+          else
+            test -x "$HOME/.local/share/toolup/app/Toolup"
+            cat "$HOME/.local/share/applications/com.fengmk2.toolup.desktop"
+          fi
+
+      - name: Install the musl build in Alpine
+        if: runner.os == 'Linux'
+        run: |
+          home="$RUNNER_TEMP/alpine-home"
+          mkdir -p "$home"
+          docker run --rm -e TOOLUP_RELEASE_URL=/release -v "$RUNNER_TEMP/release/dist:/release:ro" -v "$home:/root" \
+            "$ALPINE" sh /release/install.sh
+          sudo chown -R "$(id -u)" "$home"
+          TOOLUP_DIR="$home/.local/share/toolup/self" ruby .github/scripts/tui-first-screen.rb .github/scripts/toolup-in-alpine.sh 120
+
+      - name: Install with install.ps1
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:TOOLUP_RELEASE_URL = "$env:RUNNER_TEMP\release\dist"
+          Get-Content -Raw "$env:RUNNER_TEMP\release\dist\install.ps1" | Invoke-Expression
+          $toolup = (Get-Command toolup).Source
+          "PATH finds $toolup"
+          if ($toolup -ne "$env:LOCALAPPDATA\toolup\self\toolup.exe") { throw "PATH finds $toolup" }
+          .github/scripts/tui-first-screen.ps1 $toolup
+
+  draft:
+    name: Draft the release
+    needs: [check, smoke]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # The draft release and its files.
+      contents: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: release
 
       - name: Create the draft
+        working-directory: release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           # `gh release view` finds a draft too.
           if gh release view "v$VERSION" > /dev/null 2>&1; then

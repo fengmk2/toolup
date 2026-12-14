@@ -2,10 +2,11 @@ name: After publishing
 
 # Runs when a maintainer publishes a release (rfcs/0002, "After publishing"), or by hand with
 # `gh workflow run release-published.yml -f version=0.4.0`. From the release's SHA256SUMS it
-# writes the Homebrew tap's formula (the terminal app) and cask (the desktop app), installs them
-# through Homebrew on each system they cover, and starts what Homebrew installed. For a regular
-# release it then commits the two files to main, where `brew update` finds them. A pre-release,
-# such as 0.4.0-rc.3, stops after the installs: the tap keeps the latest release.
+# writes the Homebrew tap's formula (the terminal app) and cask (the desktop app), and from 0.6.0
+# the Scoop bucket's two manifests. It installs them through Homebrew on each system they cover
+# and through Scoop on Windows, and starts what they installed. For a regular release it then
+# commits the files to main, where `brew update` and `scoop update` find them. A pre-release,
+# such as 0.4.0-rc.3, stops after the installs: the tap and the bucket keep the latest release.
 on:
   release:
     types: [published]
@@ -31,7 +32,7 @@ env:
 
 jobs:
   tap:
-    name: Write the tap's files
+    name: Write the tap's and the bucket's files
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -51,6 +52,8 @@ jobs:
           gh release download "v$version" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir "$RUNNER_TEMP"
           .github/scripts/homebrew.sh "$version" "$RUNNER_TEMP/SHA256SUMS" tap
           cat tap/Formula/toolup.rb tap/Casks/toolup.rb
+          .github/scripts/scoop.sh "$version" "$RUNNER_TEMP/SHA256SUMS" scoop
+          cat scoop/bucket/toolup.json scoop/bucket/toolup-app.json
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: brew style
@@ -62,6 +65,12 @@ jobs:
         with:
           name: homebrew-tap
           path: tap/
+          retention-days: 5
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: scoop-bucket
+          path: scoop/
           retention-days: 5
 
   install:
@@ -177,9 +186,82 @@ jobs:
           brew uninstall --cask toolup
           if [ -e "$app" ]; then echo "::error::$app is still there"; exit 1; fi
 
+  scoop:
+    name: Install with Scoop (Windows x86_64)
+    needs: tap
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: scoop-bucket
+          path: ${{ runner.temp }}/scoop
+
+      # The runner's user is an administrator, which Scoop's installer refuses without -RunAsAdmin.
+      - name: Scoop
+        shell: pwsh
+        run: |
+          Invoke-Expression "& {$(Invoke-RestMethod https://get.scoop.sh)} -RunAsAdmin"
+          "$env:USERPROFILE\scoop\shims" >> $env:GITHUB_PATH
+
+      # The README's commands, on a Git repository of the release's manifests in place of this
+      # one: the release is not on main yet, or never will be.
+      - name: Add the release's bucket
+        shell: pwsh
+        run: |
+          scoop --version
+          $repo = "$env:RUNNER_TEMP\bucket-repo"
+          New-Item -ItemType Directory -Path "$repo\bucket" -Force | Out-Null
+          Copy-Item "$env:RUNNER_TEMP\scoop\bucket\*.json" "$repo\bucket\"
+          git -C $repo init -q
+          git -C $repo add .
+          git -C $repo -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "The bucket of the release"
+          scoop bucket add toolup-try $repo
+          scoop bucket list
+
+      - name: Install the terminal app
+        shell: pwsh
+        run: |
+          scoop install toolup-try/toolup
+          if ($LASTEXITCODE -ne 0) { throw "scoop install toolup failed" }
+          $shim = (Get-Command toolup).Source
+          "PATH finds $shim"
+          if ($shim -notlike "$env:USERPROFILE\scoop\shims\*") { throw "PATH finds $shim, not Scoop's shim" }
+          $exe = Join-Path (scoop prefix toolup) 'toolup.exe'
+          .github/scripts/tui-first-screen.ps1 $exe
+          scoop uninstall toolup
+          if (Get-Command toolup -ErrorAction SilentlyContinue) { throw "toolup is still on PATH" }
+
+      - name: Install the desktop app
+        shell: pwsh
+        run: |
+          scoop install toolup-try/toolup-app
+          if ($LASTEXITCODE -ne 0) { throw "scoop install toolup-app failed" }
+          $shortcut = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Scoop Apps\Toolup.lnk"
+          if (-not (Test-Path $shortcut)) { throw "No shortcut at $shortcut" }
+          if (Get-Command Toolup.exe -ErrorAction SilentlyContinue) { throw "The desktop app is on PATH" }
+          $exe = Join-Path (scoop prefix toolup-app) 'Toolup.exe'
+          $app = Start-Process -FilePath $exe -PassThru
+          $shown = $false
+          foreach ($second in 1..90) {
+            Start-Sleep -Seconds 1
+            $app.Refresh()
+            if ($app.HasExited) { throw "The app exited with $($app.ExitCode) before it showed a window" }
+            if ($app.MainWindowHandle -ne 0) { $shown = $true; break }
+          }
+          if (-not $shown) { Stop-Process -Id $app.Id; throw 'No window after 90 seconds' }
+          "The app from Scoop shows a window: $($app.MainWindowTitle)"
+          Stop-Process -Id $app.Id
+          $app.WaitForExit()
+          scoop uninstall toolup-app
+
   commit:
-    name: Update the tap on main
-    needs: [tap, install]
+    name: Update the tap and the bucket on main
+    needs: [tap, install, scoop]
     # A pre-release, such as 0.4.0-rc.3, leaves the tap on the latest release.
     if: ${{ !contains(needs.tap.outputs.version, '-') }}
     runs-on: ubuntu-latest
@@ -199,6 +281,11 @@ jobs:
           name: homebrew-tap
           path: ${{ runner.temp }}/tap
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: scoop-bucket
+          path: ${{ runner.temp }}/scoop
+
       # A run started by hand for an older release leaves a newer tap alone.
       - name: Commit and push
         run: |
@@ -207,21 +294,22 @@ jobs:
             echo "The tap holds $current, newer than $VERSION: nothing to do"
             exit 0
           fi
-          mkdir -p Formula Casks
+          mkdir -p Formula Casks bucket
           cp "$RUNNER_TEMP/tap/Formula/toolup.rb" Formula/
           cp "$RUNNER_TEMP/tap/Casks/toolup.rb" Casks/
-          git add Formula/toolup.rb Casks/toolup.rb
+          cp "$RUNNER_TEMP/scoop/bucket/toolup.json" "$RUNNER_TEMP/scoop/bucket/toolup-app.json" bucket/
+          git add Formula/toolup.rb Casks/toolup.rb bucket/toolup.json bucket/toolup-app.json
           if git diff --cached --quiet; then
-            echo "The tap already holds $VERSION"
+            echo "The tap and the bucket already hold $VERSION"
             exit 0
           fi
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-            commit -m "Update the Homebrew tap to $VERSION"
+            commit -m "Update the Homebrew tap and the Scoop bucket to $VERSION"
           # main may move while this runs.
           for attempt in 1 2 3; do
             if git push origin HEAD:main; then exit 0; fi
             echo "The push failed (attempt $attempt): rebasing on main"
             git pull --rebase origin main
           done
-          echo "::error::Could not push the tap's update to main"
+          echo "::error::Could not push the update of the tap and the bucket to main"
           exit 1

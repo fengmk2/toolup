@@ -11,8 +11,17 @@ version may change what the one before it did. The Release workflow takes a vers
   or from the settings, and takes it out again from the settings. A new terminal has the directory.
 - Toolup reads the apps Scoop installed for you, with their versions and the newest one in their bucket, and updates
   and uninstalls them through Scoop. A catalog recipe may install through Scoop.
-- The settings of the terminal app say how to update it: `brew upgrade toolup` for Homebrew's, `scoop update toolup`
-  for Scoop's, and the releases page for a copy from a release.
+- Install scripts: `curl -fsSL https://github.com/fengmk2/toolup/releases/latest/download/install.sh | sh` on macOS
+  and Linux, and `irm https://github.com/fengmk2/toolup/releases/latest/download/install.ps1 | iex` on Windows. They
+  install the terminal app for your user and check it against the release's `SHA256SUMS`. `install.sh --app` also
+  installs the desktop app. Run the script again to update.
+- A build of the terminal app for Linux with musl, `toolup-tui-musl-<version>-linux-<arch>.tar.gz`, statically linked:
+  it runs on Alpine. The install script takes it on a Linux with musl.
+- The repository is a Scoop bucket: `scoop bucket add toolup https://github.com/fengmk2/toolup`, then
+  `scoop install toolup` for the terminal app or `scoop install toolup-app` for the desktop app.
+- The settings say how to update a copy that does not update itself: `brew upgrade toolup` for Homebrew's terminal
+  app, `scoop update toolup` or `scoop update toolup-app` for Scoop's, the script's line for a script's copy, and the
+  releases page for a terminal app from a release. The desktop app from Scoop leaves its updates to Scoop.
 
 ## 0.5.2 - 2026-12-14
 

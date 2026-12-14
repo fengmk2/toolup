@@ -39,6 +39,8 @@ export const reason = (error: unknown) => (error instanceof Error ? error.messag
 export function Settings(props: { home: string; update: SelfUpdate; onChanged: () => void }) {
   const { stage, found } = props.update;
   const prefs = signal<Preferences | null>(null);
+  /** The command that updates an app that does not update itself; null for a copy from a release. */
+  const command = () => updateCommand(prefs()?.installed_by ?? null, terminal, platform.os === "windows");
   const proxy = signal("");
   const failure = signal<string | null>(null);
   const pathFailure = signal<string | null>(null);
@@ -341,7 +343,7 @@ export function Settings(props: { home: string; update: SelfUpdate; onChanged: (
                 <Text class="text-foreground" style={{ userSelect: "text" }}>
                   {t("settings.app_version", { version: appVersion()!.version, build: String(appVersion()!.build ?? "") })}
                 </Text>
-                {updatesItself() ? (
+                {updatesItself(prefs()!.installed_by) ? (
                   <View style={{ gap: terminal ? 0 : 10 }}>
                     {found() ? (
                       // The steps of the update a check found, and its notes.
@@ -363,18 +365,16 @@ export function Settings(props: { home: string; update: SelfUpdate; onChanged: (
                     )}
                     {muted(t("settings.app_update_why"))}
                   </View>
+                ) : command() ? (
+                  // The terminal app, and the desktop app from Scoop, update the way they were installed.
+                  <View style={{ gap: terminal ? 0 : 6 }}>
+                    {muted(t(terminal ? "settings.app_update_terminal" : "settings.app_update_scoop"))}
+                    <Text class="text-foreground" style={{ ...mono, userSelect: "text" }} testID="app-update-command">
+                      {command()!}
+                    </Text>
+                  </View>
                 ) : terminal ? (
-                  // The terminal app does not update itself: the way it was installed does.
-                  updateCommand(prefs()!.installed_by) ? (
-                    <View style={{ gap: 0 }}>
-                      {muted(t("settings.app_update_terminal"))}
-                      <Text class="text-foreground" style={{ ...mono, userSelect: "text" }}>
-                        {updateCommand(prefs()!.installed_by)!}
-                      </Text>
-                    </View>
-                  ) : (
-                    muted(t("settings.app_update_release"))
-                  )
+                  muted(t("settings.app_update_release"))
                 ) : null}
               </View>
             ) : (

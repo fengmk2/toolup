@@ -5,10 +5,12 @@ name: Package the terminal app
 # Homebrew formula installs the macOS and Linux files. `nsh package --target tui` builds only for
 # the machine it runs on, so each platform has a runner of its own. On Linux, zig links the
 # executable against glibc 2.17, CentOS 7's, so it runs on that and every newer distribution
-# (prototypes/README.md). Each job starts the package and waits for its first screen: in a
-# pseudo-terminal on macOS and Linux, in a console of its own on Windows. The files get their
-# release names, such as toolup-tui-0.4.0-linux-x86_64.tar.gz; Windows gets a zip in place of
-# NSH's tar.gz. The Release workflow runs this one beside Package.
+# (prototypes/README.md). Each Linux job also builds the executable for musl, statically linked,
+# for Alpine and other systems without glibc. Each job starts the package and waits for its first
+# screen: in a pseudo-terminal on macOS and Linux (the musl build also in an Alpine container), in
+# a console of its own on Windows. The files get their release names, such as
+# toolup-tui-0.4.0-linux-x86_64.tar.gz and toolup-tui-musl-0.6.0-linux-x86_64.tar.gz; Windows
+# gets a zip in place of NSH's tar.gz. The Release workflow runs this one beside Package.
 on:
   push:
     branches: [main]
@@ -42,6 +44,8 @@ env:
   CARGO_INCREMENTAL: "0"
   # The glibc the Linux executable asks for at most.
   GLIBC: "2.17"
+  # The Alpine the musl build starts in.
+  ALPINE: alpine:3.21
 
 jobs:
   package:
@@ -102,8 +106,11 @@ jobs:
             app/.nsh
             app/target
             app/ext/toolup-native/target
-          key: tui-1-${{ matrix.os }}-rust-${{ env.RUST_TOOLCHAIN }}-nsh-${{ env.NSH_VERSION }}-${{ hashFiles('app/nsh.json', 'app/nsh.lock', 'app/ext/toolup-native/Cargo.lock', 'Cargo.lock') }}
-          restore-keys: tui-1-${{ matrix.os }}-rust-${{ env.RUST_TOOLCHAIN }}-nsh-${{ env.NSH_VERSION }}-
+          key: tui-2-${{ matrix.os }}-rust-${{ env.RUST_TOOLCHAIN }}-nsh-${{ env.NSH_VERSION }}-${{ hashFiles('app/nsh.json', 'app/nsh.lock', 'app/ext/toolup-native/Cargo.lock', 'Cargo.lock') }}
+          # tui-2 adds the musl build on Linux. A cache of tui-1 still holds the rest.
+          restore-keys: |
+            tui-2-${{ matrix.os }}-rust-${{ env.RUST_TOOLCHAIN }}-nsh-${{ env.NSH_VERSION }}-
+            tui-1-${{ matrix.os }}-rust-${{ env.RUST_TOOLCHAIN }}-nsh-${{ env.NSH_VERSION }}-
 
       - name: Install NSH
         if: runner.os != 'Windows'
@@ -125,6 +132,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/zig"
           "$RUNNER_TEMP/zig/bin/pip" install --quiet "cargo-zigbuild==0.24.1" "ziglang==0.17.1"
           echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
+          rustup target add "$(uname -m)-unknown-linux-musl"
 
       - name: Versions
         run: |
@@ -181,6 +189,27 @@ jobs:
             fi
           fi
 
+      # The host again, through cargo-zigbuild for musl, into a copy of the package. The tar.gz is
+      # made before anything runs from the copy.
+      - name: Build for musl
+        if: runner.os == 'Linux'
+        timeout-minutes: 60
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          started=$(date +%s)
+          sh ../.github/scripts/musl.sh out/Toolup toolup out-musl
+          exe=out-musl/Toolup/toolup
+          echo "Built in $(( $(date +%s) - started )) s"
+          file "$exe"
+          du -h "$exe"
+          if ! file "$exe" | grep -q 'statically linked'; then
+            echo "::error::The musl build of $exe is not statically linked"
+            exit 1
+          fi
+          mkdir -p dist
+          tar -czf "dist/toolup-tui-musl-$(../scripts/version.sh)-$PLATFORM.tar.gz" -C out-musl Toolup
+
       - name: Start it in a terminal
         if: runner.os != 'Windows'
         run: |
@@ -189,6 +218,14 @@ jobs:
             sudo apt-get install -y --no-install-recommends ruby
           fi
           ruby ../.github/scripts/tui-first-screen.rb out/Toolup/toolup
+
+      # On the runner, then in Alpine, which has musl and no glibc.
+      - name: Start the musl build in a terminal
+        if: runner.os == 'Linux'
+        run: |
+          ruby ../.github/scripts/tui-first-screen.rb out-musl/Toolup/toolup
+          docker pull -q "$ALPINE"
+          TOOLUP_DIR="$PWD/out-musl/Toolup" ruby ../.github/scripts/tui-first-screen.rb ../.github/scripts/toolup-in-alpine.sh 120
 
       # A Windows console has no pseudo-terminal to read: the check reads the console's screen.
       - name: Start it in a console (Windows)

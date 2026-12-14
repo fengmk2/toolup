@@ -6,6 +6,7 @@
 import { computed, locale, platform, signal, untracked } from "nsh";
 import { checkForUpdate as check, downloadUpdate, installAndRestart, installOnQuit, shellInfo } from "nsh/updater";
 import type { AppUpdate } from "nsh/updater";
+import { installedBy } from "./core";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -15,13 +16,18 @@ export function appVersion(): { version: string; build: number | null } | null {
   return shell.version ? { version: shell.version, build: shell.build ?? null } : null;
 }
 
-/** Whether this app updates itself: a packaged windowed app. Homebrew installs and updates the terminal app. */
-export const updatesItself = () => platform.idiom !== "terminal" && appVersion() !== null;
+/** Whether this app updates itself: a packaged windowed app, which Scoop did not install (`by`).
+ * The terminal app updates the way it was installed. */
+export const updatesItself = (by: string | null) => platform.idiom !== "terminal" && appVersion() !== null && by !== "scoop";
 
-/** The command that updates a terminal app the package manager `by` installed. `null`: one from a release. */
-export function updateCommand(by: string | null): string | null {
-  if (by === "homebrew") return "brew upgrade toolup";
-  if (by === "scoop") return "scoop update toolup";
+const RELEASES = "https://github.com/fengmk2/toolup/releases/latest/download";
+
+/** The command that updates a copy that `by` installed: Homebrew, Scoop or an install script.
+ * `null`: a copy from a release, which the user replaces with the next one. */
+export function updateCommand(by: string | null, terminal: boolean, windows: boolean): string | null {
+  if (by === "homebrew" && terminal) return "brew upgrade toolup";
+  if (by === "scoop") return terminal ? "scoop update toolup" : "scoop update toolup-app";
+  if (by === "script" && terminal) return windows ? `irm ${RELEASES}/install.ps1 | iex` : `curl -fsSL ${RELEASES}/install.sh | sh`;
   return null;
 }
 
@@ -81,9 +87,9 @@ export function createSelfUpdate() {
     }
   }
 
-  /** At start and once a day. */
-  function checkDaily(): void {
-    if (!updatesItself()) return;
+  /** At start and once a day, unless Scoop installed the app. */
+  async function checkDaily(): Promise<void> {
+    if (!updatesItself(await installedBy().catch(() => null))) return;
     void checkForUpdate(false);
     setInterval(() => void checkForUpdate(false), DAY);
   }

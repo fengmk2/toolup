@@ -75,7 +75,25 @@ To add a tool or change a recipe, see [catalog/README.md](catalog/README.md).
 
 ## Install
 
-Download the desktop app for your system from the [latest release](https://github.com/fengmk2/toolup/releases/latest):
+From 0.6.0, an install script installs the terminal app for your user, with no administrator rights. On macOS and
+Linux it goes into `~/.local/share/toolup/self`, linked from `~/.local/bin/toolup`:
+
+```bash
+curl -fsSL https://github.com/fengmk2/toolup/releases/latest/download/install.sh | sh
+```
+
+Add `-s -- --app` after `sh` to install the desktop app too: into `~/Applications` on macOS, and with a menu entry
+on Linux. On Windows, in PowerShell, the script puts the terminal app in `%LOCALAPPDATA%\toolup\self` and that
+directory in the Path of your account:
+
+```powershell
+irm https://github.com/fengmk2/toolup/releases/latest/download/install.ps1 | iex
+```
+
+Both check the download against the release's `SHA256SUMS`. Run the script again to update. `TOOLUP_VERSION=0.6.0`
+installs that version.
+
+Or download the desktop app for your system from the [latest release](https://github.com/fengmk2/toolup/releases/latest):
 
 | System                         | File                                                                                         |
 | ------------------------------ | -------------------------------------------------------------------------------------------- |
@@ -88,7 +106,8 @@ The Linux app needs GTK 4.14 or newer: Ubuntu 24.04, Debian 13, Fedora 40 or lat
 From 0.4.0-rc.3, each release also has the terminal app, `toolup-tui-<version>-<system>-<arch>.tar.gz`, for macOS
 (aarch64 and x86_64) and Linux (x86_64 and aarch64). Unpack it and run `toolup`, with the `nsh` folder beside it. The
 Linux build needs glibc 2.17 or newer, so it runs on CentOS 7 and later. From 0.5.0, Windows x86_64 has it too, as
-`toolup-tui-<version>-windows-x86_64.zip`: unzip it and run `Toolup\toolup.exe` in a terminal.
+`toolup-tui-<version>-windows-x86_64.zip`: unzip it and run `Toolup\toolup.exe` in a terminal. From 0.6.0, Linux
+also has `toolup-tui-musl-<version>-linux-<arch>.tar.gz`, linked statically with musl, which runs on Alpine.
 
 The files are not signed. macOS stops the app the first time you open it: open System Settings, Privacy & Security,
 and click "Open Anyway", or run `xattr -dr com.apple.quarantine /Applications/Toolup.app`. Windows SmartScreen stops
@@ -97,7 +116,7 @@ the installer: click "More info", then "Run anyway". `SHA256SUMS` in the release
 
 0.2.0 and earlier do not update themselves: download a new release the same way. Later versions look for one at start
 and once a day, and install only an update signed with the key of Toolup's releases. The terminal app does not update
-itself: install it with Homebrew, or download the next release.
+itself: Homebrew, Scoop or the install script updates it, and its settings name the command.
 
 ### Homebrew
 
@@ -123,6 +142,25 @@ The first command needs the URL because the repository's name does not start wit
 formulae and casks only from taps you trust, hence the second. `brew install toolup` installs the terminal app as
 `toolup`, and `brew upgrade` updates it. `--cask` installs the desktop app on macOS, which updates itself. The cask
 removes the quarantine attribute after install, so macOS does not stop the unsigned app the first time it opens.
+
+### Scoop
+
+From 0.6.0, the repository is also a Scoop bucket for Windows:
+
+```powershell
+scoop bucket add toolup https://github.com/fengmk2/toolup
+```
+
+```powershell
+scoop install toolup
+```
+
+```powershell
+scoop install toolup-app
+```
+
+`toolup` is the terminal app, and `toolup-app` the desktop app, with a shortcut in the Start menu. `scoop update`
+updates both: the desktop app from Scoop does not update itself.
 
 ## Build from source
 
