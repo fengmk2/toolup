@@ -213,15 +213,29 @@ Toolup 0.5.2 came out on 2026-12-14 with the app's own update steps, after 0.5.1
 runners and committed the tap's files to `main`, and the manifest at `releases/latest/download/latest.json` names
 0.5.2. No installed app has taken 0.5.2 from GitHub yet.
 
-0.6.0 is the first release with the install scripts, the musl build and the Scoop bucket (2026-12-14, not
-published yet). `install.sh` passed its tests against stand-in releases on macOS, Debian and Alpine, first locally and
-then in CI ([run 49259741767](https://github.com/fengmk2/toolup/actions/runs/49259741767)). The same run passed the tests
-of `install.ps1` on Windows in PowerShell 7 and in Windows PowerShell 5.1: the directory first in the account's Path,
-the kind of value kept, an upgrade, and a refused sum. `package-tui.yml` built the whole terminal app with musl for
-x86_64 and aarch64, statically linked, and started each build on the runner and in Alpine 3.21, where the first
-screen showed Installed and the app quit on SIGTERM
-([run 49259741764](https://github.com/fengmk2/toolup/actions/runs/49259741764)). The Release workflow's installs
-from the scripts and the Scoop installs after publishing run for the first time with 0.6.0.
+Toolup 0.6.0 came out on 2026-12-14 with the install scripts, the musl build and the Scoop bucket. `install.sh` passed
+its tests against stand-in releases on macOS, Debian and Alpine, first locally and then in CI
+([run 49259741767](https://github.com/fengmk2/toolup/actions/runs/49259741767)). The same run passed the tests of
+`install.ps1` on Windows in PowerShell 7 and in Windows PowerShell 5.1: the directory first in the account's Path, the
+kind of value kept, an upgrade, and a refused sum. `package-tui.yml` built the whole terminal app with musl for x86_64
+and aarch64, statically linked, and started each build on the runner and in Alpine 3.21, where the first screen showed
+Installed and the app quit on SIGTERM ([run 49259741764](https://github.com/fengmk2/toolup/actions/runs/49259741764)).
+
+The first Release run for 0.6.0 failed on both Linux runners, in Alpine: `install.sh` runs under `set -u` and read
+`SHELL`, which `docker run` leaves unset
+([run 49263781528](https://github.com/fengmk2/toolup/actions/runs/49263781528)). After the fix, a run by hand drafted 19
+files, 0.5.2's 15 with the two musl archives and the two scripts
+([run 49274382058](https://github.com/fengmk2/toolup/actions/runs/49274382058)). Each of the five runners installed the
+terminal app from a script and showed its first screen: Linux took the musl build in Alpine as well, and Windows found
+`toolup.exe` on the account's Path after `install.ps1`. A maintainer published the draft. After publishing installed
+0.6.0 through Homebrew on all four runners, but Scoop refused the release's bucket: Scoop 0.6.0 takes a Git URL, turned
+down the runner's Windows path and kept exit code 0
+([run 49277834175](https://github.com/fengmk2/toolup/actions/runs/49277834175)). With the bucket added by its `file:///`
+URL, the next run installed `toolup` and `toolup-app` 0.6.0 through Scoop, saw the terminal app's first screen and the
+desktop app's window, and committed the tap and `bucket/` to `main`
+([run 49305262955](https://github.com/fengmk2/toolup/actions/runs/49305262955)). The manifest at
+`releases/latest/download/latest.json` names 0.6.0, and the one-line installs from the published release put 0.6.0 on an
+Apple silicon Mac and in Alpine on x86_64. No installed app has taken 0.6.0 from GitHub yet.
 
 Toolup 0.5.0 came out on 2026-12-13. It installs Node.js, pnpm, npm, Yarn and Bun through Vite+, switches the
 language and the appearance in the settings, and adds the terminal app for Windows x86_64,
