@@ -1,0 +1,165 @@
+name: Recipes
+
+# Runs every recipe of the catalog for real, each on a runner of its own: the tools it requires,
+# the install, the scan, the update check, the update and the uninstall, the way the app's tasks
+# run them (crates/toolup-core/examples/recipes.rs). A recipe that fails here fails for users too:
+# an install script moved, a release renamed its files, a package left its registry.
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  push:
+    branches: [main]
+    paths:
+      - "catalog/tools/**"
+      - "crates/toolup-core/examples/recipes.rs"
+      - ".github/workflows/recipes.yml"
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: "Recipes to run, as <tool>@<source> separated by spaces, such as jq@homebrew uv@script. Empty runs every one."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: recipes-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST_TOOLCHAIN: "1.100.1"
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  build:
+    name: Build (${{ matrix.system }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        include:
+          - { system: macOS, os: macos-latest, key: macos }
+          - { system: Linux x86_64, os: ubuntu-latest, key: linux-x86_64 }
+          - { system: Linux aarch64, os: ubuntu-24.04-arm, key: linux-aarch64 }
+          - { system: Windows, os: windows-latest, key: windows }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
+          rustup default "$RUST_TOOLCHAIN"
+
+      # The core job of CI saves this cache. This workflow only reads it.
+      - name: Restore the build cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: core-${{ matrix.os }}-rust-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: core-${{ matrix.os }}-rust-${{ env.RUST_TOOLCHAIN }}-
+
+      - name: Build
+        run: cargo build -p toolup-core --locked --example recipes
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: recipes-${{ matrix.key }}
+          path: target/debug/examples/recipes${{ runner.os == 'Windows' && '.exe' || '' }}
+          retention-days: 3
+
+  plan:
+    name: The recipes to run
+    needs: build
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: recipes-linux-x86_64
+          path: ${{ runner.temp }}/recipes
+
+      # One entry for each recipe on each runner. The catalog built into the program says which
+      # recipes install on each platform.
+      - name: List them
+        id: matrix
+        env:
+          WANTED: ${{ inputs.targets }}
+        run: |
+          bin="$RUNNER_TEMP/recipes/recipes"
+          chmod +x "$bin"
+          runners='[
+            {"system": "macOS", "os": "macos-latest", "key": "macos", "platform": "macos"},
+            {"system": "Linux x86_64", "os": "ubuntu-latest", "key": "linux-x86_64", "platform": "linux"},
+            {"system": "Linux aarch64", "os": "ubuntu-24.04-arm", "key": "linux-aarch64", "platform": "linux"},
+            {"system": "Windows", "os": "windows-latest", "key": "windows", "platform": "windows"}
+          ]'
+          matrix=$(jq -c '.[]' <<< "$runners" | while read -r runner; do
+            "$bin" --targets "$(jq -r .platform <<< "$runner")" | while read -r target; do
+              if [ -n "$WANTED" ] && ! printf ' %s ' "$WANTED" | grep -qF " $target "; then
+                continue
+              fi
+              jq -c --arg target "$target" '. + {target: $target}' <<< "$runner"
+            done
+          done | jq -cs .)
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          jq -r '.[] | "- \(.target) on \(.system)"' <<< "$matrix" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  run:
+    name: ${{ matrix.target }} (${{ matrix.system }})
+    needs: plan
+    if: needs.plan.outputs.matrix != '[]'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: recipes-${{ matrix.key }}
+          path: ${{ runner.temp }}/recipes
+
+      # A new account: a home directory with nothing in it, and the system's PATH, as a window
+      # started from the Dock or the desktop has it. The runner's own tools stay off PATH, and
+      # Toolup finds Homebrew where its installer puts it.
+      - name: Run the recipe (macOS, Linux)
+        if: runner.os != 'Windows'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          home="$RUNNER_TEMP/home"
+          mkdir -p "$home"
+          chmod +x "$RUNNER_TEMP/recipes/recipes"
+          env -i HOME="$home" USER="$USER" LOGNAME="$USER" SHELL=/bin/bash LANG="${LANG:-C.UTF-8}" \
+            TMPDIR="${TMPDIR:-/tmp}" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+            GITHUB_STEP_SUMMARY="$GITHUB_STEP_SUMMARY" \
+            "$RUNNER_TEMP/recipes/recipes" "$TARGET"
+
+      # App Installer brings `winget`, and Windows registers it for each user, at times late.
+      - name: Register WinGet for the runner's user (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: Add-AppxPackage -RegisterByFamilyName -MainPackage Microsoft.DesktopAppInstaller_8wekyb3d8bbwe
+
+      # Windows keeps a user's directories in the registry, so the recipe runs in the runner's
+      # own account, with the tools the image installed.
+      - name: Run the recipe (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+        run: '& "$env:RUNNER_TEMP\recipes\recipes.exe" $env:TARGET'

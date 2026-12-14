@@ -268,6 +268,14 @@ with headless Chrome.
   no recipe for a platform fails CI with the file's name. The Rust and NSH versions are pinned at the top of the
   workflow (`RUST_TOOLCHAIN`, `NSH_VERSION`): raise them there by hand. The macOS jobs run on pull requests and on a
   run started by hand, and pushes to `main` skip them: a macOS minute counts as ten of the account's Actions minutes.
+- [recipes.yml](.github/workflows/recipes.yml) runs every recipe of the catalog for real, each on a runner of its
+  own: macOS (arm64), Linux (x64 and arm64) and Windows (x64). Through
+  [examples/recipes.rs](crates/toolup-core/examples/recipes.rs) it installs the tools the recipe requires, then the
+  tool, finds it in the scan, asks for its latest version, updates it and uninstalls it, the way the app's tasks do.
+  On macOS and Linux each run gets an empty home directory and the system's PATH, as the windowed app has when
+  started from the Dock; on Windows it runs in the runner's account. It runs every day, on pushes to `main` that
+  change the catalog, and by hand for the recipes you name (`jq@homebrew uv@script`). A recipe that requires a tool
+  you install by hand, such as Homebrew, is skipped on a runner without it.
 - [package.yml](.github/workflows/package.yml) packages the windowed app when `app/`, the workflow or
   `.github/scripts` changes: macOS (one universal app), Linux (x64 and arm64, built on Ubuntu 24.04 for GTK 4.14) and
   Windows (x64). On Windows NSH also writes an Inno Setup installer, and the job installs the app with it. Each job

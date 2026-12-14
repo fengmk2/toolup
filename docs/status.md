@@ -185,6 +185,15 @@ example, a first scan, did not read the GitHub CLI's version. Nobody has looked 
 Windows then, and nobody has looked at the terminal app's screen on either system: tests pressed its tabs and read its
 text.
 
+`recipes.yml` (2026-12-14) runs each recipe of the catalog for real on a runner of its own: 80 runs across macOS,
+Linux on x64 and arm64, and Windows. Before its first run, its driver ran six recipes on an Apple silicon Mac, each
+in an empty home directory with the system's PATH. uv, pnpm and Bun installed by their scripts, updated and
+uninstalled. Node.js installed through Vite+ and updated, and Toolup offers no uninstall for it, by design. Two
+failed. gemini-cli installed through the npm of that Node.js, and the scan did not find it: the scan asks the `npm`
+on PATH for global packages, and Vite+'s directory was not on PATH. pre-commit installed through uv as 4.3.0, the
+last version for macOS's own Python 3.9: the update check offers 4.7.0, and `uv tool upgrade` has nothing to
+upgrade. The scan also lists that pre-commit without its executable, which uv put in `~/.local/bin`, off PATH.
+
 The Package workflow packages the windowed app on the three systems and opens each package once (pull request 3,
 2026-12-11). macOS gets one universal app, x86_64 and arm64, 22 MB as a zip, with an ad hoc signature and nothing
 more. Built on Ubuntu 24.04 with GTK 4.14.5, the Linux app opens a 1200 by 800 window on x64 and on arm64, on a
@@ -292,7 +301,8 @@ size of the system's own apps, with no gray tile, and the Dock of `nsh run` matc
 ## Not built yet
 
 The setting of the design that picks the sources to scan, archives other than `.tar.gz` and `.zip` for official
-binaries, and the run of every recipe on three platforms before a catalog is published.
+binaries, and a catalog publish that waits for every recipe to pass: `recipes.yml` runs them every day and on
+changes to the catalog, and publishing does not look at its result.
 
 Git needs a run on a Windows account without administrator rights. Its WinGet manifest
 (`Git.Git`) offers an install for the current user, and the Git for Windows installer asks for no elevation

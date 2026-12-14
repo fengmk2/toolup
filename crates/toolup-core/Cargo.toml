@@ -30,6 +30,10 @@ required-features = ["http"]
 [[example]]
 name = "publish_catalog"
 
+[[example]]
+name = "recipes"
+required-features = ["http"]
+
 [target."cfg(unix)".dependencies]
 libc = "0.2.191"
 
