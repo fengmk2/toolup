@@ -76,9 +76,11 @@ release() {
 
 home="$work/home"
 mkdir -p "$home"
-# A clean environment, as a new user has: no ~/.local/bin on PATH.
+# A clean environment, as a new user has: no ~/.local/bin on PATH. `login_shell` empty leaves
+# SHELL out, as `docker run` does.
+login_shell=/bin/zsh
 install() {
-    env -i HOME="$home" PATH=/usr/bin:/bin:/usr/sbin:/sbin SHELL=/bin/zsh \
+    env -i HOME="$home" PATH=/usr/bin:/bin:/usr/sbin:/sbin ${login_shell:+SHELL="$login_shell"} \
         TOOLUP_RELEASE_URL="$work/release-$1" sh "$here/install.sh" ${2:+"$2"} > "$work/out" 2>&1
 }
 
@@ -97,6 +99,11 @@ fi
 
 check "installs a newer version over the old one" "install 1.1.0"
 check "and the link runs it" '[ "$("$home/.local/bin/toolup")" = "toolup 1.1.0" ]'
+
+login_shell=
+check "installs without SHELL, as in a container" "install 1.1.0"
+check "and finishes" "grep -q 'Then open a new terminal' '$work/out'"
+login_shell=/bin/zsh
 
 # A package that does not match its sum installs nothing.
 package=toolup-tui

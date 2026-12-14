@@ -216,7 +216,9 @@ case ":$PATH:" in
     *)
         say ""
         say "$bin is not on PATH. Add it in your shell's profile:"
-        case "${SHELL##*/}" in
+        # `docker run` sets no SHELL.
+        login_shell=${SHELL:-}
+        case "${login_shell##*/}" in
             fish) say "  fish_add_path $bin" ;;
             zsh) say "  echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.zshrc" ;;
             bash)
