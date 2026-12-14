@@ -220,8 +220,12 @@ jobs:
           git -C $repo init -q
           git -C $repo add .
           git -C $repo -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "The bucket of the release"
-          scoop bucket add toolup-try $repo
+          # Scoop takes a Git URL, such as file:///D:/a/_temp/bucket-repo, and refuses a Windows
+          # path. It reports a refusal without an exit code, so the list has to show the bucket.
+          $url = ([System.Uri]$repo).AbsoluteUri
+          scoop bucket add toolup-try $url
           scoop bucket list
+          if (-not (scoop bucket list | Where-Object Name -eq 'toolup-try')) { throw "Scoop did not add the bucket" }
 
       - name: Install the terminal app
         shell: pwsh
