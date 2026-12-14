@@ -213,12 +213,15 @@ Toolup 0.5.2 came out on 2026-12-14 with the app's own update steps, after 0.5.1
 runners and committed the tap's files to `main`, and the manifest at `releases/latest/download/latest.json` names
 0.5.2. No installed app has taken 0.5.2 from GitHub yet.
 
-0.6.0 will be the first release with the install scripts, the musl build and the Scoop bucket (2026-12-14, not
-released). `install.sh` passed its tests against stand-in releases on macOS, Debian and Alpine, and `install.ps1`
-has tests for PowerShell 7 and 5.1 that only CI's Windows job runs. The musl build of the core, made with
-cargo-zigbuild as `package-tui.yml` makes it, ran in Alpine and read GitHub's releases over HTTPS. The musl build of
-the whole terminal app, the Release workflow's installs from the scripts, and the Scoop installs after publishing run
-for the first time with 0.6.0.
+0.6.0 is the first release with the install scripts, the musl build and the Scoop bucket (2026-12-14, not
+published yet). `install.sh` passed its tests against stand-in releases on macOS, Debian and Alpine, first locally and
+then in CI ([run 49259741767](https://github.com/fengmk2/toolup/actions/runs/49259741767)). The same run passed the tests
+of `install.ps1` on Windows in PowerShell 7 and in Windows PowerShell 5.1: the directory first in the account's Path,
+the kind of value kept, an upgrade, and a refused sum. `package-tui.yml` built the whole terminal app with musl for
+x86_64 and aarch64, statically linked, and started each build on the runner and in Alpine 3.21, where the first
+screen showed Installed and the app quit on SIGTERM
+([run 49259741764](https://github.com/fengmk2/toolup/actions/runs/49259741764)). The Release workflow's installs
+from the scripts and the Scoop installs after publishing run for the first time with 0.6.0.
 
 Toolup 0.5.0 came out on 2026-12-13. It installs Node.js, pnpm, npm, Yarn and Bun through Vite+, switches the
 language and the appearance in the settings, and adds the terminal app for Windows x86_64,
