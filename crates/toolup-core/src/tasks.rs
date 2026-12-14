@@ -1143,6 +1143,15 @@ fn execute(
         .stderr(Stdio::piped());
     // The command sees the machine's environment, PATH included.
     command.env_clear().envs(&machine.env);
+    if is_windows_powershell(&resolved) {
+        let vars = machine.env.iter();
+        for (name, value) in vars.filter(|(name, _)| name.eq_ignore_ascii_case("PSModulePath")) {
+            match without_powershell_7(value) {
+                Some(value) => command.env(name, value),
+                None => command.env_remove(name),
+            };
+        }
+    }
     if let Ok(path) = std::env::join_paths(&machine.path) {
         command.env("PATH", path);
     }
@@ -1197,6 +1206,29 @@ fn execute(
     } else {
         Ended::Failed(status)
     })
+}
+
+/// Whether `program` is Windows PowerShell 5.1, `powershell.exe`, and not PowerShell 7, `pwsh`.
+fn is_windows_powershell(program: &Path) -> bool {
+    program
+        .file_stem()
+        .is_some_and(|stem| stem.eq_ignore_ascii_case("powershell"))
+}
+
+/// `PSModulePath` without the module directories of PowerShell 7, or `None` when nothing is left.
+/// A PowerShell 7 terminal puts them first, and Windows PowerShell 5.1 then fails to load its own
+/// modules. They are the directories with a component named `PowerShell`, such as
+/// `C:\Program Files\PowerShell\7\Modules`, and `WindowsPowerShell` ones stay.
+fn without_powershell_7(value: &str) -> Option<String> {
+    let kept: Vec<&str> = value
+        .split(';')
+        .filter(|dir| !dir.is_empty())
+        .filter(|dir| {
+            !dir.split(['\\', '/'])
+                .any(|part| part.eq_ignore_ascii_case("PowerShell"))
+        })
+        .collect();
+    (!kept.is_empty()).then(|| kept.join(";"))
 }
 
 /// Sends what `pipe` prints, line by line. A carriage return ends a line too: progress output

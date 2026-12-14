@@ -1118,6 +1118,49 @@ fn a_failed_command_stops_the_task_and_keeps_its_output() {
     }
 }
 
+/// Windows PowerShell 5.1 cannot load its own modules from the module directories of PowerShell 7.
+/// A task started from a PowerShell 7 terminal inherits them in `PSModulePath`, and `powershell`
+/// then lacks commands such as `Get-ExecutionPolicy` and `Get-FileHash`: the install scripts of
+/// uv, Vite+, Claude Code and Bun failed that way on Windows. `powershell` gets the path without
+/// PowerShell 7's directories, and `pwsh` gets it as it is.
+#[test]
+fn windows_powershell_runs_without_the_module_directories_of_powershell_7() {
+    let mut fixture = fixture(|_, _| {});
+    let seven = r"C:\Users\me\Documents\PowerShell\Modules;C:\Program Files\PowerShell\Modules;c:\program files\powershell\7\Modules";
+    let windows = r"C:\Users\me\Documents\WindowsPowerShell\Modules;C:\Program Files\WindowsPowerShell\Modules;C:\WINDOWS\system32\WindowsPowerShell\v1.0\Modules;D:\tools\Modules";
+    let inherited = format!("{seven};{windows}");
+    fixture
+        .machine
+        .env
+        .insert("PSModulePath".to_string(), inherited.clone());
+    let tasks = Arc::new(Tasks::default());
+    for (program, expected) in [("powershell", windows), ("pwsh", inherited.as_str())] {
+        let path = fixture.home.join("bin").join(program);
+        // `echo` of `sh` reads `\v` and `\t` in the paths as escapes.
+        script(&path, "printf 'PSModulePath=%s\\n' \"$PSModulePath\"");
+        let plan = Plan {
+            steps: vec![Step::Run {
+                program: path.display().to_string(),
+                args: vec!["-NoProfile".to_string()],
+                env: Vec::new(),
+            }],
+            ..brew(Action::Install, "install", "uv")
+        };
+        let id = tasks.start(plan, fixture.machine.clone());
+        let told = follow(&tasks).remove(&id).unwrap();
+        assert_eq!(told.statuses.last(), Some(&Status::Succeeded), "{told:?}");
+        let said = told
+            .lines
+            .iter()
+            .find(|line| line.starts_with("PSModulePath="));
+        assert_eq!(
+            said.map(String::as_str),
+            Some(format!("PSModulePath={expected}").as_str()),
+            "{program}"
+        );
+    }
+}
+
 #[test]
 fn a_task_does_not_delete_outside_the_users_directories() {
     let fixture = fixture(|_, _| {});
