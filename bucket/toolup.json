@@ -1,0 +1,15 @@
+{
+  "##": ".github/scripts/scoop.sh wrote this file for Toolup 0.6.0. Each release replaces it.",
+  "version": "0.6.0",
+  "description": "Install, update and remove developer command-line tools. The terminal app.",
+  "homepage": "https://github.com/fengmk2/toolup",
+  "license": "MIT",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/fengmk2/toolup/releases/download/v0.6.0/toolup-tui-0.6.0-windows-x86_64.zip",
+      "hash": "2cf81cb5c3994816abf43e28983691a93f632ff3f60d13a55312b5efca272b2f"
+    }
+  },
+  "extract_dir": "Toolup",
+  "bin": "toolup.exe"
+}
