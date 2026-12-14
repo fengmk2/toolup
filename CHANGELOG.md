@@ -3,6 +3,14 @@
 Toolup's releases, newest first. Versions follow [Semantic Versioning](https://semver.org): before 1.0, a minor
 version may change what the one before it did. The Release workflow takes a version's notes from its section here.
 
+## Unreleased
+
+- The desktop app shows its own update at the foot of the sidebar: the new version and its notes, the download as it
+  runs, with Cancel, then Restart to update. A downloaded update also installs when you quit Toolup. Until now an
+  alert asked, and nothing showed while the update downloaded.
+- With a language picked in the settings, the window no longer builds its views twice at start, which ran the scan
+  and the update check twice.
+
 ## 0.5.1 - 2026-12-13
 
 A patch for the scan with Vite+: 0.5.0 counted versions that Vite+ had not downloaded for you.

@@ -412,6 +412,8 @@ function launch(
     inheritedProxy?: string;
     /** The language and the appearance the settings file has at the start. */
     display?: { language: Language; appearance: Appearance };
+    /** Stand-ins for NSH's updater (`packaged`): a packaged app. Without them, a development run. */
+    updater?: Record<string, {} | null | ((...args: any[]) => unknown)>;
   } = {},
 ) {
   // The settings, and what the app asked to keep.
@@ -602,7 +604,7 @@ function launch(
       return preferences();
     },
   };
-  const app = open("./App.tsx", { locale: options.locale ?? "en-US", width: 1280, height: 720, modules: { "toolup-native": core }, ...(options.clock ? { clock: {} } : {}) });
+  const app = open("./App.tsx", { locale: options.locale ?? "en-US", width: 1280, height: 720, modules: { "toolup-native": core, ...(options.updater ? { "nsh/updater": options.updater } : {}) }, ...(options.clock ? { clock: {} } : {}) });
   return { app, started, cancelled, ruled, kept, pathSet, scans: () => scans, looks, autoSet, address, displayed };
 }
 
@@ -1584,6 +1586,145 @@ test("a development build says so in the settings, and offers no update check", 
   // A test runs the app as `nsh run` does: NSH gives it no version, and it never updates itself.
   expect(app.texts()).toContain("A development build, which does not update itself.");
   expect(app.shows("id:app-update-check")).toBe(false);
+});
+
+/** Waits in real time, outside the app's steps, until `holds` does: 5 s at most. */
+async function until(holds: () => boolean): Promise<void> {
+  for (let waited = 0; !holds(); waited += 50) {
+    if (waited > 5000) throw new Error("the condition never held in 5000 ms");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
+/** A packaged Toolup 0.5.0 and the calls the app made to NSH's updater, in order. `found`: what a check
+ * finds, 0.5.1 by default. `download`: its download, which ends when the test settles it. */
+function packaged(options: { found?: "update" | "nothing" | "failure"; download?: Promise<void> } = {}) {
+  const calls: string[] = [];
+  const updater = {
+    shellInfo: { version: "0.5.0", build: 9, nshVersion: "0.9.0", packages: false },
+    checkForUpdate: (asked?: { locale?: string }) => {
+      calls.push(`check ${asked?.locale ?? ""}`);
+      if (options.found === "failure") throw new Error("github.com did not answer");
+      if (options.found === "nothing") return null;
+      return { version: "0.5.1", notes: "A patch for the scan with Vite+.\n\n- Counts only the versions Vite+ downloaded.", url: "https://github.com/fengmk2/toolup/releases/download/v0.5.1/Toolup-0.5.1-macos-aarch64.tar.gz", canInstall: true, shell: false };
+    },
+    // Arguments cross as JSON: the app's progress callback and abort signal do not reach the stand-in.
+    downloadUpdate: () => {
+      calls.push("download");
+      return options.download ?? Promise.resolve();
+    },
+    installOnQuit: () => void calls.push("install on quit"),
+    // The app quits there: a promise that never settles would be rejected as the step ends.
+    installAndRestart: () => void calls.push("install and restart"),
+    promptForUpdate: (asked?: { quiet?: boolean }) => void calls.push(asked?.quiet ? "prompt quietly" : "prompt"),
+  };
+  return { updater, calls };
+}
+
+/** A download the test ends: `finish` or `fail`. */
+function held() {
+  let finish!: () => void;
+  let fail!: (error: Error) => void;
+  const download = new Promise<void>((resolve, reject) => {
+    finish = resolve;
+    fail = reject;
+  });
+  return { download, finish, fail };
+}
+
+test("the app shows the download of its own update, then asks to restart", async () => {
+  const { download, finish } = held();
+  const { updater, calls } = packaged({ download });
+  const app = await launch({ updater }).app;
+  // The check at the start finds 0.5.1, and the sidebar says so whatever the view.
+  await app.waitUntil(() => app.shows("id:app-update"));
+  expect(app.texts()).toContain("Toolup 0.5.1 is available");
+  // A step waits until the app is quiet, and the download keeps it busy until the test ends it: the
+  // test reads the screen while the press waits.
+  const pressing = app.press("id:app-update-install");
+  await until(() => app.shows("id:app-update-progress"));
+  expect(app.texts()).toContain("Downloading 0.5.1…");
+  finish();
+  await pressing;
+  await app.waitUntil(() => app.shows("id:app-update-restart"));
+  expect(app.texts()).toContain("Toolup 0.5.1 is ready");
+  expect(app.texts()).toContain("It installs when you quit Toolup.");
+  // The update waits for the quit, and the button installs it now.
+  expect(calls).toEqual(["check en-US", "download", "install on quit"]);
+  await app.press("id:app-update-restart");
+  await app.waitUntil(() => calls.includes("install and restart"));
+  expect(app.texts()).toContain("Restarting…");
+  expect(calls).not.toContain("prompt quietly");
+});
+
+// A step waits until the app is quiet, so a test cannot press Cancel while the download it holds
+// runs: the packaged app checks Cancel against a real download.
+test("a failed download says why, and offers to try again", async () => {
+  const { download, fail } = held();
+  const { updater, calls } = packaged({ download });
+  const app = await launch({ updater }).app;
+  await app.waitUntil(() => app.shows("id:app-update-install"));
+  const pressing = app.press("id:app-update-install");
+  await until(() => app.shows("id:app-update-progress"));
+  fail(new Error("the server closed the connection"));
+  await pressing;
+  await app.waitUntil(() => app.shows("text:Try again"));
+  expect(app.texts()).toContain("The update to 0.5.1 stopped");
+  expect(app.texts().some((line) => line.includes("the server closed the connection"))).toBe(true);
+  expect(calls).not.toContain("install on quit");
+});
+
+test("a check the user asks for says what it found", async () => {
+  for (const [found, line] of [
+    ["nothing", "Toolup 0.5.0 is the latest version."],
+    ["failure", "The check failed: github.com did not answer"],
+  ] as const) {
+    const app = await launch({ updater: packaged({ found }).updater }).app;
+    await app.press("Settings");
+    await app.waitUntil(() => app.shows("id:app-update-check"));
+    expect(app.shows("id:app-update")).toBe(false);
+    await app.press("id:app-update-check");
+    await app.waitUntil(() => app.shows(`text:${line}`));
+    expect(app.shows("id:app-update")).toBe(false);
+  }
+});
+
+test("the settings show the notes of the update", async () => {
+  const { updater } = packaged();
+  const app = await launch({ updater }).app;
+  await app.waitUntil(() => app.shows("id:app-update"));
+  await app.press("Settings");
+  await app.waitUntil(() => app.shows("id:app-version"));
+  expect(app.texts()).toContain("Version 0.5.0, build 9");
+  expect(app.texts()).toContain("Counts only the versions Vite+ downloaded.");
+  expect(app.shows("id:app-update-check")).toBe(false);
+  // The sidebar's button shows the same notes beside it.
+  await app.press("id:app-update-notes");
+  expect(app.texts()).toContain("What's new in 0.5.1");
+});
+
+test("a start in the saved language builds the app once: one scan, one update check", async () => {
+  const { updater, calls } = packaged();
+  const { app: opening, scans } = launch({ updater, display: { language: "zh", appearance: "dark" } });
+  const app = await opening;
+  await app.waitUntil(() => app.shows("text:Toolup 0.5.1 已发布"));
+  // A second build of the views would scan and check again, and a card in the window would belong to
+  // the build whose check NSH turned away.
+  expect(calls.filter((call) => call.startsWith("check"))).toHaveLength(1);
+  expect(scans()).toBe(1);
+});
+
+test("the update's steps in Chinese", async () => {
+  const { download, finish } = held();
+  const { updater } = packaged({ download });
+  const app = await launch({ updater, display: { language: "zh", appearance: "system" } }).app;
+  await app.waitUntil(() => app.shows("text:Toolup 0.5.1 已发布"));
+  const pressing = app.press("id:app-update-install");
+  await until(() => app.shows("text:正在下载 0.5.1…"));
+  finish();
+  await pressing;
+  await app.waitUntil(() => app.shows("text:重启并更新"));
+  expect(app.texts()).toContain("退出 Toolup 时自动安装。");
 });
 
 test("a start takes a newer catalog, and the app scans again with it", async () => {

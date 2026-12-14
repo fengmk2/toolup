@@ -7,7 +7,9 @@ import { t } from "nsh/i18n";
 import { configure, display, lookForCatalog, onLook, preferences, setPath } from "./core";
 import type { Appearance, CatalogStatus, Language, Mirror, Mirrors, Preferences } from "./core";
 import { dot, mark } from "./Check";
-import { appVersion, checkForUpdate, updatesItself } from "./selfUpdate";
+import { appVersion, updatesItself } from "./selfUpdate";
+import type { SelfUpdate } from "./selfUpdate";
+import { Notes, UpdateSteps } from "./AppUpdate";
 import { buttonClass, inputClass, mono, short, when } from "./text";
 
 const terminal = platform.idiom === "terminal";
@@ -32,8 +34,10 @@ const APPEARANCES: Option<Appearance>[] = [
 /** What went wrong, without the name of the error's kind. */
 export const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** `onChanged`: the update check asks other registries or goes another way from now on, or the app works with another catalog. */
-export function Settings(props: { home: string; onChanged: () => void }) {
+/** `onChanged`: the update check asks other registries or goes another way from now on, or the app works with another catalog.
+ * `update`: the app's own update. */
+export function Settings(props: { home: string; update: SelfUpdate; onChanged: () => void }) {
+  const { stage, found } = props.update;
   const prefs = signal<Preferences | null>(null);
   const proxy = signal("");
   const failure = signal<string | null>(null);
@@ -108,6 +112,18 @@ export function Settings(props: { home: string; onChanged: () => void }) {
       pathFailure.set(reason(error));
     }
   }
+
+  // What the user's own check found, when it found no update.
+  const checkFailure = () => {
+    const now = stage();
+    return now.stage === "failed" && !now.update ? t("self_update.check_failed", { reason: now.reason }) : null;
+  };
+  const checked = () => {
+    const now = stage();
+    if (now.stage === "checking") return t("self_update.checking");
+    if (now.stage === "latest") return t("self_update.latest", { version: appVersion()?.version ?? "" });
+    return checkFailure();
+  };
 
   const heading = (text: string) => (
     <Text class="text-foreground" style={{ fontSize: 15, fontWeight: "600" }}>{text}</Text>
@@ -308,12 +324,25 @@ export function Settings(props: { home: string; onChanged: () => void }) {
                   {t("settings.app_version", { version: appVersion()!.version, build: String(appVersion()!.build ?? "") })}
                 </Text>
                 {updatesItself() ? (
-                  <View style={{ gap: terminal ? 0 : 6 }}>
-                    <View style={{ flexDirection: "row" }}>
-                      <Button onPress={checkForUpdate} class={buttonClass} testID="app-update-check">
-                        <Text class="text-foreground">{t("settings.app_update_check")}</Text>
-                      </Button>
-                    </View>
+                  <View style={{ gap: terminal ? 0 : 10 }}>
+                    {found() ? (
+                      // The steps of the update a check found, and its notes.
+                      <View style={{ gap: 10, maxWidth: 560 }}>
+                        <UpdateSteps update={props.update} notes={false} />
+                        {found()!.notes ? (
+                          <View class="border border-border rounded-md" style={{ padding: 12 }}>
+                            <Notes markdown={found()!.notes!} height={280} />
+                          </View>
+                        ) : null}
+                      </View>
+                    ) : (
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+                        <Button onPress={() => void props.update.checkForUpdate()} class={buttonClass} testID="app-update-check">
+                          <Text class="text-foreground">{t("settings.app_update_check")}</Text>
+                        </Button>
+                        {checked() ? <Text class={checkFailure() ? "text-destructive" : "text-muted-foreground"} style={{ flex: 1, userSelect: "text" }}>{checked()!}</Text> : null}
+                      </View>
+                    )}
                     {muted(t("settings.app_update_why"))}
                   </View>
                 ) : null}

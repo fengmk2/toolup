@@ -631,6 +631,58 @@ settings:
   app_development:
     en: "A development build, which does not update itself."
     zh: "开发版本，不会自动更新。"
+self_update:
+  available:
+    en: "Toolup %{version} is available"
+    zh: "Toolup %{version} 已发布"
+  install:
+    en: Update
+    zh: 更新
+  retry:
+    en: Try again
+    zh: 重试
+  notes:
+    en: What's new
+    zh: 更新内容
+  notes_of:
+    en: "What's new in %{version}"
+    zh: "%{version} 的更新内容"
+  downloading:
+    en: "Downloading %{version}…"
+    zh: "正在下载 %{version}…"
+  progress:
+    en: The download of the update
+    zh: 更新的下载进度
+  bytes:
+    en: "%{received} of %{total}"
+    zh: "%{received} / %{total}"
+  cancel:
+    en: Cancel
+    zh: 取消
+  ready:
+    en: "Toolup %{version} is ready"
+    zh: "Toolup %{version} 已下载"
+  on_quit:
+    en: It installs when you quit Toolup.
+    zh: 退出 Toolup 时自动安装。
+  restart:
+    en: Restart to update
+    zh: 重启并更新
+  restarting:
+    en: Restarting…
+    zh: 正在重启…
+  failed:
+    en: "The update to %{version} stopped"
+    zh: "更新到 %{version} 没有完成"
+  checking:
+    en: Checking for updates…
+    zh: 正在检查更新…
+  latest:
+    en: "Toolup %{version} is the latest version."
+    zh: "Toolup %{version} 已是最新版本。"
+  check_failed:
+    en: "The check failed: %{reason}"
+    zh: "检查失败：%{reason}"
 mirrors:
   question:
     en: Install from mirrors in China?

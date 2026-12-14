@@ -116,6 +116,10 @@ terms, and the others show the first letter of their name. The terminal app has 
 and the selected tool under the table. It shows no logos. Screenshots of the window on one Mac in both appearances
 were the check of the look (2026-12-10). The terminal app's screen was read as text there.
 
+In the window, a newer Toolup shows as a card at the foot of the list of views, above Tasks: the version, What's new
+and Update, then the download's bar with Cancel, then Restart to update. A downloaded update also installs when the
+app quits. The settings show the same steps with the notes in full.
+
 ## What has been checked
 
 The tests install official binaries from release files they make themselves, with a network that answers from a
@@ -208,10 +212,18 @@ Linux, and started what Homebrew installed. Every install passed, and the cask's
 tap's files reach `main` with 0.4.0, the first regular release after the prereleases. The terminal app does not update
 itself, and Windows has no terminal package yet.
 
+The app's own update steps came after 0.5.1 (2026-12-13). In a TSX app, NSH 0.9.0 shows an update in a system
+alert, with the notes as raw Markdown and nothing on screen while the archive downloads, so Toolup draws the steps
+itself. On an Apple silicon Mac, in Chinese, a packaged 0.5.1 with a test key read the manifest of a local 0.5.2
+served at 800 KB/s. The card showed the notes, the bar counted up to 16.0 MB, Cancel stopped the download, a second
+download finished, and Restart to update started 0.5.2 (build 11). The same run found that a start in a saved
+language built the window twice, with two scans and two update checks, and NSH turned one check away as already in
+progress. No update has gone through the card on Linux or Windows.
+
 The self-update rehearsal ran on 2026-12-12 with two prereleases. 0.4.0-rc.1 read rc.2's manifest, and the Update
 rehearsal workflow installed it on macOS, Linux x86_64 and aarch64, and Windows (installer and zip), turned on
 NSH's automatic updates, and started it. On all five, rc.1 downloaded rc.2, installed it as the app quit, and rc.2
-started. Nobody has clicked through the update prompt yet. The rehearsal also found that NSH refused to package a
+started. Nobody clicked through an update prompt there. The rehearsal also found that NSH refused to package a
 prerelease version until `nsh.json` named the version it requires of the native module.
 
 Toolup 0.3.0 came out on 2026-12-12 with self-update. The Release workflow signed `latest.json` with `UPDATE_KEY`,
