@@ -224,7 +224,10 @@ a fix:
 - `bun upgrade` asks GitHub's API, which refused the shared runner's address (HTTP 403). The recipe runs now get the
   job's read-only token in `GITHUB_TOKEN`, which Bun reads.
 
-No run on the runners has tested these three fixes yet.
+The next run (run 49568026591, 2026-12-15) passed 79 of the 80. gemini-cli installed through
+`/opt/homebrew/bin/npm`, but the scan asked that npm for its global packages with the same PATH and listed none. The
+scan now runs an npm it finds off PATH with that npm's directory first in PATH. No run on the runners has tested this
+fix yet.
 
 The Package workflow packages the windowed app on the three systems and opens each package once (pull request 3,
 2026-12-11). macOS gets one universal app, x86_64 and arm64, 22 MB as a zip, with an ad hoc signature and nothing
