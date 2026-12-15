@@ -194,6 +194,26 @@ on PATH for global packages, and Vite+'s directory was not on PATH. pre-commit i
 last version for macOS's own Python 3.9: the update check offers 4.7.0, and `uv tool upgrade` has nothing to
 upgrade. The scan also lists that pre-commit without its executable, which uv put in `~/.local/bin`, off PATH.
 
+The first run on the runners (run 49333267925, 2026-12-14) passed 65 of the 80 and found four bugs. Each now has a
+test that reproduces it, and a fix (2026-12-15):
+
+- On Windows, ten recipes that run `powershell` failed. The step inherited PowerShell 7's `PSModulePath` from the
+  runner's `pwsh`, and Windows PowerShell 5.1 could not load its own modules: `Get-ExecutionPolicy` and
+  `Get-FileHash` were missing. Toolup started from a PowerShell 7 terminal fails the same way. A step that runs
+  `powershell` now gets the path without PowerShell 7's directories.
+- On macOS, gemini-cli found no `npm` and bacon no `cargo`. Homebrew's `node@22` and `rustup` were off PATH, and
+  the scan gave a formula it found in Homebrew's records no executable. The scan now takes the command from the
+  prefix's `bin`, or from `opt/<formula>/bin` for a formula Homebrew does not link, such as `rustup`.
+- On Linux, the scan did not find gemini-cli after it installed through the npm of the Node.js that Vite+ keeps.
+  With no `npm` on PATH, the scan now asks the `npm` in Vite+'s `bin` and the one in Homebrew's prefix.
+- On macOS, pre-commit stopped at 4.3.0, as on the Mac above. uv now installs a tool with `--managed-python`, and an
+  update adds `--python 3`, which moves a tool built on the system's Python to a Python uv manages. uv downloads
+  that Python from GitHub, about 70 MB on an Apple silicon Mac, and the mirror preset has no mirror for it.
+
+Two smaller findings stay open. The scan lists a uv tool off PATH without its executable. On Windows it lists
+gemini-cli twice: once as the `gemini.cmd` that npm put in its prefix, from an unknown source, and once from npm,
+without an executable. No run on the runners has tested the fixes yet.
+
 The Package workflow packages the windowed app on the three systems and opens each package once (pull request 3,
 2026-12-11). macOS gets one universal app, x86_64 and arm64, 22 MB as a zip, with an ad hoc signature and nothing
 more. Built on Ubuntu 24.04 with GTK 4.14.5, the Linux app opens a 1200 by 800 window on x64 and on arm64, on a
