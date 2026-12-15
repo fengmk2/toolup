@@ -363,6 +363,70 @@ fn a_formulas_commands_are_found_off_path() {
     );
 }
 
+/// npm keeps no record of its global packages, so the scan asks npm. A window started from the
+/// Dock has no npm on PATH: the scan asks the npm of Vite+, in Vite+'s `bin` directory, and the
+/// npm of Homebrew's Node.js, in the prefix's `bin`. On the Linux runners gemini-cli installed
+/// through the npm of the Node.js that Vite+ keeps, and the scan did not find it.
+#[test]
+fn global_npm_packages_are_found_when_npm_is_off_path() {
+    let listed = r#"{"dependencies": {"npm": {"version": "11.21.3"}, "@google/gemini-cli": {"version": "0.73.0"}}}"#;
+    for layout in ["Vite+", "Homebrew"] {
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path().canonicalize().unwrap();
+        let (home, brew) = (base.join("home"), base.join("brew"));
+        std::fs::create_dir_all(&home).unwrap();
+        executable(&brew.join("bin/brew"), "Homebrew 5.0.4");
+        match layout {
+            "Vite+" => {
+                // Vite+'s shims: `npm` runs the npm of the Node.js Vite+ keeps, and npm links
+                // the package's command beside them.
+                let bin = home.join(".local/share/vite-plus/bin");
+                vite_plus(
+                    &bin.join("vp"),
+                    "0.3.2",
+                    r#"{"node": [{"version": "26.15.0", "current": true, "default": false}], "package_managers": {}}"#,
+                    r#"{"node": {"version": "26.15.0", "source": "lts", "installed": true, "mode": "managed"}}"#,
+                );
+                link(&bin.join("vp"), &bin.join("node"));
+                executable(&bin.join("npm"), listed);
+                executable(&bin.join("gemini"), "gemini, not asked");
+            }
+            _ => {
+                formula(&brew, "node", "25.2.1", &["node"], true);
+                let npm = brew.join("lib/node_modules/npm/bin/npm-cli.js");
+                executable(&npm, listed);
+                link(&npm, &brew.join("bin/npm"));
+                let package = brew.join("lib/node_modules/@google/gemini-cli");
+                write(
+                    &package.join("package.json"),
+                    r#"{"name": "@google/gemini-cli", "version": "0.73.0"}"#,
+                );
+                executable(&package.join("dist/index.js"), "gemini, not asked");
+                link(&package.join("dist/index.js"), &brew.join("bin/gemini"));
+            }
+        }
+        let machine = Machine {
+            platform: Platform::Linux,
+            arch: Arch::X64,
+            home,
+            path: Vec::new(),
+            pathext: Vec::new(),
+            env: BTreeMap::from([("HOMEBREW_PREFIX".to_string(), brew.display().to_string())]),
+        };
+        let report = scan(Catalog::builtin(), &machine);
+        let found = report.tools.iter().find(|tool| tool.id == "gemini-cli");
+        let npm = found.and_then(|tool| {
+            let npm = |instance: &&Instance| instance.source == SourceKind::Npm;
+            tool.instances.iter().find(npm)
+        });
+        assert_eq!(
+            npm.map(|instance| (instance.package.as_deref(), instance.version.as_deref())),
+            Some((Some("@google/gemini-cli"), Some("0.73.0"))),
+            "{layout}: {found:?}"
+        );
+    }
+}
+
 #[test]
 fn lists_what_the_user_installed_outside_the_catalog() {
     let fixture = fixture();

@@ -147,7 +147,7 @@ pub fn scan(catalog: &Catalog, machine: &Machine) -> Report {
         // Asking npm starts Node.js, which takes longer than reading the other sources' records,
         // and WinGet may open its source's index first. Only the last steps need their answers,
         // so they run beside them. The update check says what WinGet could not answer.
-        let npm = scope.spawn(|| sources::npm(machine));
+        let npm = scope.spawn(|| sources::npm(machine, &layout));
         let winget = scope.spawn(|| {
             let installed = winget::installed(machine).unwrap_or_default();
             winget::packages(catalog, &installed)

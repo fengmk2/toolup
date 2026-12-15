@@ -298,15 +298,35 @@ fn normalized(name: &str) -> String {
     name.to_ascii_lowercase().replace(['-', '.'], "_")
 }
 
-/// Global npm packages. npm keeps no record to read, so this asks npm.
-pub fn npm(machine: &Machine) -> Vec<Package> {
-    let Some(npm) = machine.find_all("npm").into_iter().next() else {
-        return Vec::new();
+/// Global npm packages. npm keeps no record to read, so this asks the first `npm` on PATH. A
+/// window started from the Dock has none there: then it asks the `npm` in Vite+'s `bin` directory
+/// and the one in each Homebrew prefix's `bin`, and lists a package that two of them have once.
+pub fn npm(machine: &Machine, layout: &Layout) -> Vec<Package> {
+    let npms = match machine.find_all("npm").into_iter().next() {
+        Some(npm) => vec![npm],
+        None => {
+            let prefixes = layout.cellars.iter().filter_map(|cellar| cellar.parent());
+            let dirs = std::iter::once(vite_plus::home(machine).join("bin"))
+                .chain(prefixes.map(|prefix| prefix.join("bin")));
+            dirs.filter_map(|dir| machine.executable_in(&dir, "npm"))
+                .collect()
+        }
     };
+    let mut packages: Vec<Package> = Vec::new();
+    for package in npms.iter().flat_map(|npm| npm_global(machine, npm)) {
+        if !packages.iter().any(|listed| listed.name == package.name) {
+            packages.push(package);
+        }
+    }
+    packages
+}
+
+/// The global packages the npm at `npm` lists.
+fn npm_global(machine: &Machine, npm: &Path) -> Vec<Package> {
     // Vite+'s `npm` is a shim: it runs the Node.js that the directory it runs in asks for, and
     // downloads that version first when it is missing. Toolup asks it from the home directory,
     // and only once that Node.js is there.
-    let dir = match vite_plus::shim(machine, &npm) {
+    let dir = match vite_plus::shim(machine, npm) {
         None => None,
         Some(vp) => match vite_plus::current(&vp, machine) {
             Ok(current) if current.installed => Some(machine.home.as_path()),
@@ -314,7 +334,7 @@ pub fn npm(machine: &Machine) -> Vec<Package> {
         },
     };
     let args = ["ls", "-g", "--json", "--depth=0"].map(String::from);
-    let Some(output) = process::run_in(&npm, &args, &[], dir, Duration::from_secs(15)) else {
+    let Some(output) = process::run_in(npm, &args, &[], dir, Duration::from_secs(15)) else {
         return Vec::new();
     };
     let Ok(json) = serde_json::from_str::<serde_json::Value>(&output.stdout) else {
