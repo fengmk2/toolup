@@ -226,8 +226,11 @@ a fix:
 
 The next run (run 49568026591, 2026-12-15) passed 79 of the 80. gemini-cli installed through
 `/opt/homebrew/bin/npm`, but the scan asked that npm for its global packages with the same PATH and listed none. The
-scan now runs an npm it finds off PATH with that npm's directory first in PATH. No run on the runners has tested this
-fix yet.
+scan now runs an npm it finds off PATH with that npm's directory first in PATH. A run of gemini-cli@npm alone (run
+49571855741, 2026-12-15) then passed on all four runners, so each of the 80 recipes has passed in one of the last two runs.
+
+That run adds a third open finding. On macOS the scan lists gemini-cli from npm without its executable: npm linked
+`gemini` into `/opt/homebrew/bin`, which is off PATH there, as with the uv tool above.
 
 The Package workflow packages the windowed app on the three systems and opens each package once (pull request 3,
 2026-12-11). macOS gets one universal app, x86_64 and arm64, 22 MB as a zip, with an ad hoc signature and nothing
