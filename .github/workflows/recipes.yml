@@ -136,17 +136,22 @@ jobs:
       # A new account: a home directory with nothing in it, and the system's PATH, as a window
       # started from the Dock or the desktop has it. The runner's own tools stay off PATH, and
       # Toolup finds Homebrew where its installer puts it.
+      #
+      # `bun upgrade` and other updaters ask GitHub's API, which refuses unauthenticated requests
+      # from a shared runner's address once its hourly limit is spent. They read GITHUB_TOKEN, the
+      # job's read-only token.
       - name: Run the recipe (macOS, Linux)
         if: runner.os != 'Windows'
         env:
           TARGET: ${{ matrix.target }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           home="$RUNNER_TEMP/home"
           mkdir -p "$home"
           chmod +x "$RUNNER_TEMP/recipes/recipes"
           env -i HOME="$home" USER="$USER" LOGNAME="$USER" SHELL=/bin/bash LANG="${LANG:-C.UTF-8}" \
             TMPDIR="${TMPDIR:-/tmp}" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
-            GITHUB_STEP_SUMMARY="$GITHUB_STEP_SUMMARY" \
+            GITHUB_STEP_SUMMARY="$GITHUB_STEP_SUMMARY" GITHUB_TOKEN="$GITHUB_TOKEN" \
             "$RUNNER_TEMP/recipes/recipes" "$TARGET"
 
       # App Installer brings `winget`, and Windows registers it for each user, at times late.
@@ -162,4 +167,5 @@ jobs:
         shell: pwsh
         env:
           TARGET: ${{ matrix.target }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: '& "$env:RUNNER_TEMP\recipes\recipes.exe" $env:TARGET'
