@@ -122,6 +122,24 @@ fn homebrew(layout: &Layout) -> Vec<Package> {
     packages
 }
 
+/// Where Homebrew puts the command `bin` of `formula`: the link in the prefix's `bin` when it
+/// resolves into the formula's keg, else `opt/<formula>/bin`, which also has the commands of a
+/// formula Homebrew does not link (keg-only, such as `rustup`). The prefix is the Cellar's parent.
+pub fn homebrew_command(
+    layout: &Layout,
+    machine: &Machine,
+    formula: &str,
+    bin: &str,
+) -> Option<PathBuf> {
+    layout.cellars.iter().find_map(|cellar| {
+        let prefix = cellar.parent()?;
+        let linked = machine
+            .executable_in(&prefix.join("bin"), bin)
+            .filter(|path| real(path).starts_with(cellar.join(formula)));
+        linked.or_else(|| machine.executable_in(&prefix.join("opt").join(formula).join("bin"), bin))
+    })
+}
+
 /// The tap a formula came from, as the receipt of the keg that holds `path` names it:
 /// `homebrew/core`, or `owner/repo` for a third-party tap. `None` when `path` is in no keg, or
 /// when the receipt names no tap, as for an old or a local install.

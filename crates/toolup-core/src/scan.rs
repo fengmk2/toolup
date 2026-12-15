@@ -342,20 +342,25 @@ fn find(
                     && instance.package.as_deref() == Some(&package.name)
             };
             if !instances.iter().any(listed) {
-                // The installer's directory may have the command, off the PATH this program
-                // started with.
-                let path = placed(&package).and_then(|location| {
-                    let dirs = winget::command_dirs(&location);
-                    dirs.iter()
-                        .find_map(|dir| machine.executable_in(dir, &tool.bins[0]))
-                });
+                // Homebrew's prefix, or the installer's directory, may have the command, off the
+                // PATH this program started with.
+                let bin = &tool.bins[0];
+                let path = match package.source {
+                    SourceKind::Homebrew => {
+                        sources::homebrew_command(layout, machine, &package.name, bin)
+                    }
+                    _ => placed(&package).and_then(|location| {
+                        let dirs = winget::command_dirs(&location);
+                        dirs.iter().find_map(|dir| machine.executable_in(dir, bin))
+                    }),
+                };
                 instances.push(Instance {
                     standing: Standing::ReadOnly,
                     source: package.source,
                     manager: None,
                     package: Some(package.name.clone()),
                     version: package.version.clone(),
-                    bin: tool.bins[0].clone(),
+                    bin: bin.clone(),
                     active: false,
                     real_path: path.as_deref().map(sources::real),
                     path,

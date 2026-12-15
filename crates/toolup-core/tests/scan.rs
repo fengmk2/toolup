@@ -12,6 +12,7 @@ use common::{executable, formula, link, manager_current, vite_plus, vite_plus_wi
 use toolup_core::diagnose::{Finding, Kind};
 use toolup_core::machine::Arch;
 use toolup_core::scan::{Instance, Standing};
+use toolup_core::tasks::{self, Action, Request, Step};
 use toolup_core::{Catalog, Machine, Platform, Report, SourceKind, scan};
 
 struct Fixture {
@@ -281,11 +282,85 @@ fn vite_plus_keeps_node_and_says_its_version() {
 fn a_package_that_is_not_on_path_is_still_listed() {
     let fixture = fixture();
     let jq = &instances(&fixture.report, "jq")[0];
+    // Homebrew did not link jq: its command is in `opt/jq/bin`, under the Cellar's prefix.
+    let command = fixture.brew.canonicalize().unwrap().join("opt/jq/bin/jq");
     assert_eq!(
         (jq.source, jq.version.as_deref(), jq.path.as_ref()),
-        (SourceKind::Homebrew, Some("1.8.2"), None)
+        (SourceKind::Homebrew, Some("1.8.2"), Some(&command))
     );
     assert_eq!((jq.active, jq.standing), (false, Standing::Recommended));
+}
+
+/// A window started from the Dock has no Homebrew on PATH. The scan finds the formulae in
+/// Homebrew's records, and their commands where Homebrew puts them: in the prefix's `bin` for a
+/// linked formula, in `opt/<formula>/bin` for one Homebrew does not link, such as `rustup`. A
+/// tool that requires one runs its commands from there. On the macOS runner, installing
+/// gemini-cli found no `npm` beside Homebrew's `node@22`, and bacon no `cargo` beside Homebrew's
+/// `rustup`.
+#[test]
+fn a_formulas_commands_are_found_off_path() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().canonicalize().unwrap();
+    let (home, brew) = (base.join("home"), base.join("brew"));
+    std::fs::create_dir_all(&home).unwrap();
+    executable(&brew.join("bin/brew"), "Homebrew 5.0.4");
+    formula(&brew, "node@22", "22.23.5", &["node", "npm", "npx"], true);
+    let keg = brew.join("Cellar/rustup/1.29.3");
+    write(
+        &keg.join("INSTALL_RECEIPT.json"),
+        r#"{"installed_on_request": true}"#,
+    );
+    link(&keg, &brew.join("opt/rustup"));
+    for bin in ["rustup", "cargo", "rustc"] {
+        executable(&keg.join("bin").join(bin), &format!("{bin} 1.29.3"));
+    }
+    let machine = Machine {
+        platform: Platform::Macos,
+        arch: Arch::Arm64,
+        home,
+        path: Vec::new(),
+        pathext: Vec::new(),
+        env: BTreeMap::from([("HOMEBREW_PREFIX".to_string(), brew.display().to_string())]),
+    };
+    let catalog = Catalog::builtin();
+    let report = scan(catalog, &machine);
+    let from_homebrew = |id: &str| {
+        let homebrew = |instance: &&Instance| instance.source == SourceKind::Homebrew;
+        let instance = instances(&report, id).iter().find(homebrew);
+        instance.unwrap_or_else(|| panic!("no {id} from Homebrew"))
+    };
+    let node = from_homebrew("node");
+    assert_eq!(node.path, Some(brew.join("bin/node")), "{node:?}");
+    assert!(!node.on_path, "{node:?}");
+    let rustup = from_homebrew("rustup");
+    assert_eq!(
+        rustup.path,
+        Some(brew.join("opt/rustup/bin/rustup")),
+        "{rustup:?}"
+    );
+
+    let program = |tool: &str| {
+        let request = Request {
+            action: Action::Install,
+            tool: tool.to_string(),
+            instance: None,
+            path: None,
+            recipe: None,
+        };
+        let plan = tasks::plan(catalog, &machine, &report, &request);
+        match plan.map(|plan| plan.steps.into_iter().next()) {
+            Ok(Some(Step::Run { program, .. })) => program,
+            other => panic!("{tool}: {other:?}"),
+        }
+    };
+    assert_eq!(
+        program("gemini-cli"),
+        brew.join("bin/npm").display().to_string()
+    );
+    assert_eq!(
+        program("bacon"),
+        brew.join("opt/rustup/bin/cargo").display().to_string()
+    );
 }
 
 #[test]
