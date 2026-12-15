@@ -751,15 +751,19 @@ const PROVIDERS: &[(&str, &str)] = &[("npm", "node"), ("cargo", "rustup"), ("uv"
 
 /// How a step names a package manager's command: by its bare name when PATH has it. An install
 /// script may have put it where the PATH this program started with does not look, so the command
-/// beside an installation the scan found is next, by its full path.
+/// beside an installation the scan found is next, by its full path. When no installation has it
+/// beside its path, the directory of the resolved path is last: Homebrew may link `rustup` alone
+/// into the prefix's `bin` and leave `cargo` in the keg the link points to.
 fn manager(program: &str, report: &Report, machine: &Machine) -> String {
     let beside = || {
         let (_, provider) = PROVIDERS.iter().find(|(command, _)| *command == program)?;
         let found = report.tools.iter().find(|tool| tool.id == *provider)?;
-        let mut dirs = found
-            .instances
-            .iter()
-            .filter_map(|instance| instance.path.as_deref()?.parent());
+        let instances = &found.instances;
+        let paths = instances.iter().map(|instance| &instance.path);
+        let real_paths = instances.iter().map(|instance| &instance.real_path);
+        let mut dirs = paths
+            .chain(real_paths)
+            .filter_map(|path| path.as_deref()?.parent());
         dirs.find_map(|dir| machine.executable_in(dir, program))
     };
     match machine.find_all(program).is_empty() {

@@ -363,6 +363,50 @@ fn a_formulas_commands_are_found_off_path() {
     );
 }
 
+/// Homebrew may link `rustup` alone into the prefix's `bin` while its keg also has `cargo`. A tool
+/// that installs through cargo runs the `cargo` of that keg. On the macOS runner, installing bacon
+/// found no `cargo` beside `/opt/homebrew/bin/rustup`.
+#[test]
+fn cargo_is_found_in_the_keg_of_a_rustup_linked_alone() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().canonicalize().unwrap();
+    let (home, brew) = (base.join("home"), base.join("brew"));
+    std::fs::create_dir_all(&home).unwrap();
+    executable(&brew.join("bin/brew"), "Homebrew 5.0.4");
+    formula(&brew, "rustup", "1.29.3", &["rustup"], true);
+    let keg = brew.join("Cellar/rustup/1.29.3");
+    executable(&keg.join("bin/cargo"), "cargo 1.100.1");
+    let machine = Machine {
+        platform: Platform::Macos,
+        arch: Arch::Arm64,
+        home,
+        path: Vec::new(),
+        pathext: Vec::new(),
+        env: BTreeMap::from([("HOMEBREW_PREFIX".to_string(), brew.display().to_string())]),
+    };
+    let catalog = Catalog::builtin();
+    let report = scan(catalog, &machine);
+    let request = Request {
+        action: Action::Install,
+        tool: "bacon".to_string(),
+        instance: None,
+        path: None,
+        recipe: None,
+    };
+    let program = match tasks::plan(catalog, &machine, &report, &request) {
+        Ok(plan) => match plan.steps.into_iter().next() {
+            Some(Step::Run { program, .. }) => program,
+            other => panic!("{other:?}"),
+        },
+        Err(refusal) => panic!("{refusal:?}"),
+    };
+    assert_eq!(
+        std::fs::canonicalize(&program).ok(),
+        Some(keg.join("bin/cargo")),
+        "{program}"
+    );
+}
+
 /// npm keeps no record of its global packages, so the scan asks npm. A window started from the
 /// Dock has no npm on PATH: the scan asks the npm of Vite+, in Vite+'s `bin` directory, and the
 /// npm of Homebrew's Node.js, in the prefix's `bin`. On the Linux runners gemini-cli installed
