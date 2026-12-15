@@ -117,7 +117,7 @@ A package manager's recipe has no commands of its own. Toolup runs the package m
 | `homebrew` | `brew install <package>` | `brew upgrade <package>` | `brew uninstall <package>` |
 | `npm` | `npm install -g <package>` | `npm install -g <package>@latest` | `npm uninstall -g <package>` |
 | `cargo` | `cargo install <package>` | `cargo install <package>` | `cargo uninstall <package>` |
-| `uv` | `uv tool install <package>` | `uv tool upgrade <package>` | `uv tool uninstall <package>` |
+| `uv` | `uv tool install --managed-python <package>` | `uv tool upgrade --managed-python --python 3 <package>` | `uv tool uninstall <package>` |
 | `vite-plus` | `vp env on <component>`, then `vp env install lts` (the component for a package manager: `vp env install pnpm`). For npm, then `vp env default npm@latest` | `vp env install lts` (`vp env install pnpm`) | None: Vite+ keeps it |
 
 Without Vite+, the install of a `vite-plus` recipe installs Vite+ first by its own recipe, and runs the `vp` that
@@ -131,7 +131,9 @@ marks, is held: the update check skips it.
 `cargo install` takes `--locked` when the recipe says `locked = true`. An update or an uninstall of an npm package
 adds `--prefix` with the prefix the package sits in: the npm on PATH may belong to another Node.js. Toolup offers no
 update for a crate that cargo built from a Git repository or a folder, and none for a uv tool that was installed
-with a version constraint (`uv tool install ruff==0.5.0`).
+with a version constraint (`uv tool install ruff==0.5.0`). A uv tool runs on a Python that uv manages: without
+`--managed-python` uv takes the system's Python, and macOS's own 3.9 is too old for current tools. An upgrade keeps
+the environment's Python, so `--python 3` moves an environment built on the system's Python to the managed one.
 
 A switch to the recommended method runs the recipe's install, then the uninstall of the old installation's own
 source. With a `script` recipe, `bin_dirs` also says where a switch is not offered: an old installation that has its

@@ -441,13 +441,19 @@ impl<'a> Planner<'a> {
         self.run("cargo", &args)
     }
 
-    /// `uv tool install` or `uv tool upgrade`, from the index the settings and the tool's own
-    /// record lead to.
+    /// `uv tool install` or `uv tool upgrade`, on a Python that uv manages, from the index the
+    /// settings and the tool's own record lead to. Without `--managed-python` uv takes the
+    /// system's Python, and macOS's own 3.9 is too old for current tools: pre-commit stops at
+    /// 4.3.0 on it. An upgrade keeps the environment's Python, so it also takes `--python 3`,
+    /// which moves an environment built on the system's Python to the managed one.
     fn uv_tool(&self, verb: &str, package: &str) -> Step {
         let layout = sources::Layout::of(self.machine);
         let recorded = sources::uv_index(&layout, package);
         let index = self.mirrors.uv_args(recorded.as_deref());
-        let mut args = vec!["tool", verb];
+        let mut args = vec!["tool", verb, "--managed-python"];
+        if verb == "upgrade" {
+            args.extend(["--python", "3"]);
+        }
         args.extend(index.iter().map(String::as_str));
         args.push(package);
         self.run("uv", &args)

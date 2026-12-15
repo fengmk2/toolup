@@ -1658,7 +1658,7 @@ fn uv_installs_upgrades_and_uninstalls_a_tool() {
     assert_eq!(
         told.lines,
         [
-            "$ uv tool install pre-commit",
+            "$ uv tool install --managed-python pre-commit",
             "Installed 1 executable: pre-commit"
         ]
     );
@@ -1670,7 +1670,10 @@ fn uv_installs_upgrades_and_uninstalls_a_tool() {
     );
 
     let told = carry_out(machine, Action::Update, "pre-commit", Uv);
-    assert_eq!(told.lines[0], "$ uv tool upgrade pre-commit");
+    assert_eq!(
+        told.lines[0],
+        "$ uv tool upgrade --managed-python --python 3 pre-commit"
+    );
     let report = latest::check(scan(catalog, machine), catalog, machine, &WEB);
     assert_eq!(
         checked(&report, "pre-commit"),
@@ -1704,10 +1707,100 @@ fn uv_installs_upgrades_and_uninstalls_a_tool() {
     assert_eq!(
         fixture.calls(&fixture.home),
         [
-            "uv tool install pre-commit",
-            "uv tool upgrade pre-commit",
+            "uv tool install --managed-python pre-commit",
+            "uv tool upgrade --managed-python --python 3 pre-commit",
             "uv tool uninstall pre-commit"
         ]
+    );
+}
+
+/// uv on a Mac whose own Python is 3.9: without `--managed-python` uv builds a tool's environment
+/// on that Python, where pre-commit 4.3.0 is the newest version, and `uv tool upgrade` keeps the
+/// environment's Python. With `--managed-python` uv takes a Python it manages, 3.13 here, and
+/// `--python 3` on an upgrade moves an environment onto it.
+const UV_PYTHONS: &str = r#"tool="$HOME/.local/share/uv/tools/pre-commit"
+case "$1 $2" in
+  "tool install"|"tool upgrade") echo "uv $*" >> "$HOME/calls" ;;
+  "tool uninstall")
+    echo "uv $*" >> "$HOME/calls"
+    rm -rf "$tool" "$HOME/.local/bin/pre-commit"
+    exit ;;
+  *) echo "uv 0.13.15 (abc 2026-12-12)"; exit ;;
+esac
+managed=
+case " $* " in *" --managed-python "*) managed=yes ;; esac
+python=$(ls "$tool/lib" 2>/dev/null)
+case "$1 $2" in
+  "tool install")
+    [ -n "$python" ] && { echo "\`pre-commit\` is already installed"; exit; }
+    if [ -n "$managed" ]; then python=python3.13; else python=python3.9; fi ;;
+  "tool upgrade")
+    case " $* " in *" --python 3 "*) [ -n "$managed" ] && python=python3.13 ;; esac ;;
+esac
+if [ "$python" = python3.9 ]; then version=4.3.0; else version=4.7.0; fi
+old=$(ls "$tool/lib/$python/site-packages" 2>/dev/null)
+if [ "$old" = "pre_commit-$version.dist-info" ]; then echo "Nothing to upgrade"; exit; fi
+rm -rf "$tool/lib"
+mkdir -p "$tool/bin" "$tool/lib/$python/site-packages/pre_commit-$version.dist-info"
+printf '[tool]\nrequirements = [{ name = "pre-commit" }]\nentrypoints = [{ name = "pre-commit", install-path = "x", from = "pre-commit" }]\n' > "$tool/uv-receipt.toml"
+printf '#!/bin/sh\necho "pre-commit %s"\n' "$version" > "$tool/bin/pre-commit"
+chmod +x "$tool/bin/pre-commit"
+ln -sf "$tool/bin/pre-commit" "$HOME/.local/bin/pre-commit"
+echo "Installed 1 executable: pre-commit""#;
+
+/// A uv tool installs and updates to the version the update check offers, also on a Mac whose
+/// own Python is too old for it. On the macOS runner pre-commit installed through uv as 4.3.0, the
+/// newest version for macOS's Python 3.9: the check offered 4.7.0, and `uv tool upgrade` had
+/// nothing to upgrade, so the update the app offered did nothing.
+#[test]
+fn a_uv_tool_reaches_the_version_the_check_offers_on_an_old_python() {
+    let fixture = fixture(|home, _| script(&home.join(".local/bin/uv"), UV_PYTHONS));
+    let (catalog, machine) = (Catalog::builtin(), &fixture.machine);
+    const WEB: Pages = Pages(&[
+        HOMEBREW_RELEASE,
+        (
+            "https://pypi.org/pypi/pre-commit/json",
+            r#"{"info": {"name": "pre_commit", "version": "4.7.0"}, "releases": {}}"#,
+        ),
+        (
+            "https://github.com/astral-sh/uv/releases/latest",
+            "https://github.com/astral-sh/uv/releases/tag/0.13.15",
+        ),
+    ]);
+    use SourceKind::Uv;
+
+    let told = carry_out(machine, Action::Install, "pre-commit", Uv);
+    assert_eq!(told.statuses.last(), Some(&Status::Succeeded), "{told:?}");
+    let report = latest::check(scan(catalog, machine), catalog, machine, &WEB);
+    assert_eq!(
+        checked(&report, "pre-commit"),
+        [(Uv, Some("4.7.0"), Some("4.7.0"), false)],
+        "the install"
+    );
+
+    // An install from before, on the Mac's own Python 3.9.
+    let told = carry_out(machine, Action::Uninstall, "pre-commit", Uv);
+    assert_eq!(told.statuses.last(), Some(&Status::Succeeded), "{told:?}");
+    let uv = fixture.home.join(".local/bin/uv");
+    let status = std::process::Command::new(&uv)
+        .args(["tool", "install", "pre-commit"])
+        .env("HOME", &fixture.home)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let report = latest::check(scan(catalog, machine), catalog, machine, &WEB);
+    assert_eq!(
+        checked(&report, "pre-commit"),
+        [(Uv, Some("4.3.0"), Some("4.7.0"), true)]
+    );
+    let told = carry_out(machine, Action::Update, "pre-commit", Uv);
+    assert_eq!(told.statuses.last(), Some(&Status::Succeeded), "{told:?}");
+    let report = latest::check(scan(catalog, machine), catalog, machine, &WEB);
+    assert_eq!(
+        checked(&report, "pre-commit"),
+        [(Uv, Some("4.7.0"), Some("4.7.0"), false)],
+        "the update: {:?}",
+        told.lines
     );
 }
 

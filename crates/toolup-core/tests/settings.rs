@@ -319,30 +319,44 @@ fn a_uv_tool_installs_from_the_index_uv_keeps_for_it() {
         uv_tool(&fixture.home, "pre-commit", "4.5.0", &options);
     };
     const MIRROR: &str = "https://pypi.tuna.tsinghua.edu.cn/simple";
-    assert_eq!(upgrade(), ["uv tool upgrade pre-commit"]);
+    assert_eq!(
+        upgrade(),
+        ["uv tool upgrade --managed-python --python 3 pre-commit"]
+    );
 
     fixture.set(&mirrors_on());
     assert_eq!(
         upgrade(),
         [format!(
-            "uv tool upgrade --default-index {MIRROR} pre-commit"
+            "uv tool upgrade --managed-python --python 3 --default-index {MIRROR} pre-commit"
         )]
     );
     // uv wrote the mirror into the tool's record: it needs no telling again.
     index(MIRROR);
-    assert_eq!(upgrade(), ["uv tool upgrade pre-commit"]);
+    assert_eq!(
+        upgrade(),
+        ["uv tool upgrade --managed-python --python 3 pre-commit"]
+    );
 
     // With the mirror off again, the record would keep the tool on the mirror.
     fixture.set(&Settings::default());
     assert_eq!(
         upgrade(),
-        ["uv tool upgrade --default-index https://pypi.org/simple pre-commit"]
+        [
+            "uv tool upgrade --managed-python --python 3 --default-index https://pypi.org/simple pre-commit"
+        ]
     );
     // An index the user chose stays, with the mirror on or off.
     index("https://pypi.corp.example/simple");
-    assert_eq!(upgrade(), ["uv tool upgrade pre-commit"]);
+    assert_eq!(
+        upgrade(),
+        ["uv tool upgrade --managed-python --python 3 pre-commit"]
+    );
     fixture.set(&mirrors_on());
-    assert_eq!(upgrade(), ["uv tool upgrade pre-commit"]);
+    assert_eq!(
+        upgrade(),
+        ["uv tool upgrade --managed-python --python 3 pre-commit"]
+    );
 }
 
 /// A network that answers from a table.
