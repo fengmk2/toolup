@@ -89,6 +89,11 @@ pub enum Step {
         args: Vec<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         env: Vec<(String, String)>,
+        /// The directory of a package manager that PATH does not have, which the command gets
+        /// first in its PATH. An npm script starts with `#!/usr/bin/env node`, and the `node` it
+        /// was installed with sits in that directory.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        first_in_path: Option<PathBuf>,
     },
     /// A file or a directory to delete.
     Remove { path: PathBuf },
@@ -113,7 +118,9 @@ impl Step {
     /// address of the release file to download.
     pub fn line(&self) -> String {
         match self {
-            Step::Run { program, args, env } => {
+            Step::Run {
+                program, args, env, ..
+            } => {
                 let set = env
                     .iter()
                     .map(|(name, value)| format!("{name}={}", quote(value)));
@@ -396,10 +403,12 @@ struct Planner<'a> {
 
 impl<'a> Planner<'a> {
     fn run(&self, program: &str, args: &[&str]) -> Step {
+        let (program, first_in_path) = manager(program, self.report, self.machine);
         Step::Run {
-            program: manager(program, self.report, self.machine),
+            program,
             args: args.iter().map(|arg| arg.to_string()).collect(),
             env: Vec::new(),
+            first_in_path,
         }
     }
 
@@ -609,6 +618,7 @@ impl<'a> Planner<'a> {
             program: program.to_string(),
             args: args.iter().map(|arg| arg.to_string()).collect(),
             env: Vec::new(),
+            first_in_path: None,
         }
     }
 
@@ -753,8 +763,9 @@ const PROVIDERS: &[(&str, &str)] = &[("npm", "node"), ("cargo", "rustup"), ("uv"
 /// script may have put it where the PATH this program started with does not look, so the command
 /// beside an installation the scan found is next, by its full path. When no installation has it
 /// beside its path, the directory of the resolved path is last: Homebrew may link `rustup` alone
-/// into the prefix's `bin` and leave `cargo` in the keg the link points to.
-fn manager(program: &str, report: &Report, machine: &Machine) -> String {
+/// into the prefix's `bin` and leave `cargo` in the keg the link points to. A command found off
+/// PATH comes with its directory, the `first_in_path` of the step.
+fn manager(program: &str, report: &Report, machine: &Machine) -> (String, Option<PathBuf>) {
     let beside = || {
         let (_, provider) = PROVIDERS.iter().find(|(command, _)| *command == program)?;
         let found = report.tools.iter().find(|tool| tool.id == *provider)?;
@@ -766,11 +777,17 @@ fn manager(program: &str, report: &Report, machine: &Machine) -> String {
             .filter_map(|path| path.as_deref()?.parent());
         dirs.find_map(|dir| machine.executable_in(dir, program))
     };
-    match machine.find_all(program).is_empty() {
-        true => beside().map(|path| path.display().to_string()),
+    let off_path = match machine.find_all(program).is_empty() {
+        true => beside(),
         false => None,
+    };
+    match off_path {
+        Some(path) => (
+            path.display().to_string(),
+            path.parent().map(Path::to_path_buf),
+        ),
+        None => (program.to_string(), None),
     }
-    .unwrap_or_else(|| program.to_string())
 }
 
 /// A recipe's commands as steps. A command that starts with one of the tool's own executables
@@ -802,6 +819,7 @@ fn commands(
                 program: own(program).unwrap_or_else(|| program.clone()),
                 args: args.to_vec(),
                 env: Vec::new(),
+                first_in_path: None,
             })
         })
         .collect()
@@ -862,11 +880,17 @@ pub fn run(
             };
         }
         match step {
-            Step::Run { program, args, env } => {
+            Step::Run {
+                program,
+                args,
+                env,
+                first_in_path,
+            } => {
                 line(format!("$ {}", step.line()));
                 let mut set = settings.proxy_env();
                 set.extend(env.iter().cloned());
-                match execute(program, args, &set, machine, cancel, line) {
+                let first = first_in_path.as_deref();
+                match execute(program, args, &set, first, machine, cancel, line) {
                     Ok(Ended::Succeeded) => {}
                     Ok(Ended::Cancelled) => {
                         return Outcome {
@@ -1108,10 +1132,13 @@ enum Ended {
     Cancelled,
 }
 
+/// Runs `program` with the machine's environment and PATH, then `env`. `first_in_path` goes
+/// before the machine's PATH: the directory of a package manager that PATH does not have.
 fn execute(
     program: &str,
     args: &[String],
     env: &[(String, String)],
+    first_in_path: Option<&Path>,
     machine: &Machine,
     cancel: &AtomicBool,
     line: &mut dyn FnMut(String),
@@ -1162,7 +1189,10 @@ fn execute(
             };
         }
     }
-    if let Ok(path) = std::env::join_paths(&machine.path) {
+    let dirs = first_in_path
+        .into_iter()
+        .chain(machine.path.iter().map(PathBuf::as_path));
+    if let Ok(path) = std::env::join_paths(dirs) {
         command.env("PATH", path);
     }
     // The user's proxy, and the mirror of the step.
@@ -1638,6 +1668,7 @@ mod tests {
             program: words[0].to_string(),
             args: words[1..].iter().map(|word| word.to_string()).collect(),
             env: Vec::new(),
+            first_in_path: None,
         };
         assert_eq!(
             run(&["brew", "upgrade", "node@24"]).line(),
@@ -1661,6 +1692,7 @@ mod tests {
                 "HOMEBREW_BOTTLE_DOMAIN".to_string(),
                 "https://mirror.example/b b".to_string(),
             )],
+            first_in_path: None,
         };
         assert_eq!(
             mirrored.line(),
@@ -1743,6 +1775,7 @@ mod tests {
                     &tool.to_string_lossy(),
                     &console::args(NAME),
                     &env,
+                    None,
                     &Machine::current(),
                     &AtomicBool::new(false),
                     &mut |line| said.push_str(&line),

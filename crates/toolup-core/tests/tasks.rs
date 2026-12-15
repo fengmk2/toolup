@@ -954,6 +954,7 @@ fn brew(action: Action, verb: &str, formula: &str) -> Plan {
             program: "brew".to_string(),
             args: vec![verb.to_string(), formula.to_string()],
             env: Vec::new(),
+            first_in_path: None,
         }],
         also_deletes: Vec::new(),
         replaces: None,
@@ -1108,6 +1109,7 @@ fn a_failed_command_stops_the_task_and_keeps_its_output() {
                 program: program.to_string(),
                 args: vec![],
                 env: Vec::new(),
+                first_in_path: None,
             }],
             ..brew(Action::Install, "install", "x")
         };
@@ -1143,6 +1145,7 @@ fn windows_powershell_runs_without_the_module_directories_of_powershell_7() {
                 program: path.display().to_string(),
                 args: vec!["-NoProfile".to_string()],
                 env: Vec::new(),
+                first_in_path: None,
             }],
             ..brew(Action::Install, "install", "uv")
         };
@@ -1286,6 +1289,7 @@ fn tasks_of_one_source_take_turns_and_other_sources_do_not_wait() {
             program: "tool".to_string(),
             args: vec![],
             env: Vec::new(),
+            first_in_path: None,
         }],
         ..brew(Action::Update, "", "tool")
     };
@@ -1712,6 +1716,51 @@ fn uv_installs_upgrades_and_uninstalls_a_tool() {
             "uv tool uninstall pre-commit"
         ]
     );
+}
+
+/// A package manager that runs off PATH finds the runtime beside it. Homebrew's `npm` starts with
+/// `#!/usr/bin/env node`. On the macOS runner the system's PATH had no `node`, and installing
+/// gemini-cli through `/opt/homebrew/bin/npm` ended with "env: node: No such file or directory".
+#[test]
+fn a_package_manager_off_path_finds_the_runtime_beside_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut fixture = fixture(|_, brew| {
+        let keg = brew.join("Cellar/node/25.2.1");
+        write(
+            &keg.join("INSTALL_RECEIPT.json"),
+            r#"{"installed_on_request": true}"#,
+        );
+        link(&keg, &brew.join("opt/node"));
+        script(
+            &keg.join("bin/node"),
+            "echo \"node $*\" >> \"$HOME/calls\"\necho v25.2.1",
+        );
+        link(&keg.join("bin/node"), &brew.join("bin/node"));
+        let npm = keg.join("lib/node_modules/npm/bin/npm-cli.js");
+        write(&npm, "#!/usr/bin/env node\n");
+        std::fs::set_permissions(&npm, std::fs::Permissions::from_mode(0o755)).unwrap();
+        link(&npm, &brew.join("bin/npm"));
+    });
+    // The system's directories alone, as a window started from the Dock has them.
+    let system = fixture.brew.parent().unwrap().join("system");
+    fixture.machine.path = vec![system];
+
+    let told = carry_out(
+        &fixture.machine,
+        Action::Install,
+        "gemini-cli",
+        SourceKind::Npm,
+    );
+    let npm = fixture.brew.join("bin/npm").display().to_string();
+    assert_eq!(
+        told.lines.first(),
+        Some(&format!("$ {npm} install -g @google/gemini-cli")),
+        "{told:?}"
+    );
+    assert_eq!(told.statuses.last(), Some(&Status::Succeeded), "{told:?}");
+    let calls = fixture.calls(&fixture.home);
+    let install = format!("node {npm} install -g @google/gemini-cli");
+    assert!(calls.contains(&install), "{calls:?}");
 }
 
 /// uv on a Mac whose own Python is 3.9: without `--managed-python` uv builds a tool's environment
@@ -2160,6 +2209,7 @@ fn a_switch_waits_for_the_tasks_of_both_its_sources() {
             program: tool.to_string(),
             args: vec![],
             env: Vec::new(),
+            first_in_path: None,
         }],
         replaces: replaces.map(|source| Replaced {
             source,
