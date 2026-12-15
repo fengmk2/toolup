@@ -300,20 +300,24 @@ fn normalized(name: &str) -> String {
 
 /// Global npm packages. npm keeps no record to read, so this asks the first `npm` on PATH. A
 /// window started from the Dock has none there: then it asks the `npm` in Vite+'s `bin` directory
-/// and the one in each Homebrew prefix's `bin`, and lists a package that two of them have once.
+/// and the one in each Homebrew prefix's `bin`, with that directory first in PATH, and lists a
+/// package that two of them have once.
 pub fn npm(machine: &Machine, layout: &Layout) -> Vec<Package> {
     let npms = match machine.find_all("npm").into_iter().next() {
-        Some(npm) => vec![npm],
+        Some(npm) => vec![(npm, None)],
         None => {
             let prefixes = layout.cellars.iter().filter_map(|cellar| cellar.parent());
             let dirs = std::iter::once(vite_plus::home(machine).join("bin"))
                 .chain(prefixes.map(|prefix| prefix.join("bin")));
-            dirs.filter_map(|dir| machine.executable_in(&dir, "npm"))
+            dirs.filter_map(|dir| Some((machine.executable_in(&dir, "npm")?, Some(dir))))
                 .collect()
         }
     };
     let mut packages: Vec<Package> = Vec::new();
-    for package in npms.iter().flat_map(|npm| npm_global(machine, npm)) {
+    let listed = npms
+        .iter()
+        .flat_map(|(npm, first_in_path)| npm_global(machine, npm, first_in_path.as_deref()));
+    for package in listed {
         if !packages.iter().any(|listed| listed.name == package.name) {
             packages.push(package);
         }
@@ -321,8 +325,10 @@ pub fn npm(machine: &Machine, layout: &Layout) -> Vec<Package> {
     packages
 }
 
-/// The global packages the npm at `npm` lists.
-fn npm_global(machine: &Machine, npm: &Path) -> Vec<Package> {
+/// The global packages the npm at `npm` lists. `first_in_path` goes before the PATH this program
+/// passes on: Homebrew's `npm` starts with `#!/usr/bin/env node`, and the `node` it came with sits
+/// in its directory.
+fn npm_global(machine: &Machine, npm: &Path, first_in_path: Option<&Path>) -> Vec<Package> {
     // Vite+'s `npm` is a shim: it runs the Node.js that the directory it runs in asks for, and
     // downloads that version first when it is missing. Toolup asks it from the home directory,
     // and only once that Node.js is there.
@@ -333,8 +339,17 @@ fn npm_global(machine: &Machine, npm: &Path) -> Vec<Package> {
             _ => return Vec::new(),
         },
     };
+    let path = first_in_path.and_then(|first| {
+        let inherited = std::env::var_os("PATH").unwrap_or_default();
+        let dirs = std::iter::once(first.to_path_buf()).chain(std::env::split_paths(&inherited));
+        std::env::join_paths(dirs).ok()?.into_string().ok()
+    });
+    let env: Vec<_> = path
+        .map(|path| ("PATH".to_string(), path))
+        .into_iter()
+        .collect();
     let args = ["ls", "-g", "--json", "--depth=0"].map(String::from);
-    let Some(output) = process::run_in(npm, &args, &[], dir, Duration::from_secs(15)) else {
+    let Some(output) = process::run_in(npm, &args, &env, dir, Duration::from_secs(15)) else {
         return Vec::new();
     };
     let Ok(json) = serde_json::from_str::<serde_json::Value>(&output.stdout) else {

@@ -410,9 +410,12 @@ fn cargo_is_found_in_the_keg_of_a_rustup_linked_alone() {
 /// npm keeps no record of its global packages, so the scan asks npm. A window started from the
 /// Dock has no npm on PATH: the scan asks the npm of Vite+, in Vite+'s `bin` directory, and the
 /// npm of Homebrew's Node.js, in the prefix's `bin`. On the Linux runners gemini-cli installed
-/// through the npm of the Node.js that Vite+ keeps, and the scan did not find it.
+/// through the npm of the Node.js that Vite+ keeps, and the scan did not find it. Homebrew's npm
+/// starts with `#!/usr/bin/env node`: on the macOS runner the system's PATH had no `node`, and the
+/// scan did not find what `/opt/homebrew/bin/npm` had just installed.
 #[test]
 fn global_npm_packages_are_found_when_npm_is_off_path() {
+    use std::os::unix::fs::PermissionsExt;
     let listed = r#"{"dependencies": {"npm": {"version": "11.21.3"}, "@google/gemini-cli": {"version": "0.73.0"}}}"#;
     for layout in ["Vite+", "Homebrew"] {
         let root = tempfile::tempdir().unwrap();
@@ -436,9 +439,15 @@ fn global_npm_packages_are_found_when_npm_is_off_path() {
                 executable(&bin.join("gemini"), "gemini, not asked");
             }
             _ => {
-                formula(&brew, "node", "25.2.1", &["node"], true);
+                // Homebrew's npm is a script that `env` hands to the first `node` on PATH. The
+                // `node` in the prefix's `bin` answers for it here.
+                formula(&brew, "node", "25.2.1", &[], true);
+                let node = brew.join("Cellar/node/25.2.1/bin/node");
+                executable(&node, listed);
+                link(&node, &brew.join("bin/node"));
                 let npm = brew.join("lib/node_modules/npm/bin/npm-cli.js");
-                executable(&npm, listed);
+                write(&npm, "#!/usr/bin/env node\n");
+                std::fs::set_permissions(&npm, std::fs::Permissions::from_mode(0o755)).unwrap();
                 link(&npm, &brew.join("bin/npm"));
                 let package = brew.join("lib/node_modules/@google/gemini-cli");
                 write(
