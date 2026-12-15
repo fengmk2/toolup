@@ -212,7 +212,19 @@ test that reproduces it, and a fix (2026-12-15):
 
 Two smaller findings stay open. The scan lists a uv tool off PATH without its executable. On Windows it lists
 gemini-cli twice: once as the `gemini.cmd` that npm put in its prefix, from an unknown source, and once from npm,
-without an executable. No run on the runners has tested the fixes yet.
+without an executable.
+
+The run after those fixes (run 49496183415, 2026-12-15) passed 77 of the 80. Three failed on macOS, and each now has
+a fix:
+
+- gemini-cli ran `/opt/homebrew/bin/npm`, whose first line is `#!/usr/bin/env node`, and PATH had no `node`. A step
+  that runs a package manager found off PATH now gets that command's directory first in its PATH.
+- The runner's Homebrew links `rustup` alone into `/opt/homebrew/bin`, and `cargo` stays in the keg. When no
+  installation has the command beside its path, a task now looks beside the resolved path too.
+- `bun upgrade` asks GitHub's API, which refused the shared runner's address (HTTP 403). The recipe runs now get the
+  job's read-only token in `GITHUB_TOKEN`, which Bun reads.
+
+No run on the runners has tested these three fixes yet.
 
 The Package workflow packages the windowed app on the three systems and opens each package once (pull request 3,
 2026-12-11). macOS gets one universal app, x86_64 and arm64, 22 MB as a zip, with an ad hoc signature and nothing
