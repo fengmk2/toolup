@@ -1,7 +1,9 @@
 // The app's one page: what the scan found, what can be updated or installed, what is wrong with
 // the installations, the tasks, and the settings.
-import { computed, Image, platform, Scroll, signal, Text, token, View } from "nsh";
-import { Button, DataTable, Input, Tab, Tabs } from "nsh/base";
+import { computed, platform, Scroll, signal, Storage, Text, View } from "nsh";
+import { windowState } from "nsh/desktop";
+import { DataTable, ResizablePanel, ResizablePanelGroup, Tab, Tabs, TitleBar } from "nsh/base";
+import type { JSX } from "nsh/jsx-runtime";
 import type { DataTableCell } from "nsh/base";
 import { t } from "nsh/i18n";
 import { Confirm } from "./Confirm";
@@ -9,7 +11,7 @@ import type { Ask } from "./Confirm";
 import { byHand, check, fromOtherSource, leading, lookForCatalog, offer, scan, setRule, updatable } from "./core";
 import { createSelfUpdate } from "./selfUpdate";
 import { UpdateCard } from "./AppUpdate";
-import type { Choice, Instance, Offer, Scan, Source, Tool, ToolReport } from "./core";
+import type { Choice, Finding, Instance, Offer, OtherPackage, Scan, Source, Tool, ToolReport } from "./core";
 import { Detail } from "./Detail";
 import iconAll from "./icons/all.svg";
 import iconAvailable from "./icons/available.svg";
@@ -23,9 +25,66 @@ import { MirrorQuestion } from "./MirrorQuestion";
 import { Settings } from "./Settings";
 import { TaskPanel } from "./TaskPanel";
 import { createTasks } from "./tasks";
-import { buttonClass, findingText, idleButtonClass, inputClass, local, matches, note, primaryButtonClass, primaryTextClass, ROW, sourceName, tableClasses, tableStyle } from "./text";
+import { findingText, local, matches, note, sourceName } from "./text";
 import { ToolIcon } from "./ToolIcon";
+import { Badge } from "./ui/badge";
+import chevronIcon from "./icons/chevron-right.svg";
+import { Button, buttonVariants } from "./ui/button";
+import { Input } from "./ui/input";
+import { HAIRLINE } from "./ui/separator";
+import { Icon } from "./ui/icon";
+import refreshIcon from "./icons/refresh-cw.svg";
+import searchIcon from "./icons/search.svg";
+import groupIcon from "./icons/list-tree.svg";
+import { DropdownMenu, DropdownMenuItem } from "./ui/dropdown-menu";
+import { Sidebar, SIDEBAR_WIDTH, SidebarMenuButton, SidebarSeparator } from "./ui/sidebar";
+import { CELL_TEXT, cellMuted, cellText, fitTable, TABLE_HEADER, TABLE_ROW, tableClasses } from "./ui/table";
+import { headerTitle, TableCard } from "./ui/table-card";
+import { SectionTitle } from "./ui/section-title";
+import { DetailSkeleton, FiguresSkeleton, TableSkeleton } from "./ui/skeleton";
 import { figures, hold, Lane, target, versionText } from "./Version";
+
+// The room inside the inspector, and either side of the middle column.
+const PANE_PADDING = 16;
+// The middle column and the details keep 12 points from their sides; their tops stay 16 down.
+const MIDDLE_PADDING = 12;
+const DETAILS_PADDING = 12;
+// The inspector's width in a window: the user drags the line before it, and the app keeps the width.
+const INSPECTOR_WIDTH = 480;
+// The least width of each column. The middle one's fits a table's columns at their starting widths
+// (431 points inside its card) and the three figures; the window is never narrower than the three
+// together, so none is squeezed below its least.
+const SIDEBAR_MIN = 200;
+const MIDDLE_MIN = 480;
+const INSPECTOR_MIN = 300;
+export const WINDOW_MIN = { width: SIDEBAR_MIN + MIDDLE_MIN + INSPECTOR_MIN + 20, height: 600 };
+
+/**
+ * The widths of the sidebar and the details in a window `width` points wide (none: as chosen): the
+ * chosen ones while the middle column keeps its least beside them; else the details give way
+ * first, then the sidebar, each down to its own least.
+ */
+export function fitColumns(width: number | undefined, side: number, details: number, detailsShown: boolean) {
+  if (!width) return { side, details };
+  let over = side + MIDDLE_MIN + (detailsShown ? details + HAIRLINE : 0) + HAIRLINE - width;
+  if (over > 0 && detailsShown) {
+    const give = Math.min(over, details - INSPECTOR_MIN);
+    details -= give;
+    over -= give;
+  }
+  if (over > 0) side -= Math.min(over, side - SIDEBAR_MIN);
+  return { side, details };
+}
+// A new name when the default changed: a width kept under the old one is left behind.
+const INSPECTOR_WIDTH_KEY = "details-width";
+const SIDEBAR_WIDTH_KEY = "sidebar-width";
+// How each list is grouped, kept apart: Installed by source at first, Other source in one table.
+const GROUPING_KEYS = { all: "group-by", other_source: "group-by-other" } as const;
+const GROUPING_DEFAULTS = { all: "source", other_source: "none" } as const;
+// The search field in a window: as wide as this, and how long it takes to grow out or back (ms).
+const SEARCH_WIDTH = 220;
+const SEARCH_MOTION = 200;
+type Grouping = "none" | "status" | "source";
 
 type ToolView = "all" | "updates" | "other_source";
 type ViewName = ToolView | "diagnostics" | "available" | "outside" | "tasks" | "settings";
@@ -52,7 +111,58 @@ export function Installed() {
   const ruleFailure = signal<string | null>(null);
   const view = signal<ViewName>("all");
   const query = signal("");
+  // In a window the search field shows once its icon is pressed, and goes again, emptied, on the next press.
+  const searching = signal(false);
+  // How a window groups the tools of Installed and Other source, kept across launches: one table a
+  // group, under its title; by source at first.
+  const groupings = { all: signal<Grouping>(GROUPING_DEFAULTS.all), other_source: signal<Grouping>(GROUPING_DEFAULTS.other_source) };
+  for (const list of ["all", "other_source"] as const) {
+    void Storage.getItem(GROUPING_KEYS[list]).then((saved) => {
+      if (saved === "none" || saved === "status" || saved === "source") groupings[list].set(saved);
+    });
+  }
+  const groupedList = () => (view() === "other_source" ? "other_source" : "all");
+  const grouping = () => groupings[groupedList()]();
+  const groupBy = (value: Grouping) => {
+    groupings[groupedList()].set(value);
+    void Storage.setItem(GROUPING_KEYS[groupedList()], value);
+  };
   const selected = signal<string | null>(null);
+  // The widths the user dragged the sidebar and the inspector to, kept across launches. The panels
+  // are given a width once, the one kept from the last launch; a drag then only keeps its width,
+  // whole points and when it changed. Passing each drag's width back to its panel made the macOS
+  // window report a resize again, without end.
+  const sidebarWidth = signal(SIDEBAR_WIDTH);
+  const inspectorWidth = signal(INSPECTOR_WIDTH);
+  const kept: Record<string, number> = {};
+  const restore = (width: typeof sidebarWidth, key: string) =>
+    void Storage.getItem(key).then((saved) => {
+      const value = Number(saved);
+      if (!saved || !Number.isFinite(value)) return;
+      kept[key] = value;
+      width.set(value);
+    });
+  const save = (key: string, value: number) => {
+    const width = Math.round(value);
+    if (kept[key] === width) return;
+    kept[key] = width;
+    void Storage.setItem(key, String(width));
+  };
+  restore(sidebarWidth, SIDEBAR_WIDTH_KEY);
+  restore(inspectorWidth, INSPECTOR_WIDTH_KEY);
+  // The widths the panels get: the ones the user chose, while the window has room for them and the
+  // middle column's least. In a narrower window the inspector gives way first, then the sidebar,
+  // each down to its own least; a wider window gives the chosen widths back. The sidebar and the
+  // inspector keep their widths as the window changes (they are fixed), so without this they stay
+  // as wide in a narrow window and the columns go past its edge.
+  const inspectorShown = () => view() !== "tasks" && view() !== "settings" && view() !== "outside";
+  const fitted = computed(() => {
+    let side = sidebarWidth();
+    let details = inspectorWidth();
+    side = kept[SIDEBAR_WIDTH_KEY] ?? side;
+    details = kept[INSPECTOR_WIDTH_KEY] ?? details;
+    return fitColumns(windowState()?.contentBounds.size.width, side, details, inspectorShown());
+  });
   const ask = signal<Ask | null>(null);
 
   // Scans, shows what the scan found, then asks the sources for their latest versions. A scan
@@ -139,28 +249,59 @@ export function Installed() {
     const name = toolView();
     return name ? views()[name].filter((tool) => matches(tool.name, query())) : [];
   });
+  // The tools shown, in groups, when the window groups them: those with an update first, or each
+  // source by name. Null when the view is one table.
+  const groups = computed((): { title: string; tools: ToolReport[] }[] | null => {
+    const by = grouping();
+    if (terminal || by === "none" || (view() !== "all" && view() !== "other_source") || shown().length === 0) return null;
+    if (by === "status") {
+      const has = (tool: ToolReport) => tool.instances.some(updatable);
+      return [
+        { title: t("installed.group_has_update"), tools: shown().filter(has) },
+        { title: t("installed.group_up_to_date"), tools: shown().filter((tool) => !has(tool)) },
+      ].filter((group) => group.tools.length > 0);
+    }
+    const sources = new Map<string, ToolReport[]>();
+    for (const tool of shown()) {
+      const name = sourceName(leading(tool));
+      sources.set(name, [...(sources.get(name) ?? []), tool]);
+    }
+    return [...sources].sort(([a], [b]) => a.localeCompare(b)).map(([title, tools]) => ({ title, tools }));
+  });
   const shownAvailable = computed(() => available().filter((entry) => matches(entry.name, query())));
   const shownOthers = computed(() => others().filter((other) => matches(other.name, query())));
   const shownFound = computed(() => (view() === "diagnostics" ? found().filter((entry) => matches(entry.tool.name, query())) : []));
-  const detail = computed(() => [...shown(), ...shownFound().map((entry) => entry.tool)].find((tool) => tool.id === selected()) ?? null);
+  // The ids down the table of the view: in a window, a list opens with its first row selected.
+  const listed = (): string[] => {
+    if (view() === "available") return shownAvailable().map((entry) => entry.id);
+    if (view() === "diagnostics") return shownFound().map((entry) => entry.tool.id);
+    return (groups()?.flatMap((group) => group.tools) ?? shown()).map((tool) => tool.id);
+  };
+  const chosen = computed(() => {
+    const id = selected();
+    if (terminal) return id;
+    const ids = listed();
+    return id !== null && ids.includes(id) ? id : (ids[0] ?? null);
+  });
+  const detail = computed(() => [...shown(), ...shownFound().map((entry) => entry.tool)].find((tool) => tool.id === chosen()) ?? null);
   // The finding about the selected tool, in every view that shows the tool.
   const detailFinding = computed(() => found().find((entry) => entry.tool.id === detail()?.id)?.finding ?? null);
-  const detailEntry = computed(() => (view() === "available" ? shownAvailable().find((entry) => entry.id === selected()) : undefined));
+  const detailEntry = computed(() => (view() === "available" ? shownAvailable().find((entry) => entry.id === chosen()) : undefined));
 
   // The installation a row is about: in Updates the one to update, else the one PATH resolves to.
   const rowInstance = (tool: ToolReport): Instance => (view() === "updates" && tool.instances.find(updatable)) || leading(tool);
   // How many times the tool is installed, when more than once.
   const copies = (tool: ToolReport) => (tool.instances.length > 1 ? t("note.copies", { count: tool.instances.length }) : "");
-  const rows = computed(() =>
-    shown().map((tool) => {
+  const toolRows = (list: ToolReport[]) =>
+    list.map((tool) => {
       const instance = rowInstance(tool);
       return {
         tool: [tool.name, copies(tool)].filter(Boolean).join(" "),
         version: versionText(instance),
         source: [sourceName(instance), note(tool, instance)].filter(Boolean).join(t("note.separator")),
       };
-    }),
-  );
+    });
+  const rows = computed(() => toolRows(shown()));
   const method = (entry: Tool) => {
     const recipe = recipeHere(entry);
     const source = recipe?.method.source;
@@ -179,6 +320,10 @@ export function Installed() {
     shownOthers().map((other) => ({ package: other.name, version: other.version ?? "", source: sourceName(other) })),
   );
 
+  // Installed's figures, each on a card of its own right under the title, in place of the line.
+  const stats = () => view() === "all" && !terminal && scanned() && !failure();
+  // While a scan runs, at launch or again, a window draws the shapes of what it will show.
+  const loading = () => !terminal && !failure() && (!scanned() || scanning());
   const summary = () => {
     const found = scanned();
     if (failure()) return t("installed.failed", { error: failure()! });
@@ -190,6 +335,20 @@ export function Installed() {
     });
     return checking() ? `${text}${t("note.separator")}${t("installed.checking")}` : text;
   };
+
+  const stat = (label: string, value: number, testID: string) => (
+    <View class="flex-1 bg-card rounded-[14px] border-[0.5px] border-border px-4 py-3 gap-1" accessible accessibilityLabel={`${label} ${value}`} testID={testID}>
+      <Text class="text-sm font-light text-foreground" style={{ numberOfLines: 1 }}>{label}</Text>
+      <Text class="text-2xl font-light text-foreground" style={figures}>{String(value)}</Text>
+    </View>
+  );
+  const figuresRow = () => (
+    <View class="flex-row gap-3" style={{ marginBottom: 8 }}>
+      {stat(t("installed.stat_tools"), tools().length, "stat-tools")}
+      {stat(t("installed.stat_installations"), tools().reduce((count, tool) => count + tool.instances.length, 0), "stat-installations")}
+      {stat(t("installed.stat_updates"), views().updates.length, "stat-updates")}
+    </View>
+  );
 
   // Every update Toolup can run, in one question.
   async function updateAll() {
@@ -260,61 +419,80 @@ export function Installed() {
     </Tab>
   );
   const item = (name: ViewName) => (
-    <Tab
+    <SidebarMenuButton
       selected={view() === name}
       onPress={() => view.set(name)}
+      icon={icons[name]}
+      label={t(`nav.${name}`)}
       accessibilityLabel={labels[name]()}
-      class="flex-row items-center rounded-md selected:bg-sidebar-accent"
-      style={{ height: 30, paddingLeft: 8, paddingRight: 6, gap: 8 }}
+      badge={counts[name]()}
+      highlight={waits(name)}
       testID={`view-${name}`}
-    >
-      <Image src={icons[name]} style={{ width: 16, height: 16, tintColor: token(view() === name ? "sidebar-foreground" : "muted-foreground") }} />
-      <Text class="text-sidebar-foreground" style={{ flex: 1, numberOfLines: 1, fontWeight: view() === name ? "600" : "400" }}>
-        {t(`nav.${name}`)}
-      </Text>
-      <View class={waits(name) ? "bg-sidebar-primary rounded-full" : ""} style={{ minWidth: 22, paddingHorizontal: 6, alignItems: "center" }}>
-        <Text class={waits(name) ? "text-sidebar-primary-foreground" : "text-muted-foreground"} style={{ ...figures, fontSize: 12, fontWeight: waits(name) ? "600" : "400" }}>
-          {counts[name]() ?? ""}
-        </Text>
-      </View>
-    </Tab>
+    />
   );
-  const divider = () => <View class="bg-sidebar-border" style={{ height: 1, marginVertical: 8, marginHorizontal: 6 }} />;
   // The cells of the tools' table. The name leads, with the tool's mark in a window, the version is
   // figures, and the rest is quiet: the one color is on the part of a version that an update changes.
-  const cell = (value: DataTableCell) => {
-    const tool = shown()[value.row];
-    if (!tool) return <Text class="text-foreground">{value.text}</Text>;
+  const toolCell = (list: () => ToolReport[]) => (value: DataTableCell) => {
+    if (value.key === "go") return chevron();
+    const tool = list()[value.row];
+    if (!tool) return <Text class={cellText}>{value.text}</Text>;
     const instance = rowInstance(tool);
     if (value.key === "tool") {
       return (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          {terminal ? null : <ToolIcon id={tool.id} name={tool.name} size={16} />}
-          <Text class="text-foreground" style={{ fontWeight: "600", numberOfLines: 1 }}>{tool.name}</Text>
-          {copies(tool) ? <Text class="text-muted-foreground" style={{ numberOfLines: 1 }}>{copies(tool)}</Text> : null}
+        <View style={{ flexDirection: "row", alignItems: "center", gap: terminal ? 8 : 10 }}>
+          {terminal ? null : <View style={{ flexShrink: 0 }}><ToolIcon id={tool.id} name={tool.name} size={24} /></View>}
+          {/* In a narrow column the name gives way, with an ellipsis; the mark and the copies stay whole. */}
+          <Text class={cellText} style={{ numberOfLines: 1, flexShrink: 1 }}>{tool.name}</Text>
+          {copies(tool) ? (
+            terminal ? (
+              <Text class={cellMuted} style={{ numberOfLines: 1 }}>{copies(tool)}</Text>
+            ) : (
+              <View style={{ flexShrink: 0 }}>
+                <Badge variant="secondary">{copies(tool)}</Badge>
+              </View>
+            )
+          ) : null}
         </View>
       );
     }
     if (value.key === "version") {
       return (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Lane from={instance.version ?? ""} to={target(instance)} marked={instance.standing !== "read-only"} />
-          {hold(instance) ? <Text class="text-muted-foreground" style={{ numberOfLines: 1 }}>{hold(instance)}</Text> : null}
+          <Lane from={instance.version ?? ""} to={target(instance)} marked={instance.standing !== "read-only"} quiet={!terminal} size={terminal ? undefined : CELL_TEXT} />
+          {hold(instance) ? <Text class={cellMuted} style={{ numberOfLines: 1 }}>{hold(instance)}</Text> : null}
         </View>
       );
     }
-    return <Text class="text-muted-foreground" style={{ numberOfLines: 1 }}>{value.text}</Text>;
+    return <Text class={cellMuted} style={{ numberOfLines: 1 }}>{value.text}</Text>;
   };
-  // The cells of the table of the tools not installed, in a window: the name as in the tools' table.
-  const availableCell = (value: DataTableCell) => {
-    const entry = shownAvailable()[value.row];
-    if (!entry || value.key !== "tool") return <Text class="text-muted-foreground" style={{ numberOfLines: 1 }}>{value.text}</Text>;
-    return (
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <ToolIcon id={entry.id} name={entry.name} size={16} />
-        <Text class="text-foreground" style={{ fontWeight: "600", numberOfLines: 1 }}>{entry.name}</Text>
-      </View>
-    );
+  const cell = toolCell(shown);
+  const toolColumns = () => [
+    // Together 431 points in a window, the table's width at the middle column's least.
+    { key: "tool", title: t("column.tool"), width: terminal ? 200 : 169, grow: 1 },
+    { key: "version", title: t("column.version"), width: terminal ? 168 : 130 },
+    { key: "source", title: t("column.source"), width: terminal ? 160 : 100, grow: 1 },
+    ...(terminal ? [] : [go]),
+  ];
+  // In a window a row that opens the tool on the right ends in a chevron, as a list's row does.
+  const go = { key: "go", title: "", width: 32 };
+  const chevron = () => (
+    <View class="flex-1 flex-row items-center justify-end">
+      <Icon src={chevronIcon} color="muted-foreground" />
+    </View>
+  );
+  // The other tables' cells: the name with the tool's mark, the rest in grey.
+  const plainCell = (icon: (row: number) => { id: string; name: string } | undefined, named: string) => (value: DataTableCell) => {
+    if (value.key === "go") return chevron();
+    const tool = icon(value.row);
+    if (value.key === named && tool && !terminal) {
+      return (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+          <ToolIcon id={tool.id} name={tool.name} size={24} />
+          <Text class={cellText} style={{ numberOfLines: 1 }}>{value.text}</Text>
+        </View>
+      );
+    }
+    return <Text class={value.key === named ? cellText : cellMuted} style={{ numberOfLines: 1 }}>{value.text}</Text>;
   };
   const empty = () => <Text class="text-muted-foreground">{scanned() ? t("installed.empty") : ""}</Text>;
   const select = (ids: string[]) => (event: { selection?: { row?: number | null } | null }) => {
@@ -323,31 +501,108 @@ export function Installed() {
   };
 
   const lists = () => view() !== "tasks" && view() !== "settings";
-  const search = () => (
+  // A page's note under its title, in a window as small and light as the title and in line with it.
+  const pageNote = "text-sm font-light text-muted-foreground";
+  const notePadding = terminal ? 0 : 16.5;
+  // A terminal's search field, always there.
+  const field = () => (
     <Input
       value={query()}
       onChange={(event) => query.set(event.value)}
       placeholder={t("installed.search")}
-      class={inputClass}
-      style={terminal ? { flex: 1, minWidth: 160 } : { width: 260 }}
+      style={{ flex: 1, minWidth: 160 }}
     />
   );
-  const rescan = () => (
-    <Button onPress={() => void refresh()} disabled={scanning() || checking()} class={buttonClass} testID="rescan">
-      <Text class={scanning() || checking() ? "text-muted-foreground" : "text-foreground"}>{t("installed.rescan")}</Text>
+  // In a window the search button itself opens out to the left into the field, its icon staying at
+  // the end, and closes back into the button: one pill, cut to the button's circle and then let out
+  // to its whole width. It is shown (`searching`), then opened (`opened`) a moment later, so the
+  // change animates; closed, it goes once it has shrunk.
+  const opened = signal(false);
+  const toggleSearch = () => {
+    if (!searching()) {
+      searching.set(true);
+      setTimeout(() => opened.set(true), 0);
+      return;
+    }
+    opened.set(false);
+    setTimeout(() => {
+      if (opened()) return;
+      searching.set(false);
+      query.set("");
+    }, SEARCH_MOTION);
+  };
+  const searchButton = (variant: "surface" | "ghost") => (
+    <Button variant={variant} size="icon" selected={variant === "surface" ? false : undefined} onPress={toggleSearch} accessibilityLabel={t("installed.search")} testID="search">
+      <Icon src={searchIcon} />
     </Button>
   );
+  const search = () =>
+    terminal ? (
+      field()
+    ) : searching() ? (
+      <View
+        class="flex-row items-center bg-card border-[0.5px] border-border rounded-full"
+        style={{
+          width: SEARCH_WIDTH,
+          height: 32,
+          paddingLeft: 12,
+          clipPath: opened() ? "inset(0 0 0 0 round 16px)" : `inset(0 0 0 ${SEARCH_WIDTH - 32}px round 16px)`,
+          transitionProperty: "clip-path",
+          transitionDuration: SEARCH_MOTION,
+          transitionTimingFunction: "ease-out",
+        }}
+      >
+        <Input
+          value={query()}
+          onChange={(event) => query.set(event.value)}
+          placeholder={t("installed.search")}
+          autoFocus
+          bare
+          style={{ flex: 1 }}
+        />
+        {searchButton("ghost")}
+      </View>
+    ) : (
+      searchButton("surface")
+    );
+  // The menu that groups the tools, in a window's header.
+  const surfaceIcon = buttonVariants({ variant: "surface", size: "icon" });
+  const grouper = () => (
+    <DropdownMenu
+      trigger={
+        <View role="button" accessibilityLabel={t("installed.group_by")} class={surfaceIcon.box} testID="group-by">
+          <Icon src={groupIcon} />
+        </View>
+      }
+    >
+      {(["none", "status", "source"] as const).map((by) => (
+        <DropdownMenuItem onSelect={() => groupBy(by)} checked={grouping() === by} testID={`group-${by}`}>
+          {t(`installed.group_${by}`)}
+        </DropdownMenuItem>
+      ))}
+    </DropdownMenu>
+  );
+  const rescan = () =>
+    terminal ? (
+      <Button variant="outline" onPress={() => void refresh()} disabled={scanning() || checking()} testID="rescan">
+        {t("installed.rescan")}
+      </Button>
+    ) : (
+      <Button
+        variant="surface"
+        size="icon"
+        onPress={() => void refresh()}
+        disabled={scanning() || checking()}
+        accessibilityLabel={t("installed.rescan")}
+        testID="rescan"
+      >
+        <Icon src={refreshIcon} />
+      </Button>
+    );
   // The one act of the Updates view.
   const all = () => (
-    <Button
-      onPress={() => void updateAll()}
-      disabled={tasks.active().length > 0}
-      class={tasks.active().length > 0 ? idleButtonClass : primaryButtonClass}
-      testID="update-all"
-    >
-      <Text class={tasks.active().length > 0 ? "text-muted-foreground" : primaryTextClass} style={{ fontWeight: "700" }}>
-        {t("updates.all")}
-      </Text>
+    <Button onPress={() => void updateAll()} disabled={tasks.active().length > 0} testID="update-all">
+      {t("updates.all")}
     </Button>
   );
   // A scan gives the selected tool a new value. The inspector is built once per selected tool,
@@ -355,15 +610,17 @@ export function Installed() {
   const picked = computed(() => detail()?.id ?? detailEntry()?.id ?? null);
   const inspector = () => (
     <View style={{ flex: 1 }}>
-      {picked() !== null ? (
+      {loading() ? (
+        <DetailSkeleton label={t("installed.scanning")} />
+      ) : picked() !== null ? (
         <Scroll style={{ flex: 1 }}>
           <Detail
             entry={detailEntry() ?? scanned()?.catalog.get(detail()?.id ?? "")}
             tool={detail()}
             finding={detailFinding()}
             scanned={scanned()!}
-            busy={tasks.active().some((task) => task.plan.tool === selected())}
-            recent={tasks.of(selected() ?? "")}
+            busy={tasks.active().some((task) => task.plan.tool === chosen())}
+            recent={tasks.of(chosen() ?? "")}
             onAsk={(asked) => ask.set(asked)}
             onRule={(instance, choice) => {
               const tool = detail();
@@ -381,6 +638,42 @@ export function Installed() {
     </View>
   );
 
+  // The sidebar, the middle column and the selected tool side by side, with lines between them that
+  // the user drags. The sidebar and the inspector keep their widths as the window changes, across launches.
+  const beside = (side: () => JSX.Element, middle: JSX.Element) =>
+    terminal ? (
+      middle
+    ) : (
+      <ResizablePanelGroup
+        class="flex-1"
+        handleClass="bg-border"
+        handleStyle={{ width: HAIRLINE }}
+        handleAccessibilityLabel={t("installed.panel_width")}
+        onResize={(event) => {
+          const [left, , right] = event.sizes;
+          if (left !== undefined) save(SIDEBAR_WIDTH_KEY, left);
+          if (right !== undefined) save(INSPECTOR_WIDTH_KEY, right);
+        }}
+      >
+        <ResizablePanel fixed size={fitted().side} minSize={SIDEBAR_MIN} maxSize={400}>
+          {side()}
+        </ResizablePanel>
+        <ResizablePanel minSize={MIDDLE_MIN}>{middle}</ResizablePanel>
+        <ResizablePanel
+          fixed
+          size={fitted().details}
+          minSize={INSPECTOR_MIN}
+          maxSize={720}
+          visible={inspectorShown()}
+          class="bg-background"
+        >
+          {/* No title bar of its own: the tool's name and its button start 16 points down, level with
+              the middle column's buttons, and a title bar would take their presses. */}
+          <View style={{ flex: 1, paddingHorizontal: DETAILS_PADDING, paddingTop: PANE_PADDING, paddingBottom: PANE_PADDING }}>{inspector()}</View>
+        </ResizablePanel>
+      </ResizablePanelGroup>
+    );
+
   return (
     <View
       class="flex-1 bg-background"
@@ -392,19 +685,17 @@ export function Installed() {
       }}
     >
       <View class="flex-1" style={{ flexDirection: terminal ? "column" : "row" }}>
-        {!terminal && (
+        {beside(
           // The views down the left of a window: what is on this machine, what the catalog adds,
           // and at the foot the app's own two.
-          <View class="bg-sidebar border-sidebar-border" style={{ width: 212, padding: 12, borderRightWidth: 1 }}>
-            <Text class="text-sidebar-foreground" style={{ fontSize: 17, fontWeight: "700", paddingHorizontal: 10, paddingTop: 4, paddingBottom: 12 }}>
-              Toolup
-            </Text>
-            <Tabs orientation="vertical" accessibilityLabel={t("installed.views")} style={{ flex: 1, gap: 2 }}>
+          () => (
+          <Sidebar>
+            <Tabs orientation="vertical" accessibilityLabel={t("installed.views")} class="flex-1 gap-0.5">
               {item("all")}
               {item("updates")}
               {item("other_source")}
               {item("diagnostics")}
-              {divider()}
+              <SidebarSeparator />
               {item("available")}
               {item("outside")}
               <View style={{ flex: 1 }} />
@@ -412,9 +703,9 @@ export function Installed() {
               {item("tasks")}
               {item("settings")}
             </Tabs>
-          </View>
-        )}
-        <View class="flex-1" style={{ padding: terminal ? 0 : 16, gap: terminal ? 0 : 12 }}>
+          </Sidebar>
+          ),
+        <View class="flex-1" style={terminal ? { gap: 0 } : { paddingHorizontal: MIDDLE_PADDING, paddingBottom: PANE_PADDING, gap: 12 }}>
           {terminal ? (
             <View style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
               <Text class="text-foreground" style={{ fontSize: 20, fontWeight: "700" }}>Toolup</Text>
@@ -422,12 +713,33 @@ export function Installed() {
               {rescan()}
             </View>
           ) : (
-            <View style={{ flexDirection: "row", alignItems: "baseline", gap: 12 }}>
-              <Text class="text-foreground" style={{ fontSize: 20, fontWeight: "700" }}>{t(`nav.${view()}`)}</Text>
-              <Text class={failure() ? "text-destructive" : "text-muted-foreground"} style={{ flex: 1, numberOfLines: 1 }}>
-                {lists() || failure() ? summary() : ""}
-              </Text>
-            </View>
+            <>
+              {/* The window's title bar, room to drag the window, holds the page's title, as small as a
+                  group's and in line with the text in the cards, and the list's buttons, 16 points
+                  from the top and the side. */}
+              {/* As tall as the window's title bar (48) on every page, buttons or none: the first card
+                  starts 56 points down, 8 under it. */}
+              <TitleBar class="flex-row items-center gap-1" style={{ height: 48, paddingTop: 16, marginBottom: -4 }}>
+                <View style={{ flex: 1 }}>
+                  {/* Settings has no title: its column in the middle says what it is. */}
+                  {view() === "settings" ? null : <SectionTitle>{t(`nav.${view()}`)}</SectionTitle>}
+                </View>
+                {lists() ? search() : null}
+                {lists() && (view() === "all" || view() === "other_source") ? grouper() : null}
+                {lists() ? rescan() : null}
+                {lists() && view() === "updates" && views().updates.length > 0 ? <View style={{ marginLeft: 4 }}>{all()}</View> : null}
+              </TitleBar>
+              {/* The figures of the scan are Installed's (its cards): other pages say only that it runs,
+                  or why it failed. */}
+              {failure() ? (
+                <Text
+                  class="text-sm font-light text-destructive"
+                  style={{ paddingLeft: 16.5, numberOfLines: 1, marginBottom: 8 }}
+                >
+                  {summary()}
+                </Text>
+              ) : null}
+            </>
           )}
 
           {terminal ? (
@@ -444,32 +756,32 @@ export function Installed() {
               </Tabs>
               {lists() && search()}
             </View>
-          ) : (
-            lists() && (
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                {search()}
-                <View style={{ flex: 1 }} />
-                {view() === "updates" && views().updates.length > 0 && all()}
-                {rescan()}
-              </View>
-            )
-          )}
+          ) : null}
 
-          {view() === "updates" && (
+          {loading() && view() === "all" ? <FiguresSkeleton /> : stats() ? figuresRow() : null}
+          {/* Only when there is something to say: an empty line would push the table down. */}
+          {view() === "updates" && (terminal || checking() || (report()?.problems ?? []).length > 0 || checkFailure()) && (
             <View style={{ gap: 0 }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
-                <Text class="text-muted-foreground" style={{ flex: 1, numberOfLines: 1 }}>
-                  {checking() ? t("installed.checking") : report()?.checked ? t("updates.hint") : ""}
-                </Text>
+                {/* In a window the page says only that it is checking; a terminal keeps its hint too. */}
+                {terminal || checking() ? (
+                  <Text class={terminal ? "text-muted-foreground" : pageNote} style={{ flex: 1, numberOfLines: 1, paddingLeft: notePadding }}>
+                    {checking() ? t("installed.checking") : report()?.checked ? t("updates.hint") : ""}
+                  </Text>
+                ) : null}
                 {terminal && views().updates.length > 0 && all()}
               </View>
               {[...(report()?.problems ?? []), ...(checkFailure() ? [checkFailure()!] : [])].map((problem) => (
-                <Text class="text-destructive" style={{ userSelect: "text" }}>{t("updates.problem", { problem })}</Text>
+                <Text class={terminal ? "text-destructive" : "text-sm font-light text-destructive"} style={{ userSelect: "text", paddingLeft: notePadding }}>
+                  {t("updates.problem", { problem })}
+                </Text>
               ))}
             </View>
           )}
-          {view() === "diagnostics" && scanned() ? (
-            <Text class="text-muted-foreground" style={{ numberOfLines: 1 }}>{t(found().length > 0 ? "diagnostics.hint" : "diagnostics.none")}</Text>
+          {terminal && view() === "diagnostics" && scanned() ? (
+            <Text class="text-muted-foreground" style={{ numberOfLines: 1 }}>
+              {t(found().length > 0 ? "diagnostics.hint" : "diagnostics.none")}
+            </Text>
           ) : null}
           {tasks.failure() ? <Text class="text-destructive">{t("tasks.failure", { error: tasks.failure()! })}</Text> : null}
           {ruleFailure() ? <Text class="text-destructive" style={{ userSelect: "text" }}>{t("rules.failure", { error: ruleFailure()! })}</Text> : null}
@@ -478,79 +790,130 @@ export function Installed() {
             <TaskPanel tasks={tasks} home={home()} report={report()} onAsk={(asked) => ask.set(asked)} />
           ) : view() === "settings" ? (
             <Settings home={home()} update={selfUpdate} onChanged={() => void refresh()} />
+          ) : loading() ? (
+            <View class="flex-1">
+              <TableSkeleton rows={8} label={t("installed.scanning")} />
+            </View>
           ) : (
             <View class="flex-1">
               {view() === "outside" ? (
-                <DataTable
-                  columns={[
-                    { key: "package", title: t("column.package"), width: 240, grow: 1 },
-                    { key: "version", title: t("column.version"), width: 140, cellClass: "text-muted-foreground" },
-                    { key: "source", title: t("column.source"), width: 140, cellClass: "text-muted-foreground" },
-                  ]}
-                  data={otherRows()}
-                  classes={tableClasses}
-                  rowHeight={ROW}
-                  testID="others"
-                  accessibilityLabel={t("view.outside", { count: others().length })}
-                  empty={empty()}
-                  style={tableStyle}
-                />
+                <TableCard>
+                  <DataTable
+                    columns={[
+                      { key: "package", title: t("column.package"), width: 240, grow: 1 },
+                      { key: "version", title: t("column.version"), width: 140, cellClass: "text-muted-foreground" },
+                      { key: "source", title: t("column.source"), width: 140, cellClass: "text-muted-foreground" },
+                    ]}
+                    data={otherRows()}
+                    classes={tableClasses}
+                    renderHeaderCell={terminal ? undefined : headerTitle}
+                    rowHeight={terminal ? undefined : TABLE_ROW}
+                    headerHeight={terminal ? undefined : TABLE_HEADER}
+                    testID="others"
+                    accessibilityLabel={t("view.outside", { count: others().length })}
+                    empty={empty()}
+                    style={fitTable(shownOthers().length)}
+                  />
+                </TableCard>
               ) : view() === "diagnostics" ? (
-                <DataTable
-                  columns={[
-                    { key: "finding", title: t("column.finding"), width: 200 },
-                    { key: "tool", title: t("column.tool"), width: 120 },
-                    { key: "installations", title: t("detail.installations"), width: 200, grow: 1, cellClass: "text-muted-foreground" },
-                  ]}
-                  data={foundRows()}
-                  classes={tableClasses}
-                  rowHeight={ROW}
-                  columnSelectable={false}
-                  selection={detail() ? { row: shownFound().findIndex((entry) => entry.tool === detail()) } : null}
-                  onSelectionChange={select(shownFound().map((entry) => entry.tool.id))}
-                  testID="findings"
-                  accessibilityLabel={t("view.diagnostics", { count: found().length })}
-                  empty={found().length > 0 ? empty() : <Text class="text-muted-foreground" />}
-                  style={tableStyle}
-                />
+                <TableCard>
+                  <DataTable
+                    columns={[
+                      { key: "finding", title: t("column.finding"), width: terminal ? 200 : 150 },
+                      { key: "tool", title: t("column.tool"), width: terminal ? 120 : 110 },
+                      { key: "installations", title: t("detail.installations"), width: terminal ? 200 : 139, grow: 1, cellClass: "text-muted-foreground" },
+                      ...(terminal ? [] : [go]),
+                    ]}
+                    renderCell={terminal ? undefined : plainCell((row) => shownFound()[row]?.tool, "tool")}
+                    data={foundRows()}
+                    classes={tableClasses}
+                    renderHeaderCell={terminal ? undefined : headerTitle}
+                    rowHeight={terminal ? undefined : TABLE_ROW}
+                    headerHeight={terminal ? undefined : TABLE_HEADER}
+                    columnSelectable={false}
+                    selection={detail() ? { row: shownFound().findIndex((entry) => entry.tool === detail()) } : null}
+                    onSelectionChange={select(shownFound().map((entry) => entry.tool.id))}
+                    testID="findings"
+                    accessibilityLabel={t("view.diagnostics", { count: found().length })}
+                    empty={found().length > 0 ? empty() : <Text class="text-muted-foreground">{terminal ? "" : t("diagnostics.none")}</Text>}
+                    style={fitTable(shownFound().length)}
+                  />
+                </TableCard>
               ) : view() === "available" ? (
-                <DataTable
-                  columns={[
-                    { key: "tool", title: t("column.tool"), width: terminal ? 132 : 164 },
-                    { key: "method", title: t("column.method"), width: 144, cellClass: "text-muted-foreground" },
-                    { key: "description", title: t("column.description"), width: 220, grow: 1, cellClass: "text-muted-foreground" },
-                  ]}
-                  data={availableRows()}
-                  classes={tableClasses}
-                  rowHeight={ROW}
-                  renderCell={terminal ? undefined : availableCell}
-                  columnSelectable={false}
-                  selection={detailEntry() ? { row: shownAvailable().indexOf(detailEntry()!) } : null}
-                  onSelectionChange={select(shownAvailable().map((entry) => entry.id))}
-                  testID="available"
-                  accessibilityLabel={t("view.available", { count: available().length })}
-                  empty={empty()}
-                  style={tableStyle}
-                />
+                <TableCard>
+                  <DataTable
+                    columns={[
+                      { key: "tool", title: t("column.tool"), width: terminal ? 132 : 140 },
+                      { key: "method", title: t("column.method"), width: terminal ? 144 : 110, cellClass: "text-muted-foreground" },
+                      { key: "description", title: t("column.description"), width: terminal ? 220 : 149, grow: 1, cellClass: "text-muted-foreground" },
+                      ...(terminal ? [] : [go]),
+                    ]}
+                    renderCell={terminal ? undefined : plainCell((row) => shownAvailable()[row], "tool")}
+                    data={availableRows()}
+                    classes={tableClasses}
+                    renderHeaderCell={terminal ? undefined : headerTitle}
+                    rowHeight={terminal ? undefined : TABLE_ROW}
+                    headerHeight={terminal ? undefined : TABLE_HEADER}
+                    columnSelectable={false}
+                    selection={detailEntry() ? { row: shownAvailable().indexOf(detailEntry()!) } : null}
+                    onSelectionChange={select(shownAvailable().map((entry) => entry.id))}
+                    testID="available"
+                    accessibilityLabel={t("view.available", { count: available().length })}
+                    empty={empty()}
+                    style={fitTable(shownAvailable().length)}
+                  />
+                </TableCard>
+              ) : groups() ? (
+                <Scroll style={{ flex: 1 }} testID="groups">
+                  <View style={{ gap: 20 }}>
+                    {groups()!.map((group, index) => (
+                      <View style={{ gap: 8 }}>
+                        <SectionTitle>{group.title}</SectionTitle>
+                        <TableCard>
+                          <DataTable
+                            columns={toolColumns()}
+                            data={toolRows(group.tools)}
+                            classes={tableClasses}
+                            renderHeaderCell={headerTitle}
+                            rowHeight={TABLE_ROW}
+                            headerHeight={TABLE_HEADER}
+                            renderCell={toolCell(() => group.tools)}
+                            columnSelectable={false}
+                            // A group without the selected tool says so, `row: null`: a table given null keeps its own.
+                            selection={{ row: detail() && group.tools.includes(detail()!) ? group.tools.indexOf(detail()!) : null }}
+                            onSelectionChange={(event) => {
+                              // Only a row chosen here: the other groups' tables let theirs go.
+                              const row = event.selection?.row;
+                              if (row != null && group.tools[row]) selected.set(group.tools[row].id);
+                            }}
+                            testID={`tools-${index}`}
+                            accessibilityLabel={group.title}
+                            style={fitTable(group.tools.length)}
+                          />
+                        </TableCard>
+                      </View>
+                    ))}
+                  </View>
+                </Scroll>
               ) : (
-                <DataTable
-                  columns={[
-                    { key: "tool", title: t("column.tool"), width: 180, grow: 1 },
-                    { key: "version", title: t("column.version"), width: 168 },
-                    { key: "source", title: t("column.source"), width: 160, grow: 1 },
-                  ]}
-                  data={rows()}
-                  classes={tableClasses}
-                  rowHeight={ROW}
-                  renderCell={cell}
-                  columnSelectable={false}
-                  selection={detail() ? { row: shown().indexOf(detail()!) } : null}
-                  onSelectionChange={select(shown().map((tool) => tool.id))}
-                  testID="tools"
-                  accessibilityLabel={t("installed.title")}
-                  empty={empty()}
-                  style={tableStyle}
-                />
+                <TableCard>
+                  <DataTable
+                    columns={toolColumns()}
+                    data={rows()}
+                    classes={tableClasses}
+                    renderHeaderCell={terminal ? undefined : headerTitle}
+                    rowHeight={terminal ? undefined : TABLE_ROW}
+                    headerHeight={terminal ? undefined : TABLE_HEADER}
+                    renderCell={cell}
+                    columnSelectable={false}
+                    selection={detail() ? { row: shown().indexOf(detail()!) } : null}
+                    onSelectionChange={select(shown().map((tool) => tool.id))}
+                    testID="tools"
+                    accessibilityLabel={t("installed.title")}
+                    empty={empty()}
+                    style={fitTable(shown().length)}
+                  />
+                </TableCard>
               )}
               {terminal && view() !== "outside" && (
                 // In a terminal the selected tool is under the table: half the height once one is selected.
@@ -561,11 +924,6 @@ export function Installed() {
             </View>
           )}
         </View>
-        {!terminal && lists() && view() !== "outside" && (
-          // In a window the selected tool has the right of it, top to bottom.
-          <View class="bg-card border-border" style={{ width: 340, padding: 16, borderLeftWidth: 1 }}>
-            {inspector()}
-          </View>
         )}
       </View>
       <Confirm ask={ask()} home={home()} onConfirm={confirmed} onCancel={() => ask.set(null)} />

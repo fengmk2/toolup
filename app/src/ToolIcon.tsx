@@ -50,7 +50,7 @@ export function ToolIcon(props: { id: string; name: string; size: number }) {
           class="bg-muted"
           style={{ width: props.size, height: props.size, borderRadius: Math.round(props.size / 4), alignItems: "center", justifyContent: "center" }}
         >
-          <Text class="text-muted-foreground" style={{ fontSize: Math.round(props.size * 0.6), fontWeight: "600" }}>
+          <Text class="text-muted-foreground" style={{ fontSize: Math.round(props.size * 0.6) }}>
             {props.name.slice(0, 1).toUpperCase()}
           </Text>
         </View>

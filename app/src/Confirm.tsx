@@ -4,11 +4,12 @@
 // offers the line that puts it there, and the user says whether Toolup adds it. A command that
 // installs from a mirror names the mirror, and the box says which proxy the task goes through.
 import { platform, Scroll, signal, Text, View } from "nsh";
-import { Button, Checkbox, Dialog } from "nsh/base";
 import { t } from "nsh/i18n";
 import type { Offer, Source, Step } from "./core";
-import { mark } from "./Check";
-import { buttonClass, mono, primaryButtonClass, primaryTextClass, short, shortLine, sourceName } from "./text";
+import { mono, short, shortLine, sourceName } from "./text";
+import { Button } from "./ui/button";
+import { Checkbox } from "./ui/checkbox";
+import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
 
 export type Ask = { title: string; offers: Offer[] };
 
@@ -96,74 +97,65 @@ export function Confirm(props: { ask: Ask | null; home: string; onConfirm: (path
     <Dialog
       open={props.ask !== null}
       role="alertdialog"
-      animation="fade"
       testID="confirm"
       accessibilityLabel={props.ask?.title}
       closeOnBackdropPress={false}
-      backdropClass="bg-black/50"
       onOpenChange={(event) => {
         if (!event.open) close(false);
       }}
-      class="bg-card border border-border rounded-md"
-      // In a terminal 16 points are one row and two columns.
-      style={{ margin: "auto", width: terminal ? "90%" : 600, maxHeight: "80%", padding: terminal ? 16 : 20, gap: terminal ? 0 : 12 }}
+      // The commands are long: wider than a dialog's 420 points.
+      width={480}
     >
-      <Text class="text-foreground" style={{ fontSize: 17, fontWeight: "700" }}>{props.ask?.title ?? ""}</Text>
-      <Text class="text-muted-foreground">{lead()}</Text>
-      {proxy() ? <Text class="text-muted-foreground">{t("confirm.proxy", { proxy: proxy()! })}</Text> : null}
+      <DialogHeader>
+        <DialogTitle>{props.ask?.title ?? ""}</DialogTitle>
+        <DialogDescription>{lead()}</DialogDescription>
+        {proxy() ? <DialogDescription>{t("confirm.proxy", { proxy: proxy()! })}</DialogDescription> : null}
+      </DialogHeader>
       <Scroll style={{ flexShrink: 1 }}>
-        <View style={{ gap: terminal ? 0 : 8 }}>
+        <View style={{ gap: terminal ? 0 : 12 }}>
           {sections().map((section) => (
-            <View style={{ gap: terminal ? 0 : 4 }}>
-              <Text class="text-foreground" style={{ fontWeight: "600" }}>{section.heading}</Text>
+            <View style={{ gap: terminal ? 0 : 6 }}>
+              <Text class={terminal ? "text-sm text-foreground" : "text-[13px] text-foreground"}>{section.heading}</Text>
               {/* What runs, word for word: the lines a user may check against the tool's own documentation. */}
-              <View class={terminal ? "" : "bg-background border border-border rounded-md"} style={{ padding: terminal ? 0 : 10, gap: terminal ? 0 : 2 }}>
+              <View class={terminal ? "" : "bg-muted rounded-[10px] px-3 py-2"} style={{ gap: terminal ? 0 : 2 }}>
                 {section.lines.map((line) => (
                   <Text class="text-foreground" style={{ ...mono, fontSize: 12, userSelect: "text" }}>{line}</Text>
                 ))}
               </View>
             </View>
           ))}
-          {migration() ? <Text class="text-muted-foreground">{t("confirm.migrate_data")}</Text> : null}
+          {migration() ? <Text class={terminal ? "text-sm text-muted-foreground" : "text-[13px] leading-[18px] text-muted-foreground"}>{t("confirm.migrate_data")}</Text> : null}
           {pathLine() ? (
-            <View style={{ gap: 0 }}>
-              <Checkbox
-                checked={addsPath()}
-                onChange={(event) => answered.set(event.checked)}
-                testID="confirm-path"
-                style={{ flexDirection: "row", gap: 8 }}
-                indicator={mark(addsPath())}
-              >
-                <Text class="text-foreground" style={{ fontWeight: "600" }}>
-                  {t("confirm.path", { dir: short(pathLine()!.dir, props.home) })}
-                </Text>
+            <View style={{ gap: terminal ? 0 : 4 }}>
+              <Checkbox checked={addsPath()} onChange={(event) => answered.set(event.checked)} testID="confirm-path">
+                {t("confirm.path", { dir: short(pathLine()!.dir, props.home) })}
               </Checkbox>
               {pathLine()!.file && pathLine()!.line ? (
                 <View style={{ gap: 0 }}>
-                  <Text class="text-muted-foreground">
+                  <Text class={terminal ? "text-sm text-muted-foreground" : "text-[13px] leading-[18px] text-muted-foreground"}>
                     {t("confirm.path_why", { dir: short(pathLine()!.dir, props.home), file: short(pathLine()!.file!, props.home) })}
                   </Text>
                   <Text class="text-foreground" style={{ ...mono, fontSize: 12, userSelect: "text" }}>{pathLine()!.line!}</Text>
                 </View>
               ) : (
                 // Windows: the directory goes into the PATH of the user's account.
-                <Text class="text-muted-foreground">{t("confirm.path_why_account", { dir: short(pathLine()!.dir, props.home) })}</Text>
+                <Text class={terminal ? "text-sm text-muted-foreground" : "text-[13px] leading-[18px] text-muted-foreground"}>{t("confirm.path_why_account", { dir: short(pathLine()!.dir, props.home) })}</Text>
               )}
-              <Text class="text-muted-foreground">
+              <Text class={terminal ? "text-sm text-muted-foreground" : "text-[13px] leading-[18px] text-muted-foreground"}>
                 {t(addsPath() ? "confirm.path_after" : pathLine()!.file ? "confirm.path_without" : "confirm.path_without_account")}
               </Text>
             </View>
           ) : null}
         </View>
       </Scroll>
-      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 12 }}>
-        <Button onPress={() => close(false)} class={buttonClass} testID="confirm-cancel">
-          <Text class="text-foreground">{t("confirm.cancel")}</Text>
+      <DialogFooter>
+        <Button variant="outline" size={terminal ? undefined : "sm"} onPress={() => close(false)} testID="confirm-cancel">
+          {t("confirm.cancel")}
         </Button>
-        <Button onPress={() => close(true)} class={primaryButtonClass} testID="confirm-run">
-          <Text class={primaryTextClass} style={{ fontWeight: "700" }}>{t("confirm.run")}</Text>
+        <Button size={terminal ? undefined : "sm"} onPress={() => close(true)} testID="confirm-run">
+          {t("confirm.run")}
         </Button>
-      </View>
+      </DialogFooter>
     </Dialog>
   );
 }

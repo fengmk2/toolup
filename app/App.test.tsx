@@ -6,6 +6,7 @@
 // Stand-ins work in headless runs only: `machine.test.tsx` is the file to run on a platform
 // (`--target`).
 import { expect, open, test } from "nsh/test";
+import { fitColumns } from "./src/Installed";
 import { updateCommand } from "./src/selfUpdate";
 import type { Appearance, CatalogStatus, Finding, Mirror, Mirrors, Past, PathLine, PathState, Plan, Preferences, Recipe, Report, Language, Request, Rule, Settings, Source, Status, Step, TaskEvent, Tool } from "./src/core";
 
@@ -425,6 +426,8 @@ function launch(
     updater?: Record<string, {} | null | ((...args: any[]) => unknown)>;
     /** How the app was installed: "homebrew", "scoop", "script", or a copy from a release (the default). */
     installedBy?: Source;
+    /** What the app kept from an earlier launch: by default, the tools in one table, not grouped. */
+    storage?: Record<string, string>;
   } = {},
 ) {
   // The settings, and what the app asked to keep.
@@ -627,7 +630,7 @@ function launch(
       return preferences();
     },
   };
-  const app = open("./App.tsx", { locale: options.locale ?? "en-US", width: 1280, height: 720, modules: { "toolup-native": core, ...(options.updater ? { "nsh/updater": options.updater } : {}) }, ...(options.clock ? { clock: {} } : {}) });
+  const app = open("./App.tsx", { locale: options.locale ?? "en-US", width: 1280, height: 720, modules: { "toolup-native": core, ...(options.updater ? { "nsh/updater": options.updater } : {}) }, ...(options.clock ? { clock: {} } : {}), storage: options.storage ?? { "group-by": "none" } });
   return { app, started, cancelled, ruled, kept, pathSet, scans: () => scans, looks, autoSet, address, displayed };
 }
 
@@ -635,24 +638,87 @@ type App = Awaited<ReturnType<typeof launch>["app"]>;
 
 /** The rows of a table, each as its cells joined by a space. The header comes last, and is left out. */
 function rows(app: App, table: string): string[] {
-  return app.accessibility(`id:${table}`)!.children!.map((row) => row.name ?? "").slice(0, -1);
+  // A row's name joins its texts with spaces, and in a window the changed part of a version is a
+  // text of its own (`10.27.0 → `, `12`, `.28.0`): join a version's parts again.
+  const version = (name: string) => name.replace(/(\d)\. (\d)/g, "$1.$2").replace(/(\d) \.(\d)/g, "$1.$2");
+  return app.accessibility(`id:${table}`)!.children!.map((row) => version(row.name ?? "")).slice(0, -1);
+}
+
+/** The open task under its row in the Tasks list, as it reads to a screen reader: `Update uv: Succeeded`. */
+function opened(app: App): string | undefined {
+  return app.shows("id:task-detail") ? (app.accessibility("id:task-detail")?.label ?? undefined) : undefined;
+}
+
+/** The rows of the Tasks list, as each reads to a screen reader: its texts in a line. */
+function taskRows(app: App): string[] {
+  const found: string[] = [];
+  while (app.shows(`id:task-${found.length}`)) found.push(app.accessibility(`id:task-${found.length}`)!.name ?? "");
+  return found;
 }
 
 /** The line under `version` in the inspector: whose installation it is, and how it stands. */
-function standing(texts: string[], version: string): string {
-  // The inspector comes after the table, which may say the version too.
-  return texts[texts.lastIndexOf(version) + 1];
+/** How the installation at `index` stands, as its row of badges reads to a screen reader: `Homebrew, on PATH, pinned`. */
+function standing(app: App, index: number): string {
+  return app.accessibility(`id:standing-${index}`)?.label ?? "";
+}
+
+/**
+ * Whether the ⋯ menu of the installation at `index` offers the item `id`; the menu closes again.
+ * With `wait`, looks again until it does: the core plans the offers a moment after the page shows.
+ */
+async function offers(app: App, index: number, id: string, wait = false): Promise<boolean> {
+  for (let tries = 0; ; tries++) {
+    let has = false;
+    if (app.shows(`id:more-${index}`)) {
+      await app.press(`id:more-${index}`);
+      has = app.shows(`id:${id}`);
+      await app.keyboard.press("escape");
+    }
+    if (has || !wait || tries >= 50) return has;
+    await app.wait(100);
+  }
+}
+
+/** The texts of the ⋯ menu of the installation at `index`, with the rest of the screen; the menu closes again. */
+async function menuTexts(app: App, index: number): Promise<string[]> {
+  await app.press(`id:more-${index}`);
+  const texts = app.texts();
+  await app.keyboard.press("escape");
+  return texts;
+}
+
+/** Chooses the item `id` of the ⋯ menu of the installation at `index`. */
+async function choose(app: App, index: number, id: string): Promise<void> {
+  await offers(app, index, id, true);
+  await app.press(`id:more-${index}`);
+  await app.press(`id:${id}`);
 }
 
 test("lists one row per tool, with the installation PATH resolves to", async () => {
   const app = await launch().app;
   await app.waitUntil(() => app.shows("Updates 3"));
-  expect(app.texts()).toContain("4 tools, 5 installations, scanned in 0.7 s");
+  expect(app.texts().some((text) => text.includes("0.7 s"))).toBe(false);
+  expect(app.accessibility("id:stat-tools")!.name).toBe("Tools 4");
   const table = rows(app, "tools");
   expect(table).toContain("Node.js 2 copies 26.15.0 vp, read-only");
   expect(table).toContain("pnpm 10.27.0 → 12.28.0 Official script");
   expect(table).toContain("ripgrep 15.1.0 → 16.0.0 Homebrew");
   expect(table).toContain("uv 0.9.8 → 0.13.13 Homebrew, other source");
+});
+
+test("a list opens with its first row selected, and keeps the row the user selects", async () => {
+  const app = await launch().app;
+  await app.waitUntil(() => app.shows("Updates 3"));
+  // Installed: Node.js leads the table, and the inspector shows it.
+  expect(app.shows("A JavaScript runtime.")).toBe(true);
+  await app.press("text:ripgrep");
+  expect(app.shows("A fast search tool.")).toBe(true);
+  // ripgrep is among the updates too: it stays selected there.
+  await app.press("Updates 3");
+  expect(app.shows("A fast search tool.")).toBe(true);
+  // Not installed: the first tool to install, bacon, which needs rustup first.
+  await app.press("Not installed 2");
+  expect(app.texts()).toContain("Install first: rustup");
 });
 
 test("narrows the table by view and by name", async () => {
@@ -662,6 +728,7 @@ test("narrows the table by view and by name", async () => {
   expect(app.shows("text:ripgrep")).toBe(false);
 
   await app.press("Installed 4");
+  await app.press("id:search");
   await app.type("text:Search by name", "RIP");
   expect(app.shows("text:ripgrep")).toBe(true);
   expect(app.shows("text:Node.js")).toBe(false);
@@ -685,18 +752,18 @@ test("shows every installation of the selected tool and the catalog's install me
   await app.press("text:Node.js");
   let texts = app.texts();
   expect(texts).toContain("A JavaScript runtime.");
-  expect(standing(texts, "26.15.0")).toBe("vp, on PATH, read-only");
+  expect(standing(app, 0)).toBe("vp, on PATH, read-only");
   expect(texts).toContain("~/.local/share/vite-plus/bin/node");
   // No "other source" mark: the catalog has no install method for Node.js to differ from.
-  expect(standing(texts, "24.13.0")).toBe("Homebrew, not on PATH, up to date");
+  expect(standing(app, 1)).toBe("Homebrew, not on PATH, up to date");
   expect(texts).toContain("node@24");
   expect(texts).toContain("Toolup has no install method for this tool on this platform yet.");
 
-  await app.press("text:0.9.8 → 0.13.13");
+  await app.press("text:uv");
   texts = app.texts();
-  expect(standing(texts, "0.9.8 → 0.13.13")).toBe("Homebrew, on PATH, other source");
+  expect(standing(app, 0)).toBe("Homebrew, on PATH, other source");
   expect(texts).toContain("/opt/homebrew/bin/uv");
-  expect(texts).toContain("Toolup's install method here: Official script");
+  expect(texts[texts.indexOf("Method") + 1]).toBe("Official script");
   expect(texts).toContain("The official documentation lists this script first.");
 });
 
@@ -705,15 +772,16 @@ test("shows Chinese to a user whose language is Chinese", async () => {
   await app.waitUntil(() => app.shows("可更新 3"));
   const texts = app.texts();
   expect(app.shows("已安装 4")).toBe(true);
-  expect(texts).toContain("4 个工具，5 个安装实例，扫描用时 0.7 秒");
+  expect(app.accessibility("id:stat-installations")!.name).toBe("安装实例 5");
   expect(app.shows("非推荐渠道 1")).toBe(true);
-  expect(texts).toContain("渠道");
+  expect(texts).toContain("Homebrew，非推荐渠道");
   expect(rows(app, "tools")).toContain("Node.js 2 份 26.15.0 vp，只读");
-  await app.press("text:0.9.8 → 0.13.13");
-  expect(app.texts()).toContain("Toolup 在本平台的装法：官方脚本");
+  await app.press("text:uv");
+  const zh = app.texts();
+  expect(zh[zh.indexOf("装法") + 1]).toBe("官方脚本");
   expect(app.texts()).toContain("官方文档把这个脚本列在第一位。");
-  await app.waitUntil(() => app.shows("更新到 0.13.13"));
-  await app.press("更新到 0.13.13");
+  await app.waitUntil(() => app.shows("id:update-0"));
+  await app.press("id:update-0");
   expect(app.texts()).toContain("更新 uv？");
   expect(app.texts()).toContain("$ brew upgrade uv");
   await app.press("取消");
@@ -743,30 +811,32 @@ test("the Updates view lists what each source has newer, and says what it could 
   }).app;
   await failing.press("Updates 0");
   expect(failing.texts()).toContain("Could not check: Homebrew: the `brew` command was not found");
-  // The scan's own result stays on screen.
-  expect(failing.texts()).toContain("4 tools, 5 installations, scanned in 0.7 s");
+  // The scan's own result stays: Installed's figures, not the line of every page.
+  expect(failing.texts().some((text) => text.includes("scanned in"))).toBe(false);
+  await failing.press("id:view-all");
+  expect(failing.accessibility("id:stat-tools")!.name).toBe("Tools 4");
 });
 
 test("offers the actions the core plans, per installation", async () => {
   const app = await launch().app;
   await app.press("text:ripgrep");
-  await app.waitUntil(() => app.shows("Update to 16.0.0"));
-  expect(app.shows("Uninstall")).toBe(true);
+  await app.waitUntil(() => app.shows("id:update-0"));
+  expect(await offers(app, 0, "uninstall-0")).toBe(true);
 
   // A version manager's node: nothing to press. Homebrew's node@24 is current: uninstall only.
   await app.press("text:Node.js");
-  await app.waitUntil(() => app.shows("id:uninstall-1"));
-  expect(app.shows("id:uninstall-0")).toBe(false);
+  expect(await offers(app, 1, "uninstall-1", true)).toBe(true);
+  expect(await offers(app, 0, "uninstall-0")).toBe(false);
   expect(app.shows("id:update-0")).toBe(false);
   expect(app.shows("id:update-1")).toBe(false);
 
   // uv is installed from another source. It updates and uninstalls through that source, and a
   // switch to the catalog's own method is one press away. A switch takes the old installation
   // away, so there is no plain install beside it.
-  await app.press("text:0.9.8 → 0.13.13");
+  await app.press("text:uv");
   await app.waitUntil(() => app.shows("Switch to the recommended method"));
-  expect(app.shows("Update to 0.13.13")).toBe(true);
-  expect(app.shows("id:uninstall-0")).toBe(true);
+  expect(app.shows("id:update-0")).toBe(true);
+  expect(await offers(app, 0, "uninstall-0")).toBe(true);
   expect(app.shows("Install this way")).toBe(false);
 });
 
@@ -774,9 +844,9 @@ test("asks with the exact commands before a task starts, then shows the task", a
   const { app: opening, started, scans } = launch();
   const app = await opening;
   await app.press("text:ripgrep");
-  await app.waitUntil(() => app.shows("Update to 16.0.0"));
+  await app.waitUntil(() => app.shows("id:update-0"));
 
-  await app.press("Update to 16.0.0");
+  await app.press("id:update-0");
   let texts = app.texts();
   expect(texts).toContain("Update ripgrep?");
   expect(texts).toContain("Toolup will run these commands, one source after another:");
@@ -785,11 +855,11 @@ test("asks with the exact commands before a task starts, then shows the task", a
   expect(app.shows("Update ripgrep?")).toBe(false);
   expect(started).toEqual([]);
 
-  await app.press("Update to 16.0.0");
+  await app.press("id:update-0");
   await app.press("Run");
-  await app.waitUntil(() => app.shows("Update ripgrep: Succeeded"));
+  await app.waitUntil(() => opened(app) === "Update ripgrep: Succeeded");
   expect(started).toEqual([{ action: "update", tool: "ripgrep", instance: 0 }]);
-  expect(rows(app, "tasks")).toEqual([`ripgrep Update Homebrew Succeeded ${when(NOW)}`]);
+  expect(taskRows(app)).toEqual([`ripgrep Update Homebrew Succeeded ${when(NOW)}`]);
   expect(app.texts()).toContain("All of the output: ~/.local/share/toolup/history/task-1.json");
   // The output, with the home directory written short.
   expect(app.accessibility("id:task-output")!.name).toBe("$ brew upgrade ripgrep\n==> Pouring from ~/Library/Caches");
@@ -808,7 +878,7 @@ test("updates everything in one question, grouped by source", async () => {
   expect(texts).toContain("$ brew upgrade ripgrep");
   expect(texts).toContain("$ brew upgrade uv");
   await app.press("Run");
-  await app.waitUntil(() => rows(app, "tasks").length === 3);
+  await app.waitUntil(() => taskRows(app).length === 3);
   expect(started.map((request) => request.tool)).toEqual(["pnpm", "ripgrep", "uv"]);
 });
 
@@ -816,8 +886,7 @@ test("uninstalling names the paths it deletes", async () => {
   const { app: opening, started } = launch();
   const app = await opening;
   await app.press("text:pnpm");
-  await app.waitUntil(() => app.shows("Uninstall"));
-  await app.press("Uninstall");
+  await choose(app, 0, "uninstall-0");
   const texts = app.texts();
   expect(texts).toContain("Uninstall pnpm?");
   expect(texts).toContain("Toolup will run these commands and delete these paths:");
@@ -825,7 +894,7 @@ test("uninstalling names the paths it deletes", async () => {
   expect(texts).toContain("delete ~/Library/pnpm");
   expect(texts).toContain("this command also deletes ~/.cache/pnpm");
   await app.press("Run");
-  await app.waitUntil(() => app.shows("Uninstall pnpm: Succeeded"));
+  await app.waitUntil(() => opened(app) === "Uninstall pnpm: Succeeded");
   expect(started).toEqual([{ action: "uninstall", tool: "pnpm", instance: 0 }]);
 });
 
@@ -848,7 +917,7 @@ test("lists the catalog's tools that are not installed, and installs one", async
   expect(app.texts()).toContain("Install fd?");
   expect(app.texts()).toContain("$ brew install fd");
   await app.press("Run");
-  await app.waitUntil(() => app.shows("Install fd: Succeeded"));
+  await app.waitUntil(() => opened(app) === "Install fd: Succeeded");
   expect(started).toEqual([{ action: "install", tool: "fd" }]);
 });
 
@@ -869,7 +938,7 @@ test("a tool with two install methods lets the user pick one, the recommended on
   expect(String(app.accessibility("id:method-1")!.checked)).toBe("false");
   // The note under the radios is the checked method's, and the radio names it.
   expect(texts).toContain("Vite+ installs Node.js without administrator rights, keeps it on the newest LTS, and switches versions per project.");
-  expect(texts).not.toContain("Toolup's install method here: Vite+");
+  expect(texts).not.toContain("Method");
 
   await app.press("id:install");
   texts = app.texts();
@@ -898,7 +967,7 @@ test("a tool with two install methods lets the user pick one, the recommended on
   expect(app.texts()).toContain("$ brew install node");
   expect(app.texts()).not.toContain("$ ~/.local/share/vite-plus/bin/vp env on node");
   await app.press("Run");
-  await app.waitUntil(() => app.shows("Install Node.js: Succeeded"));
+  await app.waitUntil(() => opened(app) === "Install Node.js: Succeeded");
   expect(started).toEqual([{ action: "install", tool: "node", recipe: 1 }]);
 });
 
@@ -936,8 +1005,8 @@ test("an npm that came with Node.js says so, and Toolup leaves it to that Node.j
   const app = await launch({ catalog: [...withVitePlus, npmTool], scan }).app;
   await app.press("text:npm");
   await app.waitUntil(() => app.shows("This npm came with Node.js. It updates and goes away with that Node.js."));
-  expect(standing(app.texts(), "11.21.3")).toBe("Node.js, on PATH, read-only");
-  expect(app.shows("id:uninstall-0")).toBe(false);
+  expect(standing(app, 0)).toBe("Node.js, on PATH, read-only");
+  expect(await offers(app, 0, "uninstall-0")).toBe(false);
 });
 
 test("a Node.js that Vite+ provides says how to use another one, and offers no uninstall", async () => {
@@ -964,21 +1033,22 @@ test("a Node.js that Vite+ provides says how to use another one, and offers no u
   const app = await launch({ catalog: withVitePlus, scan }).app;
   await app.press("text:Node.js");
   // Homebrew's node goes through Homebrew. Vite+'s stays.
-  await app.waitUntil(() => app.shows("id:uninstall-1"));
-  expect(app.shows("id:uninstall-0")).toBe(false);
+  expect(await offers(app, 1, "uninstall-1", true)).toBe(true);
+  expect(await offers(app, 0, "uninstall-0")).toBe(false);
   expect(app.shows("id:update-0")).toBe(false);
   const texts = app.texts();
-  expect(standing(texts, "24.24.0")).toBe("Vite+, on PATH, held");
+  expect(standing(app, 0)).toBe("Vite+, on PATH, held");
   expect(texts).toContain("Vite+ provides this Node.js. To use another one, run `vp env off node`. Uninstalling Vite+ removes it.");
   // One method: the page names it, as it does for any tool.
   expect(app.shows("id:methods")).toBe(false);
-  expect(texts).toContain("Toolup's install method here: Vite+");
+  expect(texts[texts.indexOf("Method") + 1]).toBe("Vite+");
 
   const chinese = await launch({ catalog: withVitePlus, scan, locale: "zh-CN" }).app;
   await chinese.press("text:Node.js");
-  await chinese.waitUntil(() => chinese.shows("id:uninstall-1"));
-  expect(chinese.texts()).toContain("这个 Node.js 由 Vite+ 提供。要改用别的，运行 `vp env off node`；卸载 Vite+ 会一并删除它。");
-  expect(chinese.texts()).toContain("Toolup 在本平台的装法：Vite+");
+  expect(await offers(chinese, 1, "uninstall-1", true)).toBe(true);
+  const zh = chinese.texts();
+  expect(zh).toContain("这个 Node.js 由 Vite+ 提供。要改用别的，运行 `vp env off node`；卸载 Vite+ 会一并删除它。");
+  expect(zh[zh.indexOf("装法") + 1]).toBe("Vite+");
 });
 
 test("a Node.js that Vite+ has not downloaded is not installed, and its page says what the shim would download", async () => {
@@ -1008,14 +1078,14 @@ test("cancels a running task", async () => {
   const { app: opening, cancelled } = launch({ slow: true });
   const app = await opening;
   await app.press("text:ripgrep");
-  await app.waitUntil(() => app.shows("Update to 16.0.0"));
-  await app.press("Update to 16.0.0");
+  await app.waitUntil(() => app.shows("id:update-0"));
+  await app.press("id:update-0");
   await app.press("Run");
-  await app.waitUntil(() => app.shows("Update ripgrep: Running"));
+  await app.waitUntil(() => opened(app) === "Update ripgrep: Running");
   expect(app.shows("Tasks 1")).toBe(true);
 
   await app.press("Cancel task");
-  await app.waitUntil(() => app.shows("Update ripgrep: Cancelled"));
+  await app.waitUntil(() => opened(app) === "Update ripgrep: Cancelled");
   expect(cancelled).toEqual([1]);
   expect(app.shows("Cancel task")).toBe(false);
   expect(app.shows("Tasks 1")).toBe(false);
@@ -1024,8 +1094,8 @@ test("cancels a running task", async () => {
 test("the output of a task stays at its end when the task is over", async () => {
   const app = await launch({ lines: 200 }).app;
   await app.press("text:ripgrep");
-  await app.waitUntil(() => app.shows("Update to 16.0.0"));
-  await app.press("Update to 16.0.0");
+  await app.waitUntil(() => app.shows("id:update-0"));
+  await app.press("id:update-0");
   await app.press("Run");
   // The end of the output is inside the window: the text is far taller than the panel.
   const end = () => {
@@ -1033,7 +1103,7 @@ test("the output of a task stays at its end when the task is over", async () => 
     expect(output.height).toBeGreaterThan(720);
     return output.y + output.height;
   };
-  await app.waitUntil(() => app.shows("Update ripgrep: Succeeded"));
+  await app.waitUntil(() => opened(app) === "Update ripgrep: Succeeded");
   expect(end()).toBeLessThan(720);
 });
 
@@ -1068,7 +1138,7 @@ test("an installation its source holds in place says so, and is not among the up
 test("a switch to the recommended method says what it installs, what it uninstalls and what stays", async () => {
   const { app: opening, started } = launch();
   const app = await opening;
-  await app.press("text:0.9.8 → 0.13.13");
+  await app.press("text:uv");
   await app.waitUntil(() => app.shows("id:migrate-0"));
   await app.press("id:migrate-0");
   await app.waitUntil(() => app.shows("id:confirm-run"));
@@ -1086,9 +1156,9 @@ test("a switch to the recommended method says what it installs, what it uninstal
   ]);
 
   await app.press("id:confirm-run");
-  await app.waitUntil(() => app.shows("Switch uv: Succeeded"));
+  await app.waitUntil(() => opened(app) === "Switch uv: Succeeded");
   expect(started).toEqual([{ action: "migrate", tool: "uv", instance: 0 }]);
-  expect(rows(app, "tasks")).toEqual([`uv Switch Official script Succeeded ${when(NOW)}`]);
+  expect(taskRows(app)).toEqual([`uv Switch Official script Succeeded ${when(NOW)}`]);
 });
 
 test("a switch names the installation Toolup cannot remove", async () => {
@@ -1099,9 +1169,9 @@ test("a switch names the installation Toolup cannot remove", async () => {
       : { ...tool, instances: [{ ...tool.instances[0], source: "unknown" as const, package: null, path: "/Users/dev/tools/uv", standing: "read-only" as const }] },
   );
   const app = await launch({ scan: () => JSON.stringify({ ...report, tools: unknown }), locale: "zh-CN" }).app;
-  await app.press("text:0.9.8 → 0.13.13");
+  await app.press("text:uv");
   await app.waitUntil(() => app.shows("id:migrate-0"));
-  expect(app.shows("id:uninstall-0")).toBe(false);
+  expect(await offers(app, 0, "uninstall-0")).toBe(false);
   await app.press("id:migrate-0");
   await app.waitUntil(() => app.shows("id:confirm-run"));
   const shown = app.texts();
@@ -1135,10 +1205,10 @@ test("lists the tasks of earlier runs, keeps an unanswered failure at the top, a
     `uv Update Homebrew Succeeded ${when(NOW - DAY)}`,
     `uv Update Homebrew Failed ${when(NOW - 3 * DAY)}`,
   ];
-  expect(rows(app, "tasks")).toEqual(before);
+  expect(taskRows(app)).toEqual(before);
   // The newest task shows: the end of what it printed, and the file with all of it.
   let texts = app.texts();
-  expect(texts).toContain("Update uv: Succeeded");
+  expect(opened(app)).toBe("Update uv: Succeeded");
   expect(texts).toContain("All of the output: ~/.local/share/toolup/history/3.json");
   expect(app.accessibility("id:task-output")!.name).toBe(
     "(120 earlier lines are not shown)\n$ brew upgrade uv\n==> Upgrading uv into ~/Library/Caches",
@@ -1149,7 +1219,7 @@ test("lists the tasks of earlier runs, keeps an unanswered failure at the top, a
   await app.press("text:ripgrep");
   await app.waitUntil(() => app.shows("id:task-retry"));
   texts = app.texts();
-  expect(texts).toContain("Update ripgrep: Failed");
+  expect(opened(app)).toBe("Update ripgrep: Failed");
   expect(texts).toContain("`brew upgrade ripgrep` ended with exit status: 1");
 
   // Once more goes through the same question as the first time.
@@ -1160,10 +1230,29 @@ test("lists the tasks of earlier runs, keeps an unanswered failure at the top, a
   expect(texts).toContain("$ brew upgrade ripgrep");
   expect(started).toEqual([]);
   await app.press("id:confirm-run");
-  await app.waitUntil(() => app.shows("Update ripgrep: Succeeded"));
+  await app.waitUntil(() => opened(app) === "Update ripgrep: Succeeded");
   expect(started).toEqual([{ action: "update", tool: "ripgrep", instance: 0 }]);
   // The new task answers the failure, which goes back to its place in time.
-  expect(rows(app, "tasks")).toEqual([`ripgrep Update Homebrew Succeeded ${when(NOW)}`, before[1], before[0], before[2]]);
+  expect(taskRows(app)).toEqual([`ripgrep Update Homebrew Succeeded ${when(NOW)}`, before[1], before[0], before[2]]);
+});
+
+test("the tasks are one list: a row opens under itself to what its task printed, and closes again", async () => {
+  const app = await launch({ history: earlier }).app;
+  await app.waitUntil(() => app.shows("Updates 3"));
+  await app.press("Tasks");
+  // The newest task is open, under its own row and over the next one.
+  const at = (id: string) => app.layout(`id:${id}`)!;
+  expect(opened(app) === "Update uv: Succeeded").toBe(true);
+  expect(at("task-detail").y).toBeGreaterThan(at("task-1").y);
+  expect(at("task-2").y).toBeGreaterThan(at("task-detail").y + at("task-detail").height - 1);
+  // A press on the open row closes it; on another row, opens that one alone.
+  await app.press("id:task-1");
+  await app.waitUntil(() => !app.shows("id:task-detail"));
+  await app.press("id:task-0");
+  await app.waitUntil(() => opened(app) === "Update ripgrep: Failed");
+  expect(opened(app) === "Update uv: Succeeded").toBe(false);
+  expect(at("task-detail").y).toBeGreaterThan(at("task-0").y);
+  expect(at("task-1").y).toBeGreaterThan(at("task-detail").y);
 });
 
 test("a failed task copies a report for a coding agent, without logins", async () => {
@@ -1202,30 +1291,30 @@ test("a failed task copies a report for a coding agent, without logins", async (
 test("the detail of a tool lists its latest tasks, and one opens in the Tasks view", async () => {
   const more = [past(0, "uv", "succeeded", NOW - 5 * DAY), past(9, "uv", "cancelled", NOW - 4 * DAY), ...earlier];
   const app = await launch({ history: more }).app;
-  await app.press("text:0.9.8 → 0.13.13");
+  await app.press("text:uv");
   await app.waitUntil(() => app.shows("id:recent-0"));
   const texts = app.texts();
   const from = texts.indexOf("Latest tasks");
   // The newest three of uv's four.
   expect(texts.slice(from, from + 7)).toEqual([
     "Latest tasks",
-    when(NOW - DAY),
     "Update: Succeeded",
-    when(NOW - 3 * DAY),
+    when(NOW - DAY),
     "Update: Failed",
-    when(NOW - 4 * DAY),
+    when(NOW - 3 * DAY),
     "Update: Cancelled",
+    when(NOW - 4 * DAY),
   ]);
   expect(app.shows("id:recent-3")).toBe(false);
 
   await app.press("id:recent-1");
-  await app.waitUntil(() => app.shows("Update uv: Failed"));
+  await app.waitUntil(() => opened(app) === "Update uv: Failed");
   expect(app.texts()).toContain("All of the output: ~/.local/share/toolup/history/1.json");
 
   // A tool without tasks has no such list.
   const fresh = await launch().app;
-  await fresh.press("text:0.9.8 → 0.13.13");
-  await fresh.waitUntil(() => fresh.shows("id:uninstall-0"));
+  await fresh.press("text:uv");
+  expect(await offers(fresh, 0, "uninstall-0", true)).toBe(true);
   expect(fresh.shows("Latest tasks")).toBe(false);
 });
 
@@ -1234,35 +1323,38 @@ test("a skipped version and a pinned installation are not among the updates", as
   const app = await opening;
   await app.waitUntil(() => app.shows("Updates 3"));
   await app.press("text:ripgrep");
-  await app.waitUntil(() => app.shows("id:skip-0"));
-  expect(app.texts()).toContain("Skip 16.0.0");
-  expect(app.texts()).toContain("Pin at 15.1.0");
+  expect(await offers(app, 0, "skip-0", true)).toBe(true);
+  let menu = await menuTexts(app, 0);
+  expect(menu).toContain("Skip 16.0.0");
+  expect(menu).toContain("Pin at 15.1.0");
 
   // Skip the version Homebrew offers.
-  await app.press("id:skip-0");
+  await choose(app, 0, "skip-0");
   await app.waitUntil(() => app.shows("Updates 2"));
   expect(rows(app, "tools")).toContain("ripgrep 15.1.0 16.0.0 skipped Homebrew");
-  expect(standing(app.texts(), "15.1.0")).toBe("Homebrew, on PATH, skipping 16.0.0");
+  expect(standing(app, 0)).toBe("Homebrew, on PATH, skipping 16.0.0");
   expect(app.shows("id:update-0")).toBe(false);
-  expect(app.shows("id:uninstall-0")).toBe(true);
+  expect(await offers(app, 0, "uninstall-0", true)).toBe(true);
   // One rule at a time: the pin comes back when the skip is gone.
-  expect(app.shows("id:pin-0")).toBe(false);
-  expect(app.texts()).toContain("Stop skipping 16.0.0");
+  expect(await offers(app, 0, "pin-0")).toBe(false);
+  menu = await menuTexts(app, 0);
+  expect(menu).toContain("Stop skipping 16.0.0");
 
   // The rule is the core's to keep: another scan has it.
   await app.press("id:rescan");
-  await app.waitUntil(() => app.shows("Updates 2") && app.shows("id:unskip-0"));
+  await app.waitUntil(() => app.shows("Updates 2"));
+  expect(await offers(app, 0, "unskip-0", true)).toBe(true);
 
-  await app.press("id:unskip-0");
+  await choose(app, 0, "unskip-0");
   await app.waitUntil(() => app.shows("Updates 3"));
   expect(app.shows("id:update-0")).toBe(true);
 
   // Pin it at the version it has.
-  await app.press("id:pin-0");
+  await choose(app, 0, "pin-0");
   await app.waitUntil(() => app.shows("Updates 2"));
   expect(rows(app, "tools")).toContain("ripgrep 15.1.0 pinned Homebrew");
-  expect(standing(app.texts(), "15.1.0")).toBe("Homebrew, on PATH, pinned, 16.0.0 is out");
-  expect(app.shows("id:unpin-0")).toBe(true);
+  expect(standing(app, 0)).toBe("Homebrew, on PATH, pinned, 16.0.0 is out");
+  expect(await offers(app, 0, "unpin-0", true)).toBe(true);
   expect(ruled).toEqual([
     { tool: "ripgrep", instance: 0, rule: "skip" },
     { tool: "ripgrep", instance: 0, rule: "clear" },
@@ -1271,9 +1363,9 @@ test("a skipped version and a pinned installation are not among the updates", as
 
   // A version manager's Node.js is not Toolup's to update: no rule for it. Homebrew's is.
   await app.press("text:Node.js");
-  await app.waitUntil(() => app.shows("id:pin-1"));
-  expect(app.shows("id:pin-0")).toBe(false);
-  expect(app.shows("id:skip-1")).toBe(false);
+  expect(await offers(app, 1, "pin-1", true)).toBe(true);
+  expect(await offers(app, 0, "pin-0")).toBe(false);
+  expect(await offers(app, 1, "skip-1")).toBe(false);
 
   // "Update all" leaves the pinned ripgrep out.
   await app.press("Updates 2");
@@ -1286,12 +1378,12 @@ test("a skipped version and a pinned installation are not among the updates", as
 
   const chinese = await launch({ locale: "zh-CN" }).app;
   await chinese.press("text:ripgrep");
-  await chinese.waitUntil(() => chinese.shows("id:skip-0"));
-  expect(chinese.texts()).toContain("忽略 16.0.0");
-  await chinese.press("id:pin-0");
-  await chinese.waitUntil(() => chinese.shows("id:unpin-0"));
-  expect(standing(chinese.texts(), "15.1.0")).toBe("Homebrew，生效，已固定，新版本 16.0.0");
-  expect(chinese.texts()).toContain("取消固定");
+  expect(await offers(chinese, 0, "skip-0", true)).toBe(true);
+  expect(await menuTexts(chinese, 0)).toContain("忽略 16.0.0");
+  await choose(chinese, 0, "pin-0");
+  expect(await offers(chinese, 0, "unpin-0", true)).toBe(true);
+  expect(standing(chinese, 0)).toBe("Homebrew，生效，已固定，新版本 16.0.0");
+  expect(await menuTexts(chinese, 0)).toContain("取消固定");
 });
 
 test("an official binary says what Toolup downloads and where it goes, and asks before it changes PATH", async () => {
@@ -1330,7 +1422,7 @@ test("an official binary says what Toolup downloads and where it goes, and asks 
   expect(String(app.accessibility("id:confirm-path")!.checked)).toBe("false");
   expect(app.texts()).toContain("Toolup leaves the file as it is, and does not ask again. Add the directory to PATH yourself.");
   await app.press("Run");
-  await app.waitUntil(() => app.shows("Install jq: Succeeded"));
+  await app.waitUntil(() => opened(app) === "Install jq: Succeeded");
   expect(started).toEqual([{ action: "install", tool: "jq", path: false }]);
 
   // The next box starts from the plan again, and a yes goes to the core as a yes.
@@ -1385,8 +1477,9 @@ test("turns the mirrors on, leaves one registry out, and shows the mirror in a c
   await app.waitUntil(() => app.shows("Updates 3"));
   await app.press("Settings");
   await app.waitUntil(() => app.shows("id:mirrors-on"));
-  expect(app.texts()).toContain("Homebrew: https://mirrors.tuna.tsinghua.edu.cn/homebrew-bottles (TUNA)");
-  expect(app.texts()).toContain("cargo: https://rsproxy.cn/index (RsProxy)");
+  // In a window each registry is a row: its name, under it its mirror.
+  expect(app.texts()).toContain("https://mirrors.tuna.tsinghua.edu.cn/homebrew-bottles (TUNA)");
+  expect(app.texts()).toContain("https://rsproxy.cn/index (RsProxy)");
   expect(app.accessibility("id:mirrors-on")!.checked).toBe("false");
   // A registry has its mirror once the preset is on.
   expect(app.accessibility("id:mirror-cargo")!.disabled).toBe(true);
@@ -1408,7 +1501,7 @@ test("turns the mirrors on, leaves one registry out, and shows the mirror in a c
   const command = `$ HOMEBREW_API_DOMAIN=${BREW_MIRROR}/api HOMEBREW_BOTTLE_DOMAIN=${BREW_MIRROR} brew install fd`;
   expect(app.texts()).toContain(command);
   await app.press("Run");
-  await app.waitUntil(() => app.shows("Install fd: Succeeded"));
+  await app.waitUntil(() => opened(app) === "Install fd: Succeeded");
   expect(started).toEqual([{ action: "install", tool: "fd" }]);
 });
 
@@ -1568,26 +1661,27 @@ test("the Diagnostics view lists a tool installed more than once, and says which
   const { app: opening, started } = launch();
   const app = await opening;
   await app.press("Diagnostics 1");
-  expect(app.texts()).toContain("From the last scan. Select a row for the installations and what Toolup can do with each.");
+  // In a window the page has no description: the table says it all.
+  expect(app.texts()).not.toContain("From the last scan. Select a row for the installations and what Toolup can do with each.");
   expect(rows(app, "findings")).toEqual(["Installed more than once Node.js 2 installations, runs 26.15.0 (vp)"]);
 
   await app.press("text:Node.js");
   const texts = app.texts();
   expect(texts).toContain("Node.js is installed 2 times. The command node runs 26.15.0 from vp.");
   expect(texts).toContain("The other installations take disk space, and their sources still update them. Uninstall the ones you do not use.");
-  expect(standing(texts, "26.15.0")).toBe("vp, on PATH, read-only");
-  expect(standing(texts, "24.13.0")).toBe("Homebrew, not on PATH, up to date");
+  expect(standing(app, 0)).toBe("vp, on PATH, read-only");
+  expect(standing(app, 1)).toBe("Homebrew, not on PATH, up to date");
   // Neither is newer than the one the command runs.
   expect(texts.some((text) => text.includes("newer than the one on PATH"))).toBe(false);
 
   // The installation the user does not use goes from here, through its source.
-  await app.waitUntil(() => app.shows("id:uninstall-1"));
-  expect(app.shows("id:uninstall-0")).toBe(false);
-  await app.press("id:uninstall-1");
+  expect(await offers(app, 1, "uninstall-1", true)).toBe(true);
+  expect(await offers(app, 0, "uninstall-0")).toBe(false);
+  await choose(app, 1, "uninstall-1");
   expect(app.texts()).toContain("Uninstall Node.js?");
   expect(app.texts()).toContain("$ brew uninstall node@24");
   await app.press("Run");
-  await app.waitUntil(() => app.shows("Uninstall Node.js: Succeeded"));
+  await app.waitUntil(() => opened(app) === "Uninstall Node.js: Succeeded");
   expect(started).toEqual([{ action: "uninstall", tool: "node", instance: 1 }]);
 });
 
@@ -1609,14 +1703,16 @@ test("the Diagnostics view puts a command that runs an older version first", asy
   const texts = app.texts();
   expect(texts).toContain("The command rg runs 14.1.0 from cargo, the first on PATH. Homebrew has 15.1.0.");
   expect(texts).toContain("To run the newer one, update or uninstall the cargo installation, or put the newer one's directory earlier on PATH.");
-  expect(standing(texts, "14.1.0 → 16.0.0")).toBe("cargo, on PATH, other source");
-  expect(standing(texts, "15.1.0 → 16.0.0")).toBe("Homebrew, shadowed, newer than the one on PATH");
+  expect(standing(app, 0)).toBe("cargo, on PATH, other source");
+  expect(standing(app, 1)).toBe("Homebrew, shadowed, newer than the one on PATH");
 
   // The search narrows the findings by the tool's name.
+  await app.press("id:search");
   await app.type("text:Search by name", "node");
   expect(app.shows("text:2 installations, runs 26.15.0 (vp)")).toBe(true);
   expect(app.shows("text:runs 14.1.0 (cargo), has 15.1.0 (Homebrew)")).toBe(false);
-  expect(app.shows("id:finding")).toBe(false);
+  // ripgrep is gone from the list, so the first row left is selected: Node.js, and its finding.
+  expect(standing(app, 0)).toBe("vp, on PATH, read-only");
   await app.clear("text:node");
   await app.type("text:Search by name", "nothing-like-this");
   expect(app.texts()).toContain("No tools match.");
@@ -1648,7 +1744,6 @@ test("the Diagnostics view says so when the scan found nothing wrong", async () 
 test("the Diagnostics view shows Chinese to a user whose language is Chinese", async () => {
   const app = await launch({ locale: "zh-Hans-CN" }).app;
   await app.press("诊断 1");
-  expect(app.texts()).toContain("来自上一次扫描。选一行，查看各个安装实例和可以做的操作。");
   expect(rows(app, "findings")).toEqual(["重复安装 Node.js 2 个安装实例，生效 26.15.0（vp）"]);
   await app.press("text:Node.js");
   expect(app.texts()).toContain("Node.js 装了 2 份。命令 node 运行的是 vp 的 26.15.0。");
@@ -1847,9 +1942,8 @@ test("a start takes a newer catalog, and the app scans again with it", async () 
   expect(texts).toContain(`The catalog of ${when(minute(NEWER))}, from https://registry.npmjs.org.`);
   expect(texts).toContain("Files of this catalog that need a newer Toolup: ripgrep.toml. For these tools the app works with the data it was built with.");
   expect(texts).toContain(`Last check ${when(NOW)}: no newer catalog.`);
-  expect(texts).toContain(
-    "Toolup takes a catalog only when it is newer than the one it has, and compares the download with the hash the registry gives. It asks https://registry.npmjs.org, through the proxy above.",
-  );
+  // A window leaves the long explanation to a terminal.
+  expect(texts.some((text) => text.startsWith("Toolup takes a catalog only when"))).toBe(false);
   expect(app.accessibility("id:catalog-auto")!.checked).toBe("true");
 });
 
@@ -1885,7 +1979,8 @@ test("with the npm mirror on, the settings say which registry has the say", asyn
   await app.waitUntil(() => app.shows("id:catalog-check"));
   const why =
     "Toolup takes a catalog only when it is newer than the one it has, and compares the download with the hash the registry gives. It asks https://registry.npmjs.org which catalog is the newest and downloads it from https://registry.npmmirror.com first, through the proxy above. While https://registry.npmjs.org gives no answer, the answer of https://registry.npmmirror.com counts.";
-  expect(app.texts()).toContain(why);
+  // A window leaves the long explanation to a terminal.
+  expect(app.texts()).not.toContain(why);
 
   // Both registries gave nothing: the mirror is on already, so the page does not point at it.
   const failure = "https://registry.npmjs.org/toolup-catalog/latest: http status: 503; https://registry.npmmirror.com/toolup-catalog/latest: http status: 503";
@@ -1948,14 +2043,20 @@ test("the settings switch the language and the appearance, which follow the syst
   await app.waitUntil(() => app.shows("Updates 3"));
   await app.press("Settings");
   await app.waitUntil(() => app.shows("id:display"));
-  const checked = (radio: string) => String(app.accessibility(`id:${radio}`)?.checked) === "true";
-  expect(checked("language-system") && checked("appearance-system")).toBe(true);
+  // Each choice is a button naming the one now, which opens a menu of them.
+  const now = (choice: string) => app.accessibility(`id:${choice}`)!.name;
+  const pick = async (choice: string, value: string) => {
+    await app.press(`id:${choice}`);
+    await app.press(`id:${choice}-${value}`);
+  };
+  expect([now("language"), now("appearance")]).toEqual(["Language: Follow the system", "Appearance: Follow the system"]);
   // Each language by its own name.
-  const texts = app.texts();
-  const from = texts.indexOf("Language");
-  expect(texts.slice(from, from + 4)).toEqual(["Language", "Follow the system", "English", "中文"]);
-  // "English" reads the same in either language.
-  const ink = () => app.spanStyle("id:display >> text:English").color;
+  await app.press("id:language");
+  expect(["language-system", "language-en", "language-zh"].map((id) => app.accessibility(`id:${id}`)!.name)).toEqual(["Follow the system", "English", "中文"]);
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("id:language-en"));
+  // The page's ink follows the appearance: the row's name, in either language.
+  const ink = () => app.spanStyle(app.shows("id:display >> text:Language") ? "id:display >> text:Language >> nth=1" : "id:display >> text:语言 >> nth=1").color;
   const light = ink();
   await app.setColorScheme("dark");
   await app.waitUntil(() => ink() !== light);
@@ -1963,26 +2064,25 @@ test("the settings switch the language and the appearance, which follow the syst
   await app.setColorScheme("light");
   await app.waitUntil(() => ink() === light);
 
-  await app.press("id:language-zh");
+  await pick("language", "zh");
   await app.waitUntil(() => app.shows("语言和外观"));
-  expect(app.texts()).toContain("跟随系统时，系统的语言或外观一改，Toolup 跟着改。桌面版和终端版共用这项设置。");
   expect(app.shows("可更新 3")).toBe(true);
-  expect(checked("language-zh")).toBe(true);
+  expect(now("language")).toBe("语言: 中文");
   // The appearance picked stays whatever the system's does.
-  await app.press("id:appearance-dark");
+  await pick("appearance", "dark");
   await app.waitUntil(() => ink() === dark);
   await app.setColorScheme("light");
   await app.wait(50);
   expect(ink()).toBe(dark);
-  await app.press("id:appearance-light");
+  await pick("appearance", "light");
   await app.waitUntil(() => ink() === light);
   await app.setColorScheme("dark");
   await app.wait(50);
   expect(ink()).toBe(light);
 
-  await app.press("id:language-system");
+  await pick("language", "system");
   await app.waitUntil(() => app.shows("Language and appearance"));
-  await app.press("id:appearance-system");
+  await pick("appearance", "system");
   await app.waitUntil(() => ink() === dark);
   expect(displayed).toEqual(["zh system", "zh dark", "zh light", "system light", "system system"]);
 });
@@ -1992,10 +2092,11 @@ test("the app starts in the language and the appearance the settings keep", asyn
   await app.waitUntil(() => app.shows("可更新 3"));
   await app.press("设置");
   await app.waitUntil(() => app.shows("id:display"));
-  expect(String(app.accessibility("id:appearance-dark")?.checked)).toBe("true");
-  const dark = app.spanStyle("id:display >> text:English").color;
+  expect(app.accessibility("id:appearance")!.name).toBe("外观: 深色");
+  const dark = app.spanStyle("id:display >> text:语言 >> nth=1").color;
+  await app.press("id:appearance");
   await app.press("id:appearance-system");
-  await app.waitUntil(() => app.spanStyle("id:display >> text:English").color !== dark);
+  await app.waitUntil(() => app.spanStyle("id:display >> text:语言 >> nth=1").color !== dark);
 });
 
 test("the catalog's part of the settings in Chinese", async () => {
@@ -2009,7 +2110,6 @@ test("the catalog's part of the settings in Chinese", async () => {
   expect(texts).toContain("启动时和每天检查一次新目录");
   expect(texts).toContain("立即检查");
   expect(texts).toContain(`上次检查 ${when(NOW)}：没有更新的目录。`);
-  expect(texts).toContain("Toolup 只接受比当前更新的目录，并把下载的文件和源给出的哈希比对。检查的地址是 https://registry.npmjs.org，经过上面的代理。");
 });
 
 test("a tool's page links to its file in the catalog's source", async () => {
@@ -2047,7 +2147,7 @@ test("a tool you install by hand is not offered to install, and says Toolup upda
   await app.press("text:A package manager.");
   await app.waitUntil(() => app.shows("Its installer asks for an administrator password."));
   expect(app.texts()).toContain("You install this tool yourself. Toolup checks for its updates and runs them.");
-  expect(app.shows("Toolup's install method here: Official script")).toBe(false);
+  expect(app.texts()).not.toContain("Method");
   expect(app.shows("id:install")).toBe(false);
 });
 
@@ -2097,15 +2197,115 @@ test("a method the catalog took back is not offered, and says why", async () => 
 
   // ripgrep is installed the catalog's way: the method updates it no more, and it can still go.
   await app.press("text:ripgrep");
-  await app.waitUntil(() => app.shows("id:uninstall-0"));
+  expect(await offers(app, 0, "uninstall-0", true)).toBe(true);
   expect(app.shows("id:update-0")).toBe(false);
   expect(app.texts()).toContain("The catalog took this install method back. Toolup installs and updates nothing with it.");
   expect(app.texts()).toContain("Homebrew removed the formula.");
-  expect(app.shows("Toolup's install method here: Homebrew")).toBe(false);
+  expect(app.texts()).not.toContain("Method");
 
   await app.press("Not installed 2");
   expect(rows(app, "available")).toContain("fd Withdrawn A fast alternative to find.");
   await app.press("text:fd");
   await app.waitUntil(() => app.shows("Homebrew removed the formula."));
   expect(app.shows("id:install")).toBe(false);
+});
+
+test("the sidebar and the tool's details keep the widths the user drags them to", async () => {
+  const app = await launch().app;
+  await app.waitUntil(() => app.shows("Updates 3"));
+  const edge = (index: number) => `label:Width of the columns >> nth=${index}`;
+  const width = () => app.layout("id:tools")!.width;
+  const at = width();
+  // The sidebar's edge: the middle takes the width.
+  await app.drag(edge(0), { x: -40 });
+  expect(width()).toBe(at + 40);
+  // The details' edge, then back: the middle gives the width and takes it again.
+  await app.drag(edge(1), { x: -40 });
+  expect(width()).toBe(at);
+  await app.drag(edge(1), { x: 40 });
+  expect(width()).toBe(at + 40);
+  expect(app.storage()).toEqual({ "group-by": "none", "sidebar-width": "232", "details-width": "480" });
+  // The middle column keeps its least width: a drag past it stops there.
+  await app.drag(edge(1), { x: -300 });
+  expect(app.layout("id:tools")!.width).toBe(480 - 2 * 12 - 1 - 16);
+});
+
+test("the tools group by update status or by source, and the window keeps the choice", async () => {
+  const app = await launch().app;
+  await app.waitUntil(() => app.shows("Updates 3"));
+  expect(app.shows("id:groups")).toBe(false);
+
+  await app.press("id:group-by");
+  await app.press("id:group-status");
+  await app.waitUntil(() => app.shows("id:groups"));
+  expect(app.shows("text:Has an update")).toBe(true);
+  expect(app.shows("text:Up to date")).toBe(true);
+  expect(rows(app, "tools-0").map((row) => row.split(" ")[0])).toEqual(["pnpm", "ripgrep", "uv"]);
+  expect(rows(app, "tools-1").map((row) => row.split(" ")[0])).toEqual(["Node.js"]);
+  // The first row of the first group is selected; a row of another group takes the selection.
+  expect(app.accessibility("id:tools-0")!.children![0].selected).toBe(true);
+  await app.press("id:tools-1 >> text:Node.js");
+  expect(app.accessibility("id:tools-1")!.children![0].selected).toBe(true);
+  expect(app.accessibility("id:tools-0")!.children![0].selected).toBe(false);
+  expect(app.storage()["group-by"]).toBe("status");
+
+  await app.press("id:group-by");
+  await app.press("id:group-source");
+  await app.waitUntil(() => app.shows("text:Official script") && rows(app, "tools-0").length === 2);
+  // Each source by name, after the installation PATH resolves to.
+  expect(["Homebrew", "Official script", "vp"].map((title) => app.shows(`text:${title}`))).toEqual([true, true, true]);
+  expect(rows(app, "tools-0").map((row) => row.split(" ")[0])).toEqual(["ripgrep", "uv"]);
+  expect(app.storage()["group-by"]).toBe("source");
+
+  await app.press("id:group-by");
+  await app.press("id:group-none");
+  await app.waitUntil(() => !app.shows("id:groups"));
+  expect(rows(app, "tools")).toHaveLength(4);
+});
+
+test("at first Installed groups its tools by source, under the figures of the scan", async () => {
+  const app = await launch({ storage: {} }).app;
+  await app.waitUntil(() => app.shows("Updates 3"));
+  await app.waitUntil(() => app.shows("id:groups"));
+  expect(["Homebrew", "Official script", "vp"].map((title) => app.shows(`text:${title}`))).toEqual([true, true, true]);
+  expect(rows(app, "tools-0").map((row) => row.split(" ")[0])).toEqual(["ripgrep", "uv"]);
+  expect(app.accessibility("id:stat-tools")!.name).toBe("Tools 4");
+  expect(app.accessibility("id:stat-installations")!.name).toBe("Installations 5");
+  expect(app.accessibility("id:stat-updates")!.name).toBe("Updates 3");
+  // Other source is one table at first, grouped apart from Installed.
+  await app.press("id:view-other_source");
+  await app.waitUntil(() => !app.shows("id:groups"));
+  expect(rows(app, "tools")).toHaveLength(1);
+  // Updates has no description under its title.
+  await app.press("id:view-updates");
+  expect(app.texts()).not.toContain("Each update runs through the source the installation came from.");
+});
+
+test("in a window too narrow for the widths the user chose, the details give way, then the sidebar", () => {
+  // Room for all: the chosen widths.
+  expect(fitColumns(1400, 300, 480, true)).toEqual({ side: 300, details: 480 });
+  // 100 points short: the details give them.
+  expect(fitColumns(1161, 300, 480, true)).toEqual({ side: 300, details: 380 });
+  // Short by more than the details have above their least (300): the sidebar gives the rest.
+  expect(fitColumns(1000, 400, 720, true)).toEqual({ side: 219, details: 300 });
+  // Without the details, only the sidebar gives way, never below its least (200).
+  expect(fitColumns(600, 400, 720, false)).toEqual({ side: 200, details: 720 });
+  // No size known: as chosen.
+  expect(fitColumns(undefined, 400, 720, true)).toEqual({ side: 400, details: 720 });
+});
+
+test("every page's first card starts at the same place under the title", async () => {
+  const app = await launch({ storage: {} }).app;
+  await app.waitUntil(() => app.shows("Updates 3"));
+  // 48 points of title bar, then 8: the cards' top edge. A table sits past the card's border, half a
+  // point in, which the layout reports rounded to a whole point.
+  const top = (selector: string, inset = 0) => app.layout(selector)!.y - inset;
+  expect(top("id:stat-tools")).toBe(56);
+  const pages = { updates: "id:tools", other_source: "id:tools", diagnostics: "id:findings", available: "id:available", outside: "id:others", tasks: "id:tasks" } as const;
+  for (const [page, table] of Object.entries(pages)) {
+    await app.press(`id:view-${page}`);
+    expect([page, top(table, 1)]).toEqual([page, 56]);
+  }
+  await app.press("id:view-settings");
+  expect(top("id:display")).toBe(56);
 });
