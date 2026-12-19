@@ -1,0 +1,47 @@
+{
+  "fill" : {
+    "solid" : "srgb:0.03922,0.03922,0.03922,1.00000"
+  },
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "fill" : {
+            "linear-gradient" : [
+              "srgb:1.00000,1.00000,1.00000,1.00000",
+              "srgb:0.60000,0.60000,0.62000,1.00000"
+            ]
+          },
+          "glass" : true,
+          "image-name" : "prompt.svg",
+          "name" : "prompt"
+        },
+        {
+          "fill" : {
+            "linear-gradient" : [
+              "srgb:1.00000,1.00000,1.00000,1.00000",
+              "srgb:0.60000,0.60000,0.62000,1.00000"
+            ]
+          },
+          "glass" : true,
+          "image-name" : "cursor.svg",
+          "name" : "cursor"
+        }
+      ],
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.5
+      },
+      "specular" : true,
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.3
+      }
+    }
+  ],
+  "supported-platforms" : {
+    "squares" : [
+      "macOS"
+    ]
+  }
+}

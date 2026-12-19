@@ -176,6 +176,18 @@ skeletons in their own shapes.
 [Lucide](https://lucide.dev/icons/), as shadcn uses them, with a black stroke the app tints with a theme color.
 Muted icons use `muted-foreground`. See `app/src/icons/README.md` for the file-to-icon table and license.
 
+## App icon
+
+A shell prompt turned up, `^`, and its cursor, `_`, as frosted glass on a flat black tile (#0A0A0A), with no
+gradient behind them. Two files hold it:
+
+- `app/icon.icon`: the Icon Composer document macOS 26 and later show. One solid fill and one group of two glass
+  layers (`Assets/prompt.svg`, `Assets/cursor.svg`), white to grey (#FFFFFF to #99999E), translucency 0.3, neutral
+  shadow, specular on. The glyph spans 0.17 to 0.82 of the canvas across and sits a little below the middle. The
+  system draws its dark, clear and tinted looks.
+- `app/icon.svg` and `app/icon.png`: the same icon drawn by hand for every other system and for the Dock of
+  `nsh run`, on an 824 tile at 100 in a 1024 canvas.
+
 ## NSH notes
 
 Things about NSH 0.10.1 that shaped the code:

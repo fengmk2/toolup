@@ -257,6 +257,13 @@ The app's icon is `app/icon.svg`, a tile on the grid of macOS app icons. After e
 redraw `app/icon.png`, 1024 by 1024, which `nsh.json` names and every package takes its icon from. The script draws
 with headless Chrome.
 
+On macOS 26 and later the app shows `app/icon.icon` instead, an Icon Composer document (open it in Icon Composer,
+which comes with Xcode): a black fill and the prompt and cursor as two glass layers, whose dark, clear and tinted
+looks the system draws. NSH packages only the PNG, so after `nsh package . --target macos -o <out>` run
+`scripts/macos-icon.sh <out>`: it compiles the document into the bundle's `Assets.car` with Xcode 26's `actool`,
+names it in `Info.plist`, signs the bundle again as NSH did, and writes the update archive again. Keep the two
+icons alike when changing either.
+
 ### CI
 
 - [ci.yml](.github/workflows/ci.yml) runs on pushes to `main` and on pull requests that change the core, the

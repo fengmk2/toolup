@@ -136,6 +136,16 @@ jobs:
         timeout-minutes: 90
         run: nsh package . --target ${{ matrix.target }} ${{ matrix.arch && format('--arch {0}', matrix.arch) || '' }} -o out -v
 
+      # NSH packages app/icon.png alone. macOS 26 and later show app/icon.icon, which the script
+      # compiles into the bundle with the actool of Xcode 26 or later, the newest on the runner.
+      # It signs the bundle again and writes its update archive again.
+      - name: The macOS 26 icon
+        if: runner.os == 'macOS'
+        run: |
+          xcode=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$xcode" ]; then export DEVELOPER_DIR="$xcode/Contents/Developer"; fi
+          ../scripts/macos-icon.sh out
+
       - name: What the package holds
         run: |
           find out -maxdepth 3 | sort | head -50
@@ -148,7 +158,9 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = macOS ]; then
             test -s out/Toolup.app/Contents/Resources/AppIcon.icns
-            echo "Info.plist names $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' out/Toolup.app/Contents/Info.plist)"
+            test -s out/Toolup.app/Contents/Resources/Assets.car
+            echo "Info.plist names $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' out/Toolup.app/Contents/Info.plist)" \
+              "and $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' out/Toolup.app/Contents/Info.plist)"
           else
             desktop=$(find out/Toolup -name '*.desktop' | head -n 1)
             icon=$(sed -n 's/^Icon=//p' "$desktop")
@@ -161,14 +173,14 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          # The icon Windows shows for the executable: Toolup's is yellow below the prompt, where
-          # the generic one is not.
+          # The icon Windows shows for the executable: Toolup's is black below the prompt, where
+          # the generic one is light.
           Add-Type -AssemblyName System.Drawing
           $exe = (Get-ChildItem out\*\*.exe | Select-Object -First 1).FullName
           $bitmap = [System.Drawing.Icon]::ExtractAssociatedIcon($exe).ToBitmap()
           $pixel = $bitmap.GetPixel([int]($bitmap.Width / 2), [int]($bitmap.Height * 0.8))
           "$exe shows a $($bitmap.Width) by $($bitmap.Height) icon, $pixel below the prompt"
-          if (-not ($pixel.R -gt 200 -and $pixel.G -gt 150 -and $pixel.B -lt 120)) { throw "$exe does not show Toolup's icon" }
+          if (-not ($pixel.A -gt 200 -and $pixel.R -lt 50 -and $pixel.G -lt 50 -and $pixel.B -lt 50)) { throw "$exe does not show Toolup's icon" }
 
       # The names `nsh update-manifest` asks for: <name>-<version>-<system>-<arch>.<extension>.
       - name: Name the files for a release
