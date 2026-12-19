@@ -178,7 +178,7 @@ jobs:
       - name: Install NSH
         env:
           # The NSH of package.yml, which packaged the apps that read the manifest.
-          NSH_VERSION: v0.9.0
+          NSH_VERSION: v0.10.1
         run: |
           curl -fsSL https://nsh.dev/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"

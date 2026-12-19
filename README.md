@@ -164,16 +164,16 @@ updates both: the desktop app from Scoop does not update itself.
 
 ## Build from source
 
-To build and run Toolup yourself, you need [Rust](https://rustup.rs) and NSH 0.9.0:
+To build and run Toolup yourself, you need [Rust](https://rustup.rs) and NSH 0.10.1:
 
 ```bash
-curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.9.0 sh
+curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.10.1 sh
 ```
 
 On Windows, in PowerShell:
 
 ```powershell
-$env:NSH_VERSION = "v0.9.0"; irm https://nsh.dev/install.ps1 | iex
+$env:NSH_VERSION = "v0.10.1"; irm https://nsh.dev/install.ps1 | iex
 ```
 
 Then, from a clone of this repository:
