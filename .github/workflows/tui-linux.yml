@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  NSH_VERSION: v0.9.0
+  NSH_VERSION: v0.10.1
   # Oldest to newest C library, then one without glibc.
   IMAGES: >-
     centos:7 amazonlinux:2 almalinux:8 debian:11 ubuntu:20.04 almalinux:9 amazonlinux:2023

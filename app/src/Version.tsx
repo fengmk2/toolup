@@ -1,6 +1,7 @@
 // A version as the pages write it: figures of equal width, and beside it the version an update
-// leads to, the part that changes on the accent.
-import { Text } from "nsh";
+// leads to, the part that changes on the update's yellow.
+import { Text, View } from "nsh";
+import { terminal } from "./ui/utils";
 import { t } from "nsh/i18n";
 import { updatable } from "./core";
 import type { Instance } from "./core";
@@ -38,18 +39,42 @@ export function versionText(instance: Instance): string {
 }
 
 /**
- * A version and, when `to` is set, the version an update leads to: `15.1.0 → 16.0.0`, one text.
- * `marked`: Toolup can run the update, and the part that changes stands on the accent.
+ * A version and, when `to` is set, the version an update leads to: `15.1.0 → 16.0.0`.
+ * `marked`: Toolup can run the update, and in a window the part that changes stands on the update's
+ * own yellow, apart from the theme, in a box with small round corners. A terminal draws it as one text.
+ * `quiet`: in the grey of secondary text, as at the end of a card; the changed part keeps its mark.
  */
-export function Lane(props: { from: string; to: string | null; marked: boolean; size?: number; weight?: "400" | "600" }) {
+export function Lane(props: { from: string; to: string | null; marked: boolean; size?: number; weight?: "400" | "600"; quiet?: boolean }) {
   const parts = () => changed(props.from, props.to ?? "");
+  const look = () => (props.quiet ? "text-muted-foreground" : "text-foreground");
+  const style = () => ({ ...figures, fontSize: props.size, fontWeight: props.weight, numberOfLines: 1 });
+  if (terminal) {
+    return (
+      <Text class="text-foreground" style={style()}>
+        {props.from}
+        {props.to ? <Text class="text-muted-foreground">{" → "}</Text> : null}
+        {props.to ? parts()[0] : ""}
+        {props.to ? <Text class={props.marked ? "bg-update text-update-foreground" : "text-foreground"}>{parts()[1]}</Text> : null}
+        {props.to ? parts()[2] : ""}
+      </Text>
+    );
+  }
+  // Read as one: `15.1.0 → 16.0.0`, though the changed part is a box of its own.
   return (
-    <Text class="text-foreground" style={{ ...figures, fontSize: props.size, fontWeight: props.weight, numberOfLines: 1 }}>
-      {props.from}
-      {props.to ? <Text class="text-muted-foreground">{" → "}</Text> : null}
-      {props.to ? parts()[0] : ""}
-      {props.to ? <Text class={props.marked ? "bg-primary text-primary-foreground" : "text-foreground"}>{parts()[1]}</Text> : null}
-      {props.to ? parts()[2] : ""}
-    </Text>
+    <View class="flex-row items-center" accessible accessibilityLabel={props.to ? `${props.from} → ${props.to}` : props.from}>
+      <Text class={look()} style={style()}>
+        {props.from}
+        {props.to ? <Text class="text-muted-foreground">{" → "}</Text> : null}
+        {props.to ? parts()[0] : ""}
+      </Text>
+      {props.to && props.marked ? (
+        <View class="rounded-sm bg-update px-0.5">
+          <Text class="text-update-foreground" style={style()}>{parts()[1]}</Text>
+        </View>
+      ) : props.to ? (
+        <Text class={look()} style={style()}>{parts()[1]}</Text>
+      ) : null}
+      {props.to && parts()[2] ? <Text class={look()} style={style()}>{parts()[2]}</Text> : null}
+    </View>
   );
 }

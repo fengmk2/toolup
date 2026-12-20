@@ -336,6 +336,13 @@ The app's icon came after 0.1.0, which shows the system's generic icon. All thre
 tile with a transparent margin on the grid of macOS app icons. On macOS 27, Finder draws a bundle with that icon at the
 size of the system's own apps, with no gray tile, and the Dock of `nsh run` matches them. macOS 26 is not checked.
 
+On macOS 26 and later the package shows `app/icon.icon` instead, compiled into `Assets.car` by
+`scripts/macos-icon.sh` after `nsh package`, which signs the bundle again and writes its update archive again. On
+macOS 27.4 with Xcode 27.3, an arm64 package signed ad hoc came out with the icon of the document in the light
+and dark looks, as `NSWorkspace` draws it; the bundle and the unpacked update archive pass
+`codesign --verify --deep --strict`. Nobody has updated an installed app from such an archive, the clear and tinted
+looks were seen only in Icon Composer's renders, and the Package workflow has not run the script yet.
+
 ## Not built yet
 
 The setting of the design that picks the sources to scan, archives other than `.tar.gz` and `.zip` for official

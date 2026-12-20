@@ -2,19 +2,30 @@
 // registries, the catalog the app works with, and where the bin directory of official binaries
 // stands with PATH. A change is kept at once, in the file the view names at its end.
 import { cleanup, platform, Scroll, signal, Text, View } from "nsh";
-import { Button, Checkbox, Input, Radio, RadioGroup } from "nsh/base";
 import { t } from "nsh/i18n";
 import { configure, display, lookForCatalog, onLook, preferences, setPath } from "./core";
 import type { Appearance, CatalogStatus, Language, Mirror, Mirrors, Preferences } from "./core";
-import { dot, mark } from "./Check";
 import { appVersion, updateCommand, updatesItself } from "./selfUpdate";
 import type { SelfUpdate } from "./selfUpdate";
 import { Notes, UpdateSteps } from "./AppUpdate";
-import { buttonClass, inputClass, mono, short, when } from "./text";
+import { mono, short, when } from "./text";
+import { Button } from "./ui/button";
+import { Checkbox } from "./ui/checkbox";
+import { Input } from "./ui/input";
+import { RadioGroup, RadioGroupItem } from "./ui/radio-group";
+import { CARD_INSET, SectionTitle } from "./ui/section-title";
+import type { JSX } from "nsh/jsx-runtime";
+import { buttonVariants } from "./ui/button";
+import { DropdownMenu, DropdownMenuItem } from "./ui/dropdown-menu";
+import { Icon } from "./ui/icon";
+import { HAIRLINE } from "./ui/separator";
+import { Switch } from "./ui/switch";
+import chevronDown from "./ui/chevron-down.svg";
+
+// The line under a row's name in a window: small and grey.
+const ROW_NOTE = "text-xs leading-[16px] text-muted-foreground";
 
 const terminal = platform.idiom === "terminal";
-// A part of the settings under the one before it: a hairline apart in a window.
-const part = terminal ? {} : { borderTopWidth: 1, paddingTop: 16 };
 
 /** One option of a choice, and its name as the app shows it now. */
 type Option<T extends string> = { value: T; name: () => string };
@@ -128,26 +139,34 @@ export function Settings(props: { home: string; update: SelfUpdate; onChanged: (
   };
 
   const heading = (text: string) => (
-    <Text class="text-foreground" style={{ fontSize: 15, fontWeight: "600" }}>{text}</Text>
+    <Text class="text-base text-foreground">{text}</Text>
   );
-  const muted = (text: string) => <Text class="text-muted-foreground">{text}</Text>;
+  // A part of the settings: in a window its title above a card that holds it, as the other pages'
+  // cards; in a terminal its heading, a line under the part before it.
+  const section = (title: string, content: JSX.Element, testID?: string) =>
+    terminal ? (
+      <View style={{ gap: 0 }} testID={testID}>
+        {heading(title)}
+        {content}
+      </View>
+    ) : (
+      <View style={{ gap: 8 }} testID={testID}>
+        <SectionTitle>{title}</SectionTitle>
+        <View class="bg-card rounded-[14px] border-[0.5px] border-border p-4" style={{ gap: 8 }}>
+          {content}
+        </View>
+      </View>
+    );
+  const muted = (text: string) => <Text class="text-sm text-muted-foreground">{text}</Text>;
   // A row of radios after its label: `id` names the group, and `id-<value>` each radio.
   const choice = <T extends string>(label: string, id: string, options: Option<T>[], now: T, pick: (value: T) => void) => (
     <View style={{ flexDirection: "row", alignItems: "center", gap: terminal ? 1 : 16 }}>
-      <Text class="text-foreground" style={{ minWidth: 96 }}>{label}</Text>
-      <RadioGroup axis="horizontal" accessibilityLabel={label} class="flex-row" style={{ gap: terminal ? 2 : 20 }} testID={id}>
+      <Text class="text-sm text-foreground" style={{ minWidth: 96 }}>{label}</Text>
+      <RadioGroup axis="horizontal" accessibilityLabel={label} class={terminal ? "gap-2" : "gap-5"} testID={id}>
         {options.map((option) => (
-          <Radio
-            checked={now === option.value}
-            onChange={() => pick(option.value)}
-            class="flex-row items-center"
-            style={{ gap: terminal ? 0 : 8 }}
-            testID={`${id}-${option.value}`}
-          >
-            {/* A terminal draws its own mark. */}
-            {terminal ? null : dot(now === option.value)}
-            <Text class="text-foreground">{option.name()}</Text>
-          </Radio>
+          <RadioGroupItem checked={now === option.value} onChange={() => pick(option.value)} testID={`${id}-${option.value}`}>
+            {option.name()}
+          </RadioGroupItem>
         ))}
       </RadioGroup>
     </View>
@@ -158,12 +177,8 @@ export function Settings(props: { home: string; update: SelfUpdate; onChanged: (
       disabled={!mirrors.on}
       onChange={(event) => setMirrors({ [entry.source]: event.checked })}
       testID={`mirror-${entry.source}`}
-      style={{ flexDirection: "row", gap: 8 }}
-      indicator={mark(mirrors[entry.source], mirrors.on)}
     >
-      <Text class={mirrors.on ? "text-foreground" : "text-muted-foreground"}>
-        {t("settings.mirror", { source: t(`source.${entry.source}`), url: entry.url, by: entry.by })}
-      </Text>
+      {t("settings.mirror", { source: t(`source.${entry.source}`), url: entry.url, by: entry.by })}
     </Checkbox>
   );
   // A catalog is known by the minute it was published. A build from a source without its history knows none.
@@ -193,37 +208,266 @@ export function Settings(props: { home: string; update: SelfUpdate; onChanged: (
     return t("settings.path_off", { dir });
   };
 
+
+  // ---- In a window: each part is a title above a card of rows. A row has its name, under it one
+  // short line of how it stands, and its control at the end; a hairline between rows. The long
+  // explanations are a terminal's: a window says what is set and what can be done.
+  const row = (title: string, description: JSX.Element | string | null, control: JSX.Element | null, testID?: string) => (
+    <View class="flex-row items-center" style={{ gap: 16, paddingVertical: 12 }} testID={testID}>
+      <View style={{ flex: 1, gap: 2 }}>
+        <Text class="text-[13px] leading-[18px] text-foreground" style={{ userSelect: "text" }}>{title}</Text>
+        {typeof description === "string" ? <Text class={ROW_NOTE} style={{ userSelect: "text" }}>{description}</Text> : description}
+      </View>
+      {control}
+    </View>
+  );
+  const rule = () => <View class="bg-border" style={{ height: HAIRLINE }} />;
+  // Rows on one card, a hairline between each two; `null`s left out.
+  const card = (rows: (JSX.Element | null | false)[]) => {
+    const shown = rows.filter((one): one is JSX.Element => Boolean(one));
+    return (
+      <View class="bg-card rounded-[14px] border-[0.5px] border-border" style={{ paddingHorizontal: 16, paddingVertical: 4 }}>
+        {shown.flatMap((one, index) => (index === 0 ? [one] : [rule(), one]))}
+      </View>
+    );
+  };
+  const part = (title: string, cards: JSX.Element[], testID?: string) => (
+    <View style={{ gap: 8 }} testID={testID}>
+      <SectionTitle>{title}</SectionTitle>
+      <View style={{ gap: 12 }}>{cards}</View>
+    </View>
+  );
+  const problem = (text: string | null) => (text ? <Text class={`${ROW_NOTE} text-destructive`} style={{ userSelect: "text" }}>{text}</Text> : null);
+  // A choice of a few: a button that names the one now, and a menu of them.
+  const select = <T extends string>(label: string, id: string, options: Option<T>[], now: T, pick: (value: T) => void) => (
+    <DropdownMenu
+      trigger={
+        <View
+          class={`${buttonVariants({ variant: "outline", size: "sm" }).box} flex-row items-center gap-1.5`}
+          accessible
+          accessibilityLabel={`${label}: ${options.find((option) => option.value === now)?.name() ?? ""}`}
+          testID={id}
+        >
+          <Text class="text-[13px] text-foreground">{options.find((option) => option.value === now)?.name() ?? ""}</Text>
+          <Icon src={chevronDown} size={14} color="muted-foreground" />
+        </View>
+      }
+    >
+      {options.map((option) => (
+        <DropdownMenuItem checked={now === option.value} onSelect={() => pick(option.value)} testID={`${id}-${option.value}`}>
+          {option.name()}
+        </DropdownMenuItem>
+      ))}
+    </DropdownMenu>
+  );
+  const proxyStatus = (now: Preferences) =>
+    now.settings.proxy !== ""
+      ? t("settings.proxy_set")
+      : now.inherited_proxy
+        ? t("settings.proxy_inherited", { proxy: now.inherited_proxy })
+        : t("settings.proxy_none");
+  // How the last look for a catalog went, and what is wrong with it, under the catalog's row.
+  const catalogNotes = (now: Preferences) => (
+    <>
+      {lastLook(now.catalog.checked) !== null ? <Text class={ROW_NOTE}>{lastLook(now.catalog.checked)!}</Text> : null}
+      {lastLook(now.catalog.checked) === null
+        ? problem(t("settings.catalog_failed", { at: when(now.catalog.checked.at!), error: now.catalog.checked.error! }))
+        : null}
+      {!looking() && mirrorWouldHelp(now) ? <Text class={ROW_NOTE}>{t("settings.catalog_mirror_hint")}</Text> : null}
+      {now.catalog.info.unread.length > 0 ? <Text class={ROW_NOTE}>{t("settings.catalog_unread", { files: now.catalog.info.unread.join(", ") })}</Text> : null}
+      {problem(catalogFailure())}
+    </>
+  );
+  const pathButton = (now: Preferences) =>
+    now.path.on_path && !now.path.ours ? null : !now.path.added ? (
+      now.path.account || (now.path.file && now.path.line) ? (
+        <Button variant="outline" size="sm" onPress={() => void path(true)} testID="path-add">
+          {t(now.path.account ? "settings.path_add_account" : "settings.path_add")}
+        </Button>
+      ) : null
+    ) : now.path.ours ? (
+      <Button variant="outline" size="sm" onPress={() => void path(false)} testID="path-remove">
+        {t(now.path.account ? "settings.path_remove_account" : "settings.path_remove")}
+      </Button>
+    ) : null;
+  // What else PATH's row says: where the line goes, or why there is no button.
+  const pathNotes = (now: Preferences) => {
+    if (now.path.on_path && !now.path.ours) return null;
+    if (now.path.account) return <Text class={ROW_NOTE}>{t(now.path.added && !now.path.ours ? "settings.path_yours_account" : "settings.path_account")}</Text>;
+    if (!now.path.file || !now.path.line) return <Text class={ROW_NOTE}>{t("settings.path_unknown")}</Text>;
+    return (
+      <>
+        <Text class={ROW_NOTE}>{t("settings.path_line", { file: short(now.path.file, props.home) })}</Text>
+        <Text class="text-xs text-muted-foreground" style={{ ...mono, userSelect: "text" }}>{now.path.line}</Text>
+        {now.path.added && !now.path.ours ? <Text class={ROW_NOTE}>{t("settings.path_yours")}</Text> : null}
+      </>
+    );
+  };
+
+  const windowPage = (now: Preferences) => (
+    // A column in the middle of the page, as wide as the page up to 720 points.
+    <View style={{ gap: 20, width: "100%", maxWidth: 720, alignSelf: "center" }}>
+      {part(
+        t("settings.display"),
+        [
+          card([
+            row(t("settings.language"), null, select(t("settings.language"), "language", LANGUAGES, now.settings.language, (language) => void setDisplay({ language }))),
+            row(t("settings.appearance"), problem(displayFailure()), select(t("settings.appearance"), "appearance", APPEARANCES, now.settings.appearance, (appearance) => void setDisplay({ appearance }))),
+          ]),
+        ],
+        "display",
+      )}
+      {part(t("settings.proxy"), [
+        card([
+          row(
+            t("settings.proxy_address"),
+            <>
+              <Text class={ROW_NOTE} style={{ userSelect: "text" }}>{proxyStatus(now)}</Text>
+              {problem(failure())}
+            </>,
+            <View class="flex-row items-center gap-2">
+              <Input
+                value={proxy()}
+                onChange={(event) => proxy.set(event.value)}
+                placeholder={t("settings.proxy_placeholder")}
+                class="h-8 rounded-full bg-card dark:bg-card border-[0.5px] border-border shadow-none text-[13px]"
+                style={{ ...mono, width: 220 }}
+                testID="proxy"
+              />
+              <Button variant="outline" size="sm" onPress={() => void keep(proxy(), now.settings.mirrors)} disabled={proxy().trim() === now.settings.proxy} testID="proxy-save">
+                {t("settings.save")}
+              </Button>
+            </View>,
+          ),
+        ]),
+      ])}
+      {part(t("settings.mirrors"), [
+        card([
+          row(t("settings.mirrors_on"), null, <Switch checked={now.settings.mirrors.on} onChange={(event) => setMirrors({ on: event.checked })} accessibilityLabel={t("settings.mirrors_on")} testID="mirrors-on" />),
+          ...now.mirrors.map((entry) =>
+            row(
+              t(`source.${entry.source}`),
+              `${entry.url} (${entry.by})`,
+              <Switch
+                checked={now.settings.mirrors[entry.source]}
+                disabled={!now.settings.mirrors.on}
+                onChange={(event) => setMirrors({ [entry.source]: event.checked })}
+                accessibilityLabel={t(`source.${entry.source}`)}
+                testID={`mirror-${entry.source}`}
+              />,
+            ),
+          ),
+        ]),
+      ])}
+      {part(
+        t("settings.catalog"),
+        [
+          card(
+            now.catalog.address === null
+              ? [row(catalogVersion(now.catalog.info), t("settings.catalog_none"), null)]
+              : [
+                  row(
+                    catalogVersion(now.catalog.info),
+                    catalogNotes(now),
+                    <Button variant="outline" size="sm" onPress={() => void look()} disabled={looking()} testID="catalog-check">
+                      {t("settings.catalog_check")}
+                    </Button>,
+                  ),
+                  row(t("settings.catalog_auto"), null, <Switch checked={now.settings.catalog.auto} onChange={(event) => void setAuto(event.checked)} accessibilityLabel={t("settings.catalog_auto")} testID="catalog-auto" />),
+                ],
+          ),
+        ],
+        "catalog",
+      )}
+      {part(t("settings.path"), [
+        card([
+          row(
+            pathStatus(now.path),
+            <>
+              {pathNotes(now)}
+              {problem(pathFailure())}
+            </>,
+            pathButton(now),
+          ),
+        ]),
+      ])}
+      {part(
+        t("settings.app"),
+        [
+          card([
+            appVersion()
+              ? row(
+                  t("settings.app_version", { version: appVersion()!.version, build: String(appVersion()!.build ?? "") }),
+                  updatesItself(now.installed_by) ? (
+                    !found() && checked() ? <Text class={checkFailure() ? `${ROW_NOTE} text-destructive` : ROW_NOTE} style={{ userSelect: "text" }}>{checked()!}</Text> : null
+                  ) : command() ? (
+                    <>
+                      <Text class={ROW_NOTE}>{t("settings.app_update_scoop")}</Text>
+                      <Text class="text-xs text-muted-foreground" style={{ ...mono, userSelect: "text" }} testID="app-update-command">{command()!}</Text>
+                    </>
+                  ) : null,
+                  updatesItself(now.installed_by) && !found() ? (
+                    <Button variant="outline" size="sm" onPress={() => void props.update.checkForUpdate()} testID="app-update-check">
+                      {t("settings.app_update_check")}
+                    </Button>
+                  ) : null,
+                )
+              : row(t("settings.app"), t("settings.app_development"), null),
+            appVersion() && updatesItself(now.installed_by) && found() ? (
+              // The steps of the update a check found, and its notes.
+              <View style={{ gap: 10, paddingVertical: 12 }}>
+                <UpdateSteps update={props.update} notes={false} />
+                {found()!.notes ? (
+                  <View class="border-[0.5px] border-border rounded-[10px]" style={{ padding: 12 }}>
+                    <Notes markdown={found()!.notes!} height={280} />
+                  </View>
+                ) : null}
+              </View>
+            ) : null,
+          ]),
+        ],
+        "app-version",
+      )}
+      <Text class="text-xs text-muted-foreground" style={{ userSelect: "text", paddingLeft: CARD_INSET }}>
+        {t("settings.file", { file: short(now.file, props.home) })}
+      </Text>
+    </View>
+  );
+
   return (
     <Scroll style={{ flex: 1 }} testID="settings">
-      {prefs() ? (
+      {prefs() && !terminal ? (
+        windowPage(prefs()!)
+      ) : prefs() ? (
         // A column a line of the explanations fits in.
-        <View style={{ gap: 16, maxWidth: terminal ? undefined : 720 }}>
-          <View style={{ gap: terminal ? 0 : 8 }} testID="display">
-            {heading(t("settings.display"))}
+        <View style={{ gap: terminal ? 16 : 20, maxWidth: terminal ? undefined : 720 }}>
+          {section(
+            t("settings.display"),
+            <>
             {choice(t("settings.language"), "language", LANGUAGES, prefs()!.settings.language, (language) => void setDisplay({ language }))}
             {choice(t("settings.appearance"), "appearance", APPEARANCES, prefs()!.settings.appearance, (appearance) => void setDisplay({ appearance }))}
             {displayFailure() ? <Text class="text-destructive" style={{ userSelect: "text" }}>{displayFailure()!}</Text> : null}
             {muted(t("settings.display_why"))}
-          </View>
+          </>, "display")}
 
-          <View class="border-border" style={{ ...part, gap: terminal ? 0 : 6 }}>
-            {heading(t("settings.proxy"))}
+          {section(
+            t("settings.proxy"),
+            <>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
               <Input
                 value={proxy()}
                 onChange={(event) => proxy.set(event.value)}
                 placeholder={t("settings.proxy_placeholder")}
-                class={inputClass}
                 style={{ ...mono, flex: 1, maxWidth: 480 }}
                 testID="proxy"
               />
               <Button
+                variant="outline"
                 onPress={() => void keep(proxy(), prefs()!.settings.mirrors)}
                 disabled={proxy().trim() === prefs()!.settings.proxy}
-                class={buttonClass}
                 testID="proxy-save"
               >
-                <Text class="text-foreground">{t("settings.save")}</Text>
+                {t("settings.save")}
               </Button>
             </View>
             {failure() ? <Text class="text-destructive" style={{ userSelect: "text" }}>{failure()!}</Text> : null}
@@ -235,26 +479,22 @@ export function Settings(props: { home: string; update: SelfUpdate; onChanged: (
                   ? t("settings.proxy_inherited", { proxy: prefs()!.inherited_proxy! })
                   : t("settings.proxy_none"),
             )}
-          </View>
+          </>)}
 
-          <View class="border-border" style={{ ...part, gap: terminal ? 0 : 6 }}>
-            {heading(t("settings.mirrors"))}
-            <Checkbox
-              checked={prefs()!.settings.mirrors.on}
-              onChange={(event) => setMirrors({ on: event.checked })}
-              testID="mirrors-on"
-              style={{ flexDirection: "row", gap: 8 }}
-              indicator={mark(prefs()!.settings.mirrors.on)}
-            >
-              <Text class="text-foreground">{t("settings.mirrors_on")}</Text>
+          {section(
+            t("settings.mirrors"),
+            <>
+            <Checkbox checked={prefs()!.settings.mirrors.on} onChange={(event) => setMirrors({ on: event.checked })} testID="mirrors-on">
+              {t("settings.mirrors_on")}
             </Checkbox>
-            <View style={{ gap: 0, paddingLeft: 16 }}>{prefs()!.mirrors.map((entry) => mirror(entry, prefs()!.settings.mirrors))}</View>
+            <View style={{ gap: terminal ? 0 : 6, paddingLeft: terminal ? 16 : 24 }}>{prefs()!.mirrors.map((entry) => mirror(entry, prefs()!.settings.mirrors))}</View>
             {muted(t("settings.mirrors_why"))}
             {muted(t("settings.mirrors_uv"))}
-          </View>
+          </>)}
 
-          <View class="border-border" style={{ ...part, gap: terminal ? 0 : 6 }} testID="catalog">
-            {heading(t("settings.catalog"))}
+          {section(
+            t("settings.catalog"),
+            <>
             <Text class="text-foreground">{catalogVersion(prefs()!.catalog.info)}</Text>
             {prefs()!.catalog.info.unread.length > 0 ? (
               <Text class="text-foreground">
@@ -265,18 +505,12 @@ export function Settings(props: { home: string; update: SelfUpdate; onChanged: (
               muted(t("settings.catalog_none"))
             ) : (
               <View style={{ gap: terminal ? 0 : 6 }}>
-                <Checkbox
-                  checked={prefs()!.settings.catalog.auto}
-                  onChange={(event) => void setAuto(event.checked)}
-                  testID="catalog-auto"
-                  style={{ flexDirection: "row", gap: 8 }}
-                  indicator={mark(prefs()!.settings.catalog.auto)}
-                >
-                  <Text class="text-foreground">{t("settings.catalog_auto")}</Text>
+                <Checkbox checked={prefs()!.settings.catalog.auto} onChange={(event) => void setAuto(event.checked)} testID="catalog-auto">
+                  {t("settings.catalog_auto")}
                 </Checkbox>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
-                  <Button onPress={() => void look()} disabled={looking()} class={buttonClass} testID="catalog-check">
-                    <Text class={looking() ? "text-muted-foreground" : "text-foreground"}>{t("settings.catalog_check")}</Text>
+                  <Button variant="outline" onPress={() => void look()} disabled={looking()} testID="catalog-check">
+                    {t("settings.catalog_check")}
                   </Button>
                   {lastLook(prefs()!.catalog.checked) === null ? null : muted(lastLook(prefs()!.catalog.checked)!)}
                 </View>
@@ -290,22 +524,23 @@ export function Settings(props: { home: string; update: SelfUpdate; onChanged: (
               </View>
             )}
             {catalogFailure() ? <Text class="text-destructive" style={{ userSelect: "text" }}>{catalogFailure()!}</Text> : null}
-          </View>
+          </>, "catalog")}
 
-          <View class="border-border" style={{ ...part, gap: terminal ? 0 : 6 }}>
-            {heading(t("settings.path"))}
+          {section(
+            t("settings.path"),
+            <>
             <Text class="text-foreground">{pathStatus(prefs()!.path)}</Text>
             {prefs()!.path.on_path && !prefs()!.path.ours ? null : prefs()!.path.account ? (
               <View style={{ gap: terminal ? 0 : 6 }}>
                 {muted(t("settings.path_account"))}
                 <View style={{ flexDirection: "row", gap: 12 }}>
                   {!prefs()!.path.added ? (
-                    <Button onPress={() => void path(true)} class={buttonClass} testID="path-add">
-                      <Text class="text-foreground">{t("settings.path_add_account")}</Text>
+                    <Button variant="outline" onPress={() => void path(true)} testID="path-add">
+                      {t("settings.path_add_account")}
                     </Button>
                   ) : prefs()!.path.ours ? (
-                    <Button onPress={() => void path(false)} class={buttonClass} testID="path-remove">
-                      <Text class="text-foreground">{t("settings.path_remove_account")}</Text>
+                    <Button variant="outline" onPress={() => void path(false)} testID="path-remove">
+                      {t("settings.path_remove_account")}
                     </Button>
                   ) : (
                     muted(t("settings.path_yours_account"))
@@ -318,12 +553,12 @@ export function Settings(props: { home: string; update: SelfUpdate; onChanged: (
                 <Text class="text-foreground" style={{ ...mono, fontSize: 12, userSelect: "text" }}>{prefs()!.path.line!}</Text>
                 <View style={{ flexDirection: "row", gap: 12 }}>
                   {!prefs()!.path.added ? (
-                    <Button onPress={() => void path(true)} class={buttonClass} testID="path-add">
-                      <Text class="text-foreground">{t("settings.path_add")}</Text>
+                    <Button variant="outline" onPress={() => void path(true)} testID="path-add">
+                      {t("settings.path_add")}
                     </Button>
                   ) : prefs()!.path.ours ? (
-                    <Button onPress={() => void path(false)} class={buttonClass} testID="path-remove">
-                      <Text class="text-foreground">{t("settings.path_remove")}</Text>
+                    <Button variant="outline" onPress={() => void path(false)} testID="path-remove">
+                      {t("settings.path_remove")}
                     </Button>
                   ) : (
                     muted(t("settings.path_yours"))
@@ -334,10 +569,11 @@ export function Settings(props: { home: string; update: SelfUpdate; onChanged: (
               muted(t("settings.path_unknown"))
             )}
             {pathFailure() ? <Text class="text-destructive" style={{ userSelect: "text" }}>{pathFailure()!}</Text> : null}
-          </View>
+          </>)}
 
-          <View class="border-border" style={{ ...part, gap: terminal ? 0 : 6 }} testID="app-version">
-            {heading(t("settings.app"))}
+          {section(
+            t("settings.app"),
+            <>
             {appVersion() ? (
               <View style={{ gap: terminal ? 0 : 6 }}>
                 <Text class="text-foreground" style={{ userSelect: "text" }}>
@@ -357,8 +593,8 @@ export function Settings(props: { home: string; update: SelfUpdate; onChanged: (
                       </View>
                     ) : (
                       <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-                        <Button onPress={() => void props.update.checkForUpdate()} class={buttonClass} testID="app-update-check">
-                          <Text class="text-foreground">{t("settings.app_update_check")}</Text>
+                        <Button variant="outline" onPress={() => void props.update.checkForUpdate()} testID="app-update-check">
+                          {t("settings.app_update_check")}
                         </Button>
                         {checked() ? <Text class={checkFailure() ? "text-destructive" : "text-muted-foreground"} style={{ flex: 1, userSelect: "text" }}>{checked()!}</Text> : null}
                       </View>
@@ -380,9 +616,9 @@ export function Settings(props: { home: string; update: SelfUpdate; onChanged: (
             ) : (
               muted(t("settings.app_development"))
             )}
-          </View>
+          </>, "app-version")}
 
-          <Text class="text-muted-foreground border-border" style={{ ...part, userSelect: "text" }}>
+          <Text class={terminal ? "text-muted-foreground" : "text-xs text-muted-foreground"} style={{ userSelect: "text", paddingLeft: terminal ? 0 : CARD_INSET }}>
             {t("settings.file", { file: short(prefs()!.file, props.home) })}
           </Text>
         </View>

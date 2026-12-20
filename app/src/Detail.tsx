@@ -3,20 +3,37 @@
 // tool here (the user picks the method where the core offers several), and the tool's latest
 // tasks. Beside the table in a window, under it in a terminal.
 import { platform, resource, signal, Text, View } from "nsh";
-import { Button, Link, Radio, RadioGroup } from "nsh/base";
+import type { JSX } from "nsh/jsx-runtime";
+import { Link } from "nsh/base";
 import { t } from "nsh/i18n";
-import { dot } from "./Check";
 import type { Ask } from "./Confirm";
-import { byHand, catalogFile, leading, offer, plan, updatable } from "./core";
+import { byHand, catalogFile, offer, plan, updatable } from "./core";
 import type { Choice, Finding, Instance, Offer, Planned, Recipe, Refusal, Request, Scan, Source, Tool, ToolReport } from "./core";
 import type { Task } from "./tasks";
-import { buttonClass, findingText, idleButtonClass, linkClass, local, mono, note, primaryButtonClass, primaryTextClass, short, sourceName, statusName, when } from "./text";
+import { findingText, linkClass, local, mono, note, short, sourceName, statusName, when } from "./text";
+import arrowUpRight from "./icons/arrow-up-right.svg";
+import ellipsis from "./icons/ellipsis.svg";
+import globe from "./icons/globe.svg";
+import { SectionTitle } from "./ui/section-title";
 import { ToolIcon } from "./ToolIcon";
+import { Badge } from "./ui/badge";
+import { Button, buttonVariants } from "./ui/button";
+import { Alert, AlertDescription, AlertTitle } from "./ui/card";
+import { DropdownMenu, DropdownMenuItem, DropdownMenuSeparator } from "./ui/dropdown-menu";
+import { Icon } from "./ui/icon";
+import { RadioGroup, RadioGroupItem } from "./ui/radio-group";
 import { figures, Lane, target } from "./Version";
 
 const terminal = platform.idiom === "terminal";
-// A part of the inspector under the one before it: a hairline apart in a window.
-const part = terminal ? {} : { borderTopWidth: 1, paddingTop: 14 };
+// The inspector's spacing in a window, in points: between its sections, between a section's title
+// and its content, and between the lines of a group. A terminal keeps to its rows.
+const SECTION_GAP = terminal ? 8 : 24;
+const TITLE_GAP = terminal ? 0 : 8;
+const LINE_GAP = terminal ? 0 : 4;
+// The install method's rows, a size under the body text: 13 points on lines of 18.
+const small = "text-[13px] leading-[18px]";
+// The tool's icon atop the panel, a little smaller than its name and description beside it.
+const HEADER_ICON = 28;
 
 /** How many of the tool's tasks the panel lists. The Tasks view has all of them. */
 const RECENT = 3;
@@ -147,11 +164,6 @@ export function Detail(props: {
   };
   // A rule is for an installation Toolup updates.
   const rules = (instance: Instance) => instance.standing !== "read-only" && !instance.held;
-  const choose = (choice: Choice, label: string, index: number, testID: string) => (
-    <Button onPress={() => props.onRule(index, choice)} class={buttonClass} testID={testID}>
-      <Text class="text-foreground">{label}</Text>
-    </Button>
-  );
   // A switch installs the catalog's way and takes the old installation away. Where one is offered,
   // a plain install beside the old installation is not.
   const switches = () => current()?.instances.some((offered) => offered.migrate) ?? false;
@@ -162,161 +174,270 @@ export function Detail(props: {
     offered: Offer | null | undefined,
     testID: string,
     primary = false,
+    // What a screen reader says when the label is short: `Update to 16.0.0` for `Update`.
+    accessibilityLabel?: string,
   ) =>
     offered && (
       <Button
+        variant={primary ? "default" : "outline"}
+        size="sm"
         onPress={() => props.onAsk({ title: t(`confirm.${key}`, { tool: name() }), offers: [offered] })}
         disabled={props.busy}
-        class={primary ? (props.busy ? idleButtonClass : primaryButtonClass) : buttonClass}
+        accessibilityLabel={accessibilityLabel}
         testID={testID}
       >
-        <Text
-          class={props.busy ? "text-muted-foreground" : primary ? primaryTextClass : "text-foreground"}
-          style={{ fontWeight: primary ? "700" : "400" }}
-        >
-          {label}
-        </Text>
+        {label}
       </Button>
     );
-  // Whose installation it is and how it stands, after the version: `Homebrew, on PATH, pinned`.
-  const standing = (instance: Instance, index: number) =>
+  const ask = (key: "uninstall", offered: Offer) => props.onAsk({ title: t(`confirm.${key}`, { tool: name() }), offers: [offered] });
+  // How the installation stands, each fact on its own: its source, then where PATH has it, then the rest.
+  const facts = (instance: Instance, index: number) =>
     [
-      sourceName(instance),
       where(instance),
       newer(index),
       props.tool ? note(props.tool, instance) : "",
       instance.held ? t("latest.held") : ruled(instance),
       instance.latest && !instance.outdated && !instance.held && !instance.rule ? t("latest.current") : "",
-    ]
-      .filter(Boolean)
-      .join(t("note.separator"));
-  const quiet = (instance: Instance, index: number) =>
-    Boolean((rules(instance) && (instance.rule || instance.version)) || current()?.instances[index]?.uninstall || current()?.instances[index]?.migrate);
-
-  return (
-    <View style={{ gap: terminal ? 8 : 14 }}>
-      <View style={{ gap: terminal ? 0 : 4 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-          {terminal ? null : <ToolIcon id={id()} name={name()} size={24} />}
-          <View style={{ flex: 1, flexDirection: "row", alignItems: "baseline", gap: 12 }}>
-            <Text class="text-foreground" style={{ flex: 1, fontSize: 20, fontWeight: "700", numberOfLines: 1 }}>{name()}</Text>
-            {props.entry && (
-              <Link href={props.entry.homepage}>
-                <Text class={linkClass}>{t("detail.homepage")}</Text>
-              </Link>
-            )}
+    ].filter(Boolean);
+  // The same as one line, in a terminal: `Homebrew, on PATH, pinned`.
+  const standing = (instance: Instance, index: number) => [sourceName(instance), ...facts(instance, index)].join(t("note.separator"));
+  // The installation's rules and its uninstall, in the ⋯ menu.
+  const more = (instance: Instance, index: number) => {
+    const items: JSX.Element[] = [];
+    const rule = (choice: Choice, label: string, testID: string) =>
+      items.push(<DropdownMenuItem onSelect={() => props.onRule(index, choice)} testID={testID}>{label}</DropdownMenuItem>);
+    if (rules(instance) && instance.rule?.kind === "pin") rule("clear", t("detail.unpin"), `unpin-${index}`);
+    if (rules(instance) && instance.rule?.kind === "skip") rule("clear", t("detail.unskip", { version: instance.rule.version }), `unskip-${index}`);
+    if (rules(instance) && !instance.rule && updatable(instance)) rule("skip", t("detail.skip", { version: instance.latest ?? "" }), `skip-${index}`);
+    if (rules(instance) && !instance.rule && instance.version) rule("pin", t("detail.pin", { version: instance.version }), `pin-${index}`);
+    const uninstall = current()?.instances[index]?.uninstall;
+    if (uninstall) {
+      if (items.length > 0) items.push(<DropdownMenuSeparator />);
+      items.push(
+        <DropdownMenuItem onSelect={() => ask("uninstall", uninstall)} disabled={props.busy} destructive testID={`uninstall-${index}`}>
+          {t("detail.uninstall")}
+        </DropdownMenuItem>,
+      );
+    }
+    return items;
+  };
+  const moreButton = buttonVariants({ variant: "ghost", size: "icon-sm" });
+  const menu = (items: JSX.Element[], index: number) => (
+    <DropdownMenu
+      trigger={
+        <View role="button" accessibilityLabel={t("detail.more")} class={moreButton.box} testID={`more-${index}`}>
+          {terminal ? <Text class={moreButton.text}>⋯</Text> : <Icon src={ellipsis} />}
+        </View>
+      }
+    >
+      {items}
+    </DropdownMenu>
+  );
+  // A part of the panel: its title and, in a window, its content on a card, or on cards of its own
+  // (`cards`), the title in line with their text.
+  const section = (title: string, content: JSX.Element, cards = false) => (
+    <View style={{ gap: TITLE_GAP }}>
+      {terminal ? <Text class="text-xs text-muted-foreground">{title}</Text> : <SectionTitle>{title}</SectionTitle>}
+      {terminal || cards ? content : <View class="bg-card rounded-[14px] border-[0.5px] border-border p-4">{content}</View>}
+    </View>
+  );
+  const homepage = (href: string) =>
+    terminal ? (
+      <Link href={href}>
+        <Text class={linkClass}>{t("detail.homepage")}</Text>
+      </Link>
+    ) : (
+      <Link href={href} accessibilityLabel={t("detail.homepage")} class={buttonVariants({ variant: "surface", size: "icon" }).box} testID="homepage">
+        <Icon src={globe} />
+      </Link>
+    );
+  // One installation: its version and how it stands, where it is, and what Toolup can do with it.
+  const installation = (instance: Instance, index: number) => {
+    const offered = () => current()?.instances[index];
+    const items = () => more(instance, index);
+    const location = () => (instance.path ? short(instance.path, props.scanned.report.home) : (instance.package ?? ""));
+    // In a window: the version is the card's title, the ⋯ menu at its end; how the installation
+    // stands is a row of round tags under it; at the foot, where it is and, at the end, its update.
+    if (!terminal)
+      return (
+        <View class="bg-card rounded-[14px] border-[0.5px] border-border p-4" style={{ gap: 12 }}>
+          <View class="flex-row items-center gap-2">
+            <View style={{ flex: 1 }}>
+              <Lane from={instance.version ?? "?"} to={target(instance)} marked={instance.standing !== "read-only"} size={20} />
+            </View>
+            {items().length > 0 ? menu(items(), index) : null}
           </View>
-        </View>
-        {props.entry && <Text class="text-muted-foreground">{local(props.entry.description)}</Text>}
-      </View>
-      {props.busy && <Text class="text-foreground">{t("detail.busy")}</Text>}
-
-      {props.tool && props.finding ? (
-        <View class={terminal ? "" : "bg-background border border-border rounded-md"} style={{ gap: terminal ? 0 : 4, padding: terminal ? 0 : 10 }} testID="finding">
-          <Text class="text-foreground" style={{ fontWeight: "600" }}>{t(`diagnostics.${props.finding.kind}`)}</Text>
-          <Text class="text-foreground">{findingText(props.finding, props.tool, true)}</Text>
-          <Text class="text-muted-foreground">{fix()}</Text>
-        </View>
-      ) : null}
-      {props.tool?.instances.map((instance, index) => (
-        <View class="border-border" style={{ ...part, gap: terminal ? 0 : 6 }}>
-          <Lane
-            from={instance.version ?? "?"}
-            to={target(instance)}
-            marked={instance.standing !== "read-only"}
-            size={props.tool && instance === leading(props.tool) ? 22 : 16}
-            weight="600"
-          />
-          <Text class="text-foreground">{standing(instance, index)}</Text>
-          <Text
-            class="text-muted-foreground"
-            style={{ ...mono, fontSize: 12, numberOfLines: 1, textOverflow: "ellipsis-middle", userSelect: "text" }}
-          >
-            {instance.path ? short(instance.path, props.scanned.report.home) : (instance.package ?? "")}
-          </Text>
+          {/* A screen reader reads the tags as one line: `Homebrew, on PATH, pinned`. */}
+          <View class="flex-row flex-wrap gap-1.5" accessibilityLabel={standing(instance, index)} testID={`standing-${index}`}>
+            <Badge variant="secondary">{sourceName(instance)}</Badge>
+            {facts(instance, index).map((fact) => (
+              <Badge variant="secondary">{fact}</Badge>
+            ))}
+          </View>
           {/* Vite+ downloads a version again on the next run, so Toolup does not uninstall one: the ways out are Vite+'s. */}
           {instance.source === "vite-plus" ? (
-            <Text class="text-muted-foreground">{t("detail.vite_plus", { tool: name(), component: component() })}</Text>
+            <Text class={terminal ? "text-sm text-muted-foreground" : `${small} text-muted-foreground`}>{t("detail.vite_plus", { tool: name(), component: component() })}</Text>
           ) : null}
           {/* npm and Corepack's shims come with a Node.js: removing one would take Node.js along. */}
           {instance.source === "manager" && instance.manager === "Node.js" ? (
-            <Text class="text-muted-foreground">{t("detail.with_node", { tool: name() })}</Text>
+            <Text class={terminal ? "text-sm text-muted-foreground" : `${small} text-muted-foreground`}>{t("detail.with_node", { tool: name() })}</Text>
           ) : null}
-          {current()?.instances[index]?.update && (
-            <View style={{ flexDirection: "row", paddingTop: terminal ? 0 : 4 }}>
-              {act("update", t("detail.update", { version: instance.latest ?? "" }), current()?.instances[index]?.update, `update-${index}`, true)}
-            </View>
-          )}
-          {quiet(instance, index) && (
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingTop: terminal ? 0 : 2 }}>
-              {rules(instance) && instance.rule?.kind === "pin" && choose("clear", t("detail.unpin"), index, `unpin-${index}`)}
-              {rules(instance) &&
-                instance.rule?.kind === "skip" &&
-                choose("clear", t("detail.unskip", { version: instance.rule.version }), index, `unskip-${index}`)}
-              {rules(instance) &&
-                !instance.rule &&
-                updatable(instance) &&
-                choose("skip", t("detail.skip", { version: instance.latest ?? "" }), index, `skip-${index}`)}
-              {rules(instance) && !instance.rule && instance.version
-                ? choose("pin", t("detail.pin", { version: instance.version }), index, `pin-${index}`)
-                : null}
-              {act("uninstall", t("detail.uninstall"), current()?.instances[index]?.uninstall, `uninstall-${index}`)}
-              {act("migrate", t("detail.migrate"), current()?.instances[index]?.migrate, `migrate-${index}`)}
-            </View>
-          )}
+          {/* The path keeps 120 points: buttons that leave it less go to a line of their own, at the end. */}
+          <View class="flex-row flex-wrap items-center justify-end gap-2">
+            <Text
+              class="text-xs text-muted-foreground"
+              style={{ ...mono, flexGrow: 1, flexShrink: 1, flexBasis: 120, minWidth: 120, numberOfLines: 1, textOverflow: "ellipsis-middle", userSelect: "text" }}
+            >
+              {location()}
+            </Text>
+            {offered()?.update || offered()?.migrate ? (
+              <View class="flex-row items-center gap-2">
+                {act("migrate", t("detail.migrate"), offered()?.migrate, `migrate-${index}`)}
+                {act(
+                  "update",
+                  t("action.update"),
+                  offered()?.update,
+                  `update-${index}`,
+                  true,
+                  t("detail.update", { version: instance.latest ?? "" }),
+                )}
+              </View>
+            ) : null}
+          </View>
         </View>
-      ))}
-
-      <View class="border-border" style={{ ...part, gap: terminal ? 8 : 10 }}>
-        {choices() && (
-          <View style={{ gap: terminal ? 0 : 4 }}>
-            <Text class="text-muted-foreground">{t("detail.method")}</Text>
-            <RadioGroup axis="vertical" accessibilityLabel={t("detail.method")} style={{ gap: terminal ? 0 : 6 }} testID="methods">
-              {choices()!.map((index, place) => (
-                <Radio
-                  checked={at() === place}
-                  onChange={() => checked.set({ among: current()!, at: place })}
-                  class="flex-row items-center"
-                  style={{ gap: terminal ? 0 : 8 }}
-                  testID={`method-${place}`}
-                >
-                  {/* A terminal draws its own mark. */}
-                  {terminal ? null : dot(at() === place)}
-                  <Text class="text-foreground">{methodName(index, place)}</Text>
-                </Radio>
+      );
+    return (
+      <View>
+        <View style={{ gap: terminal ? 0 : 8 }}>
+          <Lane from={instance.version ?? "?"} to={target(instance)} marked={instance.standing !== "read-only"} size={16} />
+          {/* A screen reader reads the badges as one line: `Homebrew, on PATH, pinned`. */}
+          {terminal ? (
+            <Text class="text-foreground" accessibilityLabel={standing(instance, index)} testID={`standing-${index}`}>
+              {standing(instance, index)}
+            </Text>
+          ) : (
+            <View class="flex-row flex-wrap gap-1.5" accessibilityLabel={standing(instance, index)} testID={`standing-${index}`}>
+              <Badge variant="secondary">{sourceName(instance)}</Badge>
+              {facts(instance, index).map((fact) => (
+                <Badge variant="secondary">{fact}</Badge>
               ))}
-            </RadioGroup>
-          </View>
-        )}
-        {pending() ? (
-          <Text class="text-foreground" testID="pending">
-            {t("detail.pending", { tool: name(), version: pending()!.version, command: props.entry?.bins[0] ?? id() })}
-          </Text>
-        ) : null}
-        <RecipeNote recipe={recipe()} file={props.entry ? catalogFile(props.entry.id) : null} picked={choices() !== null} />
-        {install()?.offer && !switches() && (
-          <View style={{ flexDirection: "row" }}>
-            {act("install", props.tool ? t("detail.install_recommended") : t("detail.install"), install()?.offer, "install", !props.tool)}
-          </View>
-        )}
-        {refused() ? <Text class="text-foreground">{refused()}</Text> : null}
-      </View>
-
-      {props.recent.length > 0 && (
-        <View class="border-border" style={{ ...part, gap: terminal ? 0 : 4 }}>
-          <Text class="text-muted-foreground">{t("detail.recent")}</Text>
-          {props.recent.slice(0, RECENT).map((task, index) => (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-              {task.ended === null ? null : (
-                <Text class="text-muted-foreground" style={figures}>{when(task.ended)}</Text>
-              )}
-              <Button onPress={() => props.onOpenTask(task.key)} testID={`recent-${index}`}>
-                <Text class={linkClass}>{t("detail.recent_task", { action: t(`action.${task.plan.action}`), status: statusName(task.status) })}</Text>
-              </Button>
             </View>
-          ))}
+          )}
+          <Text
+            class="text-xs text-muted-foreground"
+            style={{ ...mono, numberOfLines: 1, textOverflow: "ellipsis-middle", userSelect: "text" }}
+          >
+            {instance.path ? short(instance.path, props.scanned.report.home) : (instance.package ?? "")}
+          </Text>
+        </View>
+        {/* Vite+ downloads a version again on the next run, so Toolup does not uninstall one: the ways out are Vite+'s. */}
+        {instance.source === "vite-plus" ? (
+          <Text class={terminal ? "text-sm text-muted-foreground" : `${small} text-muted-foreground`}>{t("detail.vite_plus", { tool: name(), component: component() })}</Text>
+        ) : null}
+        {/* npm and Corepack's shims come with a Node.js: removing one would take Node.js along. */}
+        {instance.source === "manager" && instance.manager === "Node.js" ? (
+          <Text class={terminal ? "text-sm text-muted-foreground" : `${small} text-muted-foreground`}>{t("detail.with_node", { tool: name() })}</Text>
+        ) : null}
+        {offered()?.update || offered()?.migrate || items().length > 0 ? (
+          <View class="flex-row flex-wrap items-center gap-2">
+            {act("update", t("detail.update", { version: instance.latest ?? "" }), offered()?.update, `update-${index}`, true)}
+            {act("migrate", t("detail.migrate"), offered()?.migrate, `migrate-${index}`)}
+            <View style={{ flex: 1 }} />
+            {items().length > 0 ? menu(items(), index) : null}
+          </View>
+        ) : null}
+      </View>
+    );
+  };
+
+  return (
+    <View style={{ gap: SECTION_GAP }}>
+      {terminal ? (
+        <View style={{ gap: 0 }}>
+          <View class="flex-row items-center gap-3">
+            <Text class="text-lg text-foreground" style={{ flex: 1, numberOfLines: 1 }}>{name()}</Text>
+            {props.entry ? homepage(props.entry.homepage) : null}
+          </View>
+          {props.entry && <Text class="text-sm text-muted-foreground">{local(props.entry.description)}</Text>}
+          {props.busy && <Text class="text-sm text-foreground">{t("detail.busy")}</Text>}
+        </View>
+      ) : (
+        // In a window: the tool's icon, beside it its name over its description, and the homepage
+        // button at the end, level with the middle column's buttons.
+        <View class="flex-row items-center gap-3">
+          <ToolIcon id={id()} name={name()} size={HEADER_ICON} />
+          {/* Name and description together as tall as the button (32): the row's middle is the
+              middle column's buttons'. */}
+          <View style={{ flex: 1 }}>
+            <Text class="text-sm leading-[18px] text-foreground" style={{ numberOfLines: 1 }}>{name()}</Text>
+            {props.entry && <Text class="text-xs leading-[14px] font-light text-muted-foreground" style={{ numberOfLines: 1 }}>{local(props.entry.description)}</Text>}
+            {props.busy && <Text class="text-xs leading-[14px] text-foreground">{t("detail.busy")}</Text>}
+          </View>
+          {props.entry ? homepage(props.entry.homepage) : null}
         </View>
       )}
+
+      {props.tool && props.finding ? (
+        <Alert testID="finding">
+          <AlertTitle>{t(`diagnostics.${props.finding.kind}`)}</AlertTitle>
+          <AlertDescription class="text-card-foreground">{findingText(props.finding, props.tool, true)}</AlertDescription>
+          <AlertDescription>{fix()}</AlertDescription>
+        </Alert>
+      ) : null}
+
+      {props.tool && props.tool.instances.length > 0
+        ? section(t("detail.installations"), <View style={{ gap: terminal ? 0 : 12 }}>{props.tool.instances.map(installation)}</View>, true)
+        : null}
+
+      {section(
+        t("detail.method"),
+        <View style={{ gap: terminal ? 0 : 12 }}>
+          {choices() && (
+            <RadioGroup axis="vertical" accessibilityLabel={t("detail.method")} testID="methods">
+              {choices()!.map((index, place) => (
+                <RadioGroupItem
+                  checked={at() === place}
+                  onChange={() => checked.set({ among: current()!, at: place })}
+                  textClass={terminal ? undefined : `${small} text-foreground`}
+                  testID={`method-${place}`}
+                >
+                  {methodName(index, place)}
+                </RadioGroupItem>
+              ))}
+            </RadioGroup>
+          )}
+          {pending() ? (
+            <Text class={`${small} text-foreground`} testID="pending">
+              {t("detail.pending", { tool: name(), version: pending()!.version, command: props.entry?.bins[0] ?? id() })}
+            </Text>
+          ) : null}
+          <RecipeNote recipe={recipe()} file={props.entry ? catalogFile(props.entry.id) : null} picked={choices() !== null} />
+          {install()?.offer && !switches() && (
+            <View class="flex-row justify-end">
+              {act("install", props.tool ? t("detail.install_recommended") : t("detail.install"), install()?.offer, "install", !props.tool)}
+            </View>
+          )}
+          {refused() ? <Text class={`${small} text-foreground`}>{refused()}</Text> : null}
+        </View>,
+      )}
+
+      {props.recent.length > 0 &&
+        section(
+          t("detail.recent"),
+          <View style={{ gap: LINE_GAP }}>
+            {props.recent.slice(0, RECENT).map((task, index) => (
+              <View class="flex-row items-center gap-3">
+                <Button variant="link" onPress={() => props.onOpenTask(task.key)} testID={`recent-${index}`}>
+                  {t("detail.recent_task", { action: t(`action.${task.plan.action}`), status: statusName(task.status) })}
+                </Button>
+                <View style={{ flex: 1 }} />
+                {task.ended === null ? null : (
+                  <Text class="text-xs text-muted-foreground" style={figures}>{when(task.ended)}</Text>
+                )}
+              </View>
+            ))}
+          </View>,
+        )}
     </View>
   );
 }
@@ -338,8 +459,10 @@ function refusedText(refusal: Refusal | null | undefined, scanned: Scan): string
 }
 
 /**
- * `file`: the tool's file in the catalog's source, where the recipe comes from. `picked`: the user
- * picks the method above, whose radio names it, so the note gives the reason alone.
+ * How Toolup installs the tool here, as rows of a label and its value: the method and why the
+ * catalog picked it, with the method's documentation and the tool's file in the catalog's source
+ * (`file`). `picked`: the user picks the method above, whose radio names it, so the rows give the
+ * reason alone. A recipe Toolup cannot install by says so first.
  */
 function RecipeNote(props: { recipe: Recipe | undefined; file: string | null; picked: boolean }) {
   const source = () => props.recipe?.method.source;
@@ -347,52 +470,55 @@ function RecipeNote(props: { recipe: Recipe | undefined; file: string | null; pi
   const docs = () => props.recipe?.docs ?? "";
   // A recipe this app cannot read has no instructions to point to, unless the catalog took it back.
   const hasDocs = () => Boolean(props.recipe && (props.recipe.withdrawn || source() !== "needsnewerapp"));
-  // Which note shows follows the recipe: a newer catalog may change it under the selected tool.
+  // What stands in the way of installing by the recipe, when something does.
+  const status = (): { text: string; destructive?: boolean } | null => {
+    if (!props.recipe || source() === "unsupported" || source() === "unavailable") return { text: t("detail.no_recipe") };
+    if (props.recipe.withdrawn) return { text: t("detail.withdrawn"), destructive: true };
+    if (source() === "needsnewerapp") return { text: t("detail.newer_app") };
+    if (byHand(props.recipe)) return { text: t("detail.by_hand") };
+    return null;
+  };
+  // The reason the catalog gives, or why it took the recipe back.
+  const why = () => {
+    if (!props.recipe || source() === "needsnewerapp") return "";
+    return props.recipe.withdrawn ? local(props.recipe.withdrawn) : reason();
+  };
+  const method = () => (status() || props.picked ? "" : t(`source.${source() as Source}`));
+  const row = (label: string, value: JSX.Element) => (
+    <View class="flex-row" style={{ gap: terminal ? 1 : 12 }}>
+      <Text class={`${small} text-muted-foreground`} style={{ width: terminal ? undefined : 52 }}>{label}</Text>
+      <View style={{ flex: 1, gap: LINE_GAP }}>{value}</View>
+    </View>
+  );
+  // Which rows show follows the recipe: a newer catalog may change it under the selected tool.
   return (
-    <View style={{ gap: 0 }}>
-      {!props.recipe ? (
-        <Text class="text-foreground">{t("detail.no_recipe")}</Text>
-      ) : source() === "unsupported" || source() === "unavailable" ? (
-        <>
-          <Text class="text-foreground">{t("detail.no_recipe")}</Text>
-          <Text class="text-muted-foreground">{reason()}</Text>
-        </>
-      ) : props.recipe.withdrawn ? (
-        <>
-          <Text class="text-destructive">{t("detail.withdrawn")}</Text>
-          <Text class="text-foreground">{props.recipe?.withdrawn ? local(props.recipe.withdrawn) : ""}</Text>
-        </>
-      ) : source() === "needsnewerapp" ? (
-        <Text class="text-foreground">{t("detail.newer_app")}</Text>
-      ) : byHand(props.recipe) ? (
-        <>
-          <Text class="text-foreground">{t("detail.by_hand")}</Text>
-          <Text class="text-muted-foreground">{reason()}</Text>
-        </>
-      ) : (
-        <>
-          {props.picked ? null : <Text class="text-foreground">{t("detail.recipe", { source: t(`source.${source() as Source}`) })}</Text>}
-          <Text class="text-muted-foreground">{reason()}</Text>
-        </>
-      )}
-      {(hasDocs() || props.file) && (
-        <View style={{ flexDirection: "row", gap: 12 }}>
-          {hasDocs() && <Docs href={docs()} />}
-          {props.file && (
-            <Link href={props.file} testID="catalog-file">
-              <Text class={linkClass}>{t("detail.catalog_file")}</Text>
-            </Link>
-          )}
-        </View>
-      )}
+    <View style={{ gap: terminal ? 0 : 8 }}>
+      {status() ? <Text class={status()!.destructive ? `${small} text-destructive` : `${small} text-foreground`}>{status()!.text}</Text> : null}
+      {method() ? row(t("detail.method_label"), <Text class={`${small} text-foreground`}>{method()}</Text>) : null}
+      {why() || hasDocs() || props.file
+        ? row(
+            t("detail.why"),
+            <>
+              {why() ? <Text class={`${small} text-foreground`}>{why()}</Text> : null}
+              {(hasDocs() || props.file) && (
+                <View class="flex-row flex-wrap" style={{ gap: terminal ? 2 : 16 }}>
+                  {hasDocs() && <External href={docs()} label={t("detail.docs")} />}
+                  {props.file && <External href={props.file} label={t("detail.catalog_file")} testID="catalog-file" />}
+                </View>
+              )}
+            </>,
+          )
+        : null}
     </View>
   );
 }
 
-function Docs(props: { href: string }) {
+/** A link that leaves the app, with an arrow after it in a window. */
+function External(props: { href: string; label: string; testID?: string }) {
   return (
-    <Link href={props.href}>
-      <Text class={linkClass}>{t("detail.docs")}</Text>
+    <Link href={props.href} testID={props.testID} class="flex-row items-center gap-1">
+      <Text class={terminal ? linkClass : `${small} text-foreground underline underline-offset-4 decoration-border`}>{props.label}</Text>
+      {terminal ? null : <Icon src={arrowUpRight} size={14} color="muted-foreground" />}
     </Link>
   );
 }

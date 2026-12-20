@@ -164,16 +164,16 @@ updates both: the desktop app from Scoop does not update itself.
 
 ## Build from source
 
-To build and run Toolup yourself, you need [Rust](https://rustup.rs) and NSH 0.9.0:
+To build and run Toolup yourself, you need [Rust](https://rustup.rs) and NSH 0.10.1:
 
 ```bash
-curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.9.0 sh
+curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.10.1 sh
 ```
 
 On Windows, in PowerShell:
 
 ```powershell
-$env:NSH_VERSION = "v0.9.0"; irm https://nsh.dev/install.ps1 | iex
+$env:NSH_VERSION = "v0.10.1"; irm https://nsh.dev/install.ps1 | iex
 ```
 
 Then, from a clone of this repository:
@@ -256,6 +256,13 @@ file to run with `--target`. It writes the catalog it takes to your data directo
 The app's icon is `app/icon.svg`, a tile on the grid of macOS app icons. After editing it, run `scripts/icon.sh` to
 redraw `app/icon.png`, 1024 by 1024, which `nsh.json` names and every package takes its icon from. The script draws
 with headless Chrome.
+
+On macOS 26 and later the app shows `app/icon.icon` instead, an Icon Composer document (open it in Icon Composer,
+which comes with Xcode): a black fill and the prompt and cursor as two glass layers, whose dark, clear and tinted
+looks the system draws. NSH packages only the PNG, so after `nsh package . --target macos -o <out>` run
+`scripts/macos-icon.sh <out>`: it compiles the document into the bundle's `Assets.car` with Xcode 26's `actool`,
+names it in `Info.plist`, signs the bundle again as NSH did, and writes the update archive again. Keep the two
+icons alike when changing either.
 
 ### CI
 

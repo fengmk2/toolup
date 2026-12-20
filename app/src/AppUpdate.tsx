@@ -2,17 +2,17 @@
 // a new version until the app restarts into it, and the same steps in the settings, with the notes.
 // The card stays in every view, so the download shows whatever the user does meanwhile.
 import { Scroll, Text, View } from "nsh";
-import { Button, Popover, Progress, TextView } from "nsh/base";
+import { Popover, TextView } from "nsh/base";
 import { t } from "nsh/i18n";
 import { megabytes } from "./selfUpdate";
 import type { SelfUpdate, Stage } from "./selfUpdate";
+import { Button, buttonVariants } from "./ui/button";
+import { Card } from "./ui/card";
+import { popoverClass } from "./ui/popover";
+import { Progress } from "./ui/progress";
 import { figures } from "./Version";
 
 type Downloading = Extract<Stage, { stage: "downloading" }>;
-
-const primary = "px-2.5 py-1 rounded-md bg-primary active:bg-primary/90";
-const plain = "px-2.5 py-1 rounded-md border border-input active:bg-accent";
-const small = { fontSize: 12, fontWeight: "500" as const };
 
 /** The download's bar: the share received, or a pulse until the server says the size. */
 function Bar(props: { now: () => Downloading | null }) {
@@ -21,16 +21,7 @@ function Bar(props: { now: () => Downloading | null }) {
     return now?.total ? Math.min(100, (now.received / now.total) * 100) : 0;
   };
   return (
-    <Progress
-      value={share()}
-      indeterminate={!props.now()?.total}
-      accessibilityLabel={t("self_update.progress")}
-      trackClass="bg-muted rounded-full"
-      trackStyle={{ height: 4 }}
-      indicatorClass={props.now()?.total ? "bg-primary rounded-full" : "bg-primary rounded-full w-1/3 animate-pulse"}
-      indicatorStyle={{ height: 4 }}
-      testID="app-update-progress"
-    />
+    <Progress value={share()} indeterminate={!props.now()?.total} accessibilityLabel={t("self_update.progress")} testID="app-update-progress" />
   );
 }
 
@@ -77,23 +68,24 @@ export function UpdateSteps(props: { update: SelfUpdate; notes: boolean }) {
     }
   };
   const button = (label: string, onPress: () => void, testID: string, main = false) => (
-    <Button onPress={onPress} class={main ? primary : plain} testID={testID}>
-      <Text class={main ? "text-primary-foreground" : "text-foreground"} style={small}>{label}</Text>
+    <Button variant={main ? "default" : "outline"} size="sm" onPress={onPress} testID={testID}>
+      {label}
     </Button>
   );
+  const notesTrigger = buttonVariants({ variant: "outline", size: "sm" });
 
   return (
     <View style={{ gap: 8 }}>
-      <Text class="text-foreground" style={{ fontWeight: "600" }}>{title()}</Text>
+      <Text class="text-sm text-foreground">{title()}</Text>
       {kind() === "downloading" || kind() === "restarting" ? <Bar now={downloading} /> : null}
       {kind() === "downloading" ? (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Text class="text-muted-foreground" style={{ ...figures, fontSize: 12, flex: 1 }}>{downloading() ? received(downloading()!) : ""}</Text>
+          <Text class="text-xs text-muted-foreground" style={{ ...figures, flex: 1 }}>{downloading() ? received(downloading()!) : ""}</Text>
           {button(t("self_update.cancel"), props.update.cancel, "app-update-cancel")}
         </View>
       ) : null}
-      {kind() === "ready" ? <Text class="text-muted-foreground" style={{ fontSize: 12 }}>{t("self_update.on_quit")}</Text> : null}
-      {kind() === "failed" ? <Text class="text-destructive" style={{ fontSize: 12, userSelect: "text" }}>{failure() ?? ""}</Text> : null}
+      {kind() === "ready" ? <Text class="text-xs text-muted-foreground">{t("self_update.on_quit")}</Text> : null}
+      {kind() === "failed" ? <Text class="text-xs text-destructive" style={{ userSelect: "text" }}>{failure() ?? ""}</Text> : null}
       {kind() === "available" || kind() === "failed" || kind() === "ready" ? (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           {kind() === "ready"
@@ -104,15 +96,15 @@ export function UpdateSteps(props: { update: SelfUpdate; notes: boolean }) {
               placement="right"
               align="end"
               offset={12}
-              popupClass="bg-popover border border-border rounded-lg"
-              popupStyle={{ width: 400, padding: 16, gap: 8 }}
+              popupClass={popoverClass}
+              popupStyle={{ width: 400 }}
               trigger={
-                <View role="button" class={plain} testID="app-update-notes">
-                  <Text class="text-foreground" style={small}>{t("self_update.notes")}</Text>
+                <View role="button" class={notesTrigger.box} testID="app-update-notes">
+                  <Text class={notesTrigger.text}>{t("self_update.notes")}</Text>
                 </View>
               }
             >
-              <Text class="text-foreground" style={{ fontWeight: "600" }}>{t("self_update.notes_of", { version: version() })}</Text>
+              <Text class="text-sm text-popover-foreground">{t("self_update.notes_of", { version: version() })}</Text>
               <Notes markdown={found()!.notes!} height={360} />
             </Popover>
           ) : null}
@@ -125,8 +117,8 @@ export function UpdateSteps(props: { update: SelfUpdate; notes: boolean }) {
 /** The card at the foot of the sidebar, while there is an update to show (`found`). */
 export function UpdateCard(props: { update: SelfUpdate }) {
   return (
-    <View class="bg-background border border-sidebar-border rounded-lg" style={{ padding: 10, marginBottom: 8 }} testID="app-update">
+    <Card class="p-4 gap-2 shadow-none" style={{ marginBottom: 8 }} testID="app-update">
       <UpdateSteps update={props.update} notes />
-    </View>
+    </Card>
   );
 }
