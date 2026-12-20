@@ -1059,7 +1059,11 @@ fn vite_plus_keeps_node_where_path_does_not_look_yet() {
         for bin in ["vp", "node", "npm", "pnpm"] {
             link(&data.join("current/bin/vp"), &data.join("bin").join(bin));
         }
-        let mut env = BTreeMap::new();
+        // An empty Homebrew prefix: the macOS runner's own Homebrew has a `node`.
+        let mut env = BTreeMap::from([(
+            "HOMEBREW_PREFIX".to_string(),
+            base.join("brew").display().to_string(),
+        )]);
         if vp_home.is_some() {
             env.insert("VP_HOME".to_string(), data.display().to_string());
         }
@@ -1264,16 +1268,21 @@ fn vite_plus_keeps_npm_yarn_and_bun_and_a_node_keeps_its_own() {
 #[test]
 fn bun_from_its_script_is_found_where_the_script_puts_it() {
     let root = tempfile::tempdir().unwrap();
-    let home = root.path().canonicalize().unwrap().join("home");
+    let base = root.path().canonicalize().unwrap();
+    let home = base.join("home");
     executable(&home.join(".bun/bin/bun"), "1.4.5");
-    // The script adds `~/.bun/bin` to the shell's profile, which this PATH has not read yet.
+    // The script adds `~/.bun/bin` to the shell's profile, which this PATH has not read yet. The
+    // Homebrew prefix is empty, so a `bun` in the machine's own Homebrew stays out.
     let machine = Machine {
         platform: Platform::Macos,
         arch: Arch::Arm64,
         home: home.clone(),
         path: vec![],
         pathext: Vec::new(),
-        env: BTreeMap::new(),
+        env: BTreeMap::from([(
+            "HOMEBREW_PREFIX".to_string(),
+            base.join("brew").display().to_string(),
+        )]),
     };
     let report = scan(Catalog::builtin(), &machine);
     assert_eq!(
