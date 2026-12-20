@@ -1040,6 +1040,84 @@ fn vite_plus_says_which_node_and_pnpm_it_keeps() {
 }
 
 #[test]
+fn vite_plus_holds_only_an_exact_default() {
+    // Since Vite+ 1.11 (voidzero-dev/vite-plus#3806), `vp env list` also marks as the default the
+    // version a floating default resolves to: `lts` for Node.js, `latest` for npm. Only
+    // `vp env default <component>` tells an exact version from those. These answers are what
+    // Vite+ 1.11.1 printed after `vp env default lts`, `vp env default npm@latest` and
+    // `vp env default pnpm@10.34.10`.
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().canonicalize().unwrap();
+    let home = base.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let data = home.join(".local/share/vite-plus");
+    let config = home.join(".config/vite-plus/config.json");
+    let config = config.display();
+    let list = r#"{"node": [{"version": "24.24.0", "current": false, "default": false}, {"version": "26.15.1", "current": true, "default": true}],
+        "package_managers": {"bun": [], "npm": [{"version": "12.2.3", "current": false, "default": true}], "pnpm": [{"version": "10.34.10", "current": false, "default": true}], "yarn": []}}"#;
+    let current = r#"{"node": {"version": "26.15.1", "source": "default", "installed": true, "mode": "managed"}}"#;
+    let answers = [
+        ("env list --json", list.to_string()),
+        ("env current --json", current.to_string()),
+        (
+            "env current npm --json",
+            manager_current("npm", "12.2.3", "default", true),
+        ),
+        (
+            "env current pnpm --json",
+            manager_current("pnpm", "10.34.10", "default", true),
+        ),
+        (
+            "env default node",
+            format!(
+                "Default Node.js version: lts\n  Currently resolves to: 26.15.1\n  Set via: {config}"
+            ),
+        ),
+        (
+            "env default npm",
+            format!("Default npm version: latest\n  Set via: {config}"),
+        ),
+        (
+            "env default pnpm",
+            format!("Default pnpm version: 10.34.10\n  Set via: {config}"),
+        ),
+    ];
+    let cases: String = answers
+        .iter()
+        .map(|(asked, answer)| format!("\"{asked}\") cat <<'END'\n{answer}\nEND\n;;\n"))
+        .collect();
+    common::script(
+        &data.join("current/bin/vp"),
+        &format!("case \"$*\" in\n{cases}*) echo \"vp v1.11.1\" ;;\nesac"),
+    );
+    for bin in ["vp", "node", "npm", "npx", "pnpm"] {
+        link(&data.join("current/bin/vp"), &data.join("bin").join(bin));
+    }
+    let machine = Machine {
+        platform: Platform::Macos,
+        arch: Arch::Arm64,
+        home: home.clone(),
+        path: vec![data.join("bin")],
+        pathext: Vec::new(),
+        // An empty Homebrew prefix: the macOS runner's own Homebrew has a `node`.
+        env: BTreeMap::from([(
+            "HOMEBREW_PREFIX".to_string(),
+            base.join("brew").display().to_string(),
+        )]),
+    };
+    let report = scan(Catalog::builtin(), &machine);
+    let held = |id: &str| -> Vec<(SourceKind, Option<String>, bool)> {
+        let all = instances(&report, id).iter();
+        all.map(|i| (i.source, i.version.clone(), i.held)).collect()
+    };
+    let version = |text: &str| Some(text.to_string());
+    use SourceKind::VitePlus;
+    assert_eq!(held("node"), [(VitePlus, version("26.15.1"), false)]);
+    assert_eq!(held("npm"), [(VitePlus, version("12.2.3"), false)]);
+    assert_eq!(held("pnpm"), [(VitePlus, version("10.34.10"), true)]);
+}
+
+#[test]
 fn vite_plus_keeps_node_where_path_does_not_look_yet() {
     // Toolup started before Vite+'s install script added its `bin` to the shell's profile, or
     // from the Dock: its PATH lacks that directory. `VP_HOME` may move Vite+ anywhere.

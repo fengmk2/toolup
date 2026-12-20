@@ -8,7 +8,9 @@
 //! `vp env current` says which version the shims run there and whether Vite+ downloaded it. Toolup
 //! goes by that. `vp env list` shows every version Vite+ keeps, the Node.js and pnpm its install
 //! script used for Vite+'s own package among them, and does not say how each one came
-//! (voidzero-dev/vite-plus#3847): Toolup reads only the user's exact defaults from it.
+//! (voidzero-dev/vite-plus#3847): Toolup reads only which version it marks as the default. Since
+//! Vite+ 1.11 a default that follows releases (`lts`, `latest`) marks the version it selects too,
+//! so `vp env default` tells Toolup whether the user set that exact version.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -93,8 +95,9 @@ pub fn beside(machine: &Machine, shim: &Path) -> Option<PathBuf> {
     machine.executable_in(shim.parent()?, "vp").or_else(linked)
 }
 
-/// One version `vp env list` shows. `default`: the user set this exact version as the default,
-/// as `vp env default 24.24.0` does. A default that follows releases (`lts`, `latest`) marks none.
+/// One version `vp env list` shows. `default`: the user's default selects this version, as that
+/// exact version (`vp env default 24.24.0`) or, since Vite+ 1.11, as a release line it follows
+/// (`lts`, `npm@latest`). Before 1.11 only an exact default marked one.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Listed {
     pub version: String,
@@ -159,6 +162,10 @@ pub struct State {
     /// What `vp env current` said of each component the scan asked about. One it left out did
     /// not answer.
     pub current: Vec<(Component, Current)>,
+    /// What `vp env default` printed of each component the scan asked about whose listed versions
+    /// include a default: the version or release line the user set (`24.24.0`, `lts`, `latest`),
+    /// or `None` when the user set none. One it left out printed no line Toolup reads.
+    pub defaults: Vec<(Component, Option<String>)>,
 }
 
 impl State {
@@ -178,9 +185,20 @@ impl State {
         found.map(|(_, current)| current)
     }
 
-    /// The user set an exact default, which Toolup leaves as it is.
+    /// The user set an exact default, which Toolup leaves as it is: `vp env list` marks a version
+    /// as the default and `vp env default` names that version. When `vp env default` printed no
+    /// line Toolup reads, the mark decides alone: Vite+ before 1.11 marked only exact defaults.
     pub fn held(&self, component: Component) -> bool {
-        self.listed(component).iter().any(|listed| listed.default)
+        let mut marked = self
+            .listed(component)
+            .iter()
+            .filter(|listed| listed.default);
+        let said = self.defaults.iter().find(|(asked, _)| *asked == component);
+        match said {
+            Some((_, Some(selector))) => marked.any(|listed| listed.version == *selector),
+            Some((_, None)) => false,
+            None => marked.next().is_some(),
+        }
     }
 
     /// The shims run another Node.js found on PATH before Vite+'s.
@@ -236,31 +254,70 @@ pub fn state(vp: &Path, machine: &Machine, components: &[Component]) -> Option<S
         bun: Vec<Listed>,
     }
     // Each answer may wait on a registry: they come at once.
-    let (list, current) = std::thread::scope(|scope| {
-        let asked: Vec<_> = components
+    std::thread::scope(|scope| {
+        let current: Vec<_> = components
             .iter()
             .map(|&component| {
                 let answer = scope.spawn(move || current_of(vp, machine, component));
                 (component, answer)
             })
             .collect();
-        let list: Option<List> = ask(vp, machine, &["list"]).ok();
-        let current: Vec<(Component, Current)> = asked
+        let list: List = ask(vp, machine, &["list"]).ok()?;
+        let managers = list.package_managers;
+        let mut state = State {
+            node: list.node,
+            npm: managers.npm,
+            pnpm: managers.pnpm,
+            yarn: managers.yarn,
+            bun: managers.bun,
+            current: Vec::new(),
+            defaults: Vec::new(),
+        };
+        // Only a component with a version marked as the default can be held.
+        let defaults: Vec<_> = components
+            .iter()
+            .filter(|&&component| state.listed(component).iter().any(|listed| listed.default))
+            .map(|&component| {
+                let answer = scope.spawn(move || default_of(vp, machine, component));
+                (component, answer)
+            })
+            .collect();
+        state.current = current
             .into_iter()
             .filter_map(|(component, answer)| Some((component, answer.join().ok()?.ok()?)))
             .collect();
-        (list, current)
-    });
-    let list = list?;
-    let managers = list.package_managers;
-    Some(State {
-        node: list.node,
-        npm: managers.npm,
-        pnpm: managers.pnpm,
-        yarn: managers.yarn,
-        bun: managers.bun,
-        current,
+        state.defaults = defaults
+            .into_iter()
+            .filter_map(|(component, answer)| Some((component, answer.join().ok().flatten()?)))
+            .collect();
+        Some(state)
     })
+}
+
+/// The default the user set for `component`, as `vp env default <component>` prints it from the
+/// home directory. `vp env default` has no `--json`: Toolup reads its first line,
+/// `Default Node.js version: lts` or `Default pnpm version: 10.34.10`. `Some(None)` when the user
+/// set none (`Default pnpm version: not configured`, `No default Node.js version configured.`),
+/// `None` when the first line is neither.
+fn default_of(vp: &Path, machine: &Machine, component: Component) -> Option<Option<String>> {
+    let words = ["env", "default", component.as_str()].map(str::to_string);
+    let output = process::run_in(vp, &words, &[], Some(&machine.home), LIMIT)?;
+    let name = match component {
+        Component::Node => "Node.js",
+        other => other.as_str(),
+    };
+    let line = output.stdout.lines().next()?.trim();
+    if line.starts_with(&format!("No default {name} version")) {
+        return Some(None);
+    }
+    let selector = line.strip_prefix(&format!("Default {name} version: "))?;
+    // A package manager's default may end in `+<hash>`, which `vp env list` leaves out.
+    let selector = selector.split('+').next().unwrap_or_default().trim();
+    match selector {
+        "" => None,
+        "not configured" => Some(None),
+        selector => Some(Some(selector.to_string())),
+    }
 }
 
 /// The Node.js the home directory runs, as `vp env current` says. Its version is the newest one
