@@ -232,13 +232,22 @@ scan now runs an npm it finds off PATH with that npm's directory first in PATH. 
 That run adds a third open finding. On macOS the scan lists gemini-cli from npm without its executable: npm linked
 `gemini` into `/opt/homebrew/bin`, which is off PATH there, as with the uv tool above.
 
+The nightly runs of 2026-12-17 to 2026-12-20 failed npm@vite-plus on all four runners. Vite+ 1.11.1 installed npm
+12.2.3, and the update refused it as held. Since Vite+ 1.11 (voidzero-dev/vite-plus#3806), `vp env list` also marks
+as the default the version that a default following releases selects (`npm@latest`, `lts`), and the scan took that
+mark for an exact version the user set. For a component the list marks, the scan now reads the setting from
+`vp env default <component>` and holds the installation only when the setting is that version. The recipe then
+passed with the real Vite+ 1.11.1 in an empty home on an Apple silicon Mac, and on all four runners (run
+50591519356, 2026-12-20). The run of 2026-12-18 also failed fd@direct on Linux x64, which passed on the other three
+nights. Nobody has looked into that failure.
+
 The Package workflow packages the windowed app on the three systems and opens each package once (pull request 3,
 2026-12-11). macOS gets one universal app, x86_64 and arm64, 22 MB as a zip, with an ad hoc signature and nothing
-more. Built on Ubuntu 24.04 with GTK 4.14.5, the Linux app opens a 1200 by 800 window on x64 and on arm64, on a
-virtual display. On Windows (Server 2025, x64) NSH also compiles an Inno Setup installer: it puts the app in
-`%LOCALAPPDATA%\Programs\Toolup` without administrator rights, and the installed app opens its window. The macOS
-and Windows runners' screens are 1024 wide, and the window fills that width. Before nsh.json set a size, the Linux
-window opened 390 wide.
+more. With NSH 0.10.1 and the redesigned window (2026-12-20) the zip is 37 MB. Built on Ubuntu 24.04 with GTK
+4.14.5, the Linux app opens a 1200 by 800 window on x64 and on arm64, on a virtual display. On Windows (Server 2025,
+x64) NSH also compiles an Inno Setup installer: it puts the app in `%LOCALAPPDATA%\Programs\Toolup` without
+administrator rights, and the installed app opens its window. The macOS and Windows runners' screens are 1024 wide,
+and the window fills that width. Before nsh.json set a size, the Linux window opened 390 wide.
 
 Toolup 0.1.0 is the first release (2026-12-11). Merging the release PR started the Release workflow, which packaged
 the app on the three systems and created a draft with five files, `SHA256SUMS` and a build attestation for each file.
@@ -341,7 +350,10 @@ On macOS 26 and later the package shows `app/icon.icon` instead, compiled into `
 macOS 27.4 with Xcode 27.3, an arm64 package signed ad hoc came out with the icon of the document in the light
 and dark looks, as `NSWorkspace` draws it; the bundle and the unpacked update archive pass
 `codesign --verify --deep --strict`. Nobody has updated an installed app from such an archive, the clear and tinted
-looks were seen only in Icon Composer's renders, and the Package workflow has not run the script yet.
+looks were seen only in Icon Composer's renders. The Package workflow ran the script with Xcode 26 on the
+`macos-latest` runner (run 50591514218, 2026-12-20): the universal app got the icon, and both update archives were
+written again. NSH 0.10 signs a macOS package, and writes its update archives, only with `--sign`, so the workflow
+passes `--sign -`, the ad hoc signature NSH 0.9 gave by itself.
 
 ## Not built yet
 
