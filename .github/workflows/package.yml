@@ -59,6 +59,9 @@ jobs:
             os: macos-latest
             target: macos
             arch: universal
+            # NSH 0.10 leaves a macOS package unsigned without --sign, and writes no update
+            # archive for it. `-` signs it ad hoc, as NSH 0.9 did by itself.
+            sign: "-"
           # The Linux app links the GTK of the system it is built on: GTK 4.14 and glibc 2.39
           # on Ubuntu 24.04. `ubuntu-latest` would ask for a newer glibc.
           - name: Linux (x86_64)
@@ -134,7 +137,7 @@ jobs:
       # -v shows cargo's output. Without it a build of many minutes prints nothing.
       - name: Package
         timeout-minutes: 90
-        run: nsh package . --target ${{ matrix.target }} ${{ matrix.arch && format('--arch {0}', matrix.arch) || '' }} -o out -v
+        run: nsh package . --target ${{ matrix.target }} ${{ matrix.arch && format('--arch {0}', matrix.arch) || '' }} ${{ matrix.sign && format('--sign {0}', matrix.sign) || '' }} -o out -v
 
       # NSH packages app/icon.png alone. macOS 26 and later show app/icon.icon, which the script
       # compiles into the bundle with the actool of Xcode 26 or later, the newest on the runner.
