@@ -467,7 +467,9 @@ fn sum_of(text: &str, asset: &str) -> Option<String> {
     by_name.or(alone).map(|sum| sum.to_ascii_lowercase())
 }
 
-/// The SHA-256 GitHub keeps for a release file. This is the one request to GitHub's API.
+/// The SHA-256 GitHub keeps for a release file. This is the one request to GitHub's API, which
+/// takes 60 requests an hour from an address without a token. `latest::Https` sends the token in
+/// `GH_TOKEN` or `GITHUB_TOKEN`.
 fn github_digest(repo: &str, tag: &str, asset: &str, web: &dyn Web) -> Result<String, String> {
     let url = format!("https://api.github.com/repos/{repo}/releases/tags/{tag}");
     let text = web

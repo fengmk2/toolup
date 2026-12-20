@@ -10,6 +10,8 @@
 //!
 //! A registry whose mirror the user turned on is read at the mirror: an update installs from
 //! there, and a mirror may be behind. Every request goes through the proxy the user set.
+//! GitHub's API takes 60 requests an hour from an address without a token, so a request to it
+//! carries the token in `GH_TOKEN` or `GITHUB_TOKEN`. No other host gets the token.
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -88,31 +90,36 @@ const DOWNLOAD_LIMIT: Duration = Duration::from_secs(30 * 60);
 #[cfg(feature = "http")]
 pub struct Https {
     agent: ureq::Agent,
+    /// The token for GitHub's API.
+    token: Option<String>,
 }
 
 #[cfg(feature = "http")]
 impl Default for Https {
-    /// Through the proxy the environment of this program names.
+    /// Through the proxy the environment of this program names, without a token.
     fn default() -> Https {
-        Https::through(ureq::Proxy::try_from_env())
+        Https::through(ureq::Proxy::try_from_env(), None)
     }
 }
 
 #[cfg(feature = "http")]
 impl Https {
-    fn through(proxy: Option<ureq::Proxy>) -> Https {
+    fn through(proxy: Option<ureq::Proxy>, token: Option<String>) -> Https {
         let agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(20)))
             .user_agent(concat!("toolup/", env!("CARGO_PKG_VERSION")))
             .proxy(proxy)
+            // A redirect may name another host, which must not get the token for GitHub's API.
+            .redirect_auth_headers(ureq::config::RedirectAuthHeaders::Never)
             .build()
             .into();
-        Https { agent }
+        Https { agent, token }
     }
 
     /// Through the proxy the user set in Toolup. Without one, through the proxy the environment
     /// of `machine` names for HTTPS, as curl reads it. `NO_PROXY` lists the hosts to reach
-    /// directly.
+    /// directly. A request to GitHub's API carries the token in `GH_TOKEN`, else in
+    /// `GITHUB_TOKEN`: the GitHub CLI reads them in this order.
     pub fn of(machine: &Machine) -> Https {
         let settings = Settings::load(machine);
         let var = |names: &[&str]| names.iter().find_map(|name| machine.var(name));
@@ -142,7 +149,27 @@ impl Https {
             }
             proxy.build().ok()
         });
-        Https::through(proxy)
+        let token = var(&["GH_TOKEN", "GITHUB_TOKEN"]).map(str::to_string);
+        Https::through(proxy, token)
+    }
+
+    /// The `Authorization` header for a request to `url`. Only GitHub's API, over HTTPS, gets
+    /// the token.
+    fn authorization(&self, url: &str) -> Option<String> {
+        let token = self.token.as_deref()?;
+        let uri: ureq::http::Uri = url.parse().ok()?;
+        let api = uri.scheme() == Some(&ureq::http::uri::Scheme::HTTPS)
+            && uri.host() == Some("api.github.com");
+        api.then(|| format!("Bearer {token}"))
+    }
+
+    /// `request` for `url`, with the token when `url` is GitHub's API. The agent drops the header
+    /// when it follows a redirect.
+    fn signed<B>(&self, request: ureq::RequestBuilder<B>, url: &str) -> ureq::RequestBuilder<B> {
+        match self.authorization(url) {
+            Some(value) => request.header(ureq::http::header::AUTHORIZATION, value),
+            None => request,
+        }
     }
 }
 
@@ -151,8 +178,7 @@ impl Web for Https {
     fn landing(&self, url: &str) -> Result<String, String> {
         use ureq::ResponseExt;
         let response = self
-            .agent
-            .head(url)
+            .signed(self.agent.head(url), url)
             .call()
             .map_err(|error| error.to_string())?;
         Ok(response.get_uri().to_string())
@@ -160,8 +186,7 @@ impl Web for Https {
 
     fn text(&self, url: &str) -> Result<String, String> {
         let mut response = self
-            .agent
-            .get(url)
+            .signed(self.agent.get(url), url)
             .call()
             .map_err(|error| error.to_string())?;
         response
@@ -174,7 +199,7 @@ impl Web for Https {
 
     fn open(&self, url: &str) -> Result<Box<dyn Read + Send>, String> {
         // The agent's limit is for a page. A release file takes as long as the connection needs.
-        let request = self.agent.get(url).config();
+        let request = self.signed(self.agent.get(url), url).config();
         let request = request
             .timeout_global(None)
             .timeout_connect(Some(Duration::from_secs(20)))
@@ -738,5 +763,49 @@ mod tests {
                 .unwrap_err()
                 .contains("shows no version")
         );
+    }
+
+    /// GitHub's API takes 60 requests an hour from an address without a token, and a shared
+    /// runner spends them: the digest of fd's release came back as HTTP 403 (2026-12-18).
+    #[cfg(feature = "http")]
+    #[test]
+    fn signs_only_requests_to_githubs_api_with_the_token_the_environment_names() {
+        use crate::catalog::Platform;
+        use crate::machine::Arch;
+        let machine = |env: &[(&str, &str)]| Machine {
+            platform: Platform::Linux,
+            arch: Arch::X64,
+            home: std::env::temp_dir().join("toolup-no-home"),
+            path: Vec::new(),
+            pathext: Vec::new(),
+            env: env
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .collect(),
+        };
+        const API: &str = "https://api.github.com/repos/sharkdp/fd/releases/tags/v10.5.2";
+
+        let https = Https::of(&machine(&[("GITHUB_TOKEN", "job")]));
+        assert_eq!(https.authorization(API).as_deref(), Some("Bearer job"));
+        // A release file redirects to another host, and a page or a registry is no API of GitHub.
+        for url in [
+            "https://github.com/sharkdp/fd/releases/download/v10.5.2/fd.tar.gz",
+            "https://github.com/sharkdp/fd/releases/latest",
+            "https://registry.npmjs.org/npm/latest",
+            "http://api.github.com/repos/sharkdp/fd/releases/tags/v10.5.2",
+            "https://api.github.com.example.test/repos/sharkdp/fd/releases/tags/v10.5.2",
+        ] {
+            assert_eq!(https.authorization(url), None, "{url}");
+        }
+
+        // The GitHub CLI reads GH_TOKEN before GITHUB_TOKEN.
+        let both = Https::of(&machine(&[("GH_TOKEN", "mine"), ("GITHUB_TOKEN", "job")]));
+        assert_eq!(both.authorization(API).as_deref(), Some("Bearer mine"));
+        let gh = Https::of(&machine(&[("GH_TOKEN", "mine")]));
+        assert_eq!(gh.authorization(API).as_deref(), Some("Bearer mine"));
+
+        assert_eq!(Https::of(&machine(&[])).authorization(API), None);
+        let empty = Https::of(&machine(&[("GITHUB_TOKEN", "")]));
+        assert_eq!(empty.authorization(API), None);
     }
 }
