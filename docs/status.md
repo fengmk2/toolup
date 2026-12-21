@@ -301,6 +301,14 @@ desktop app's window, and committed the tap and `bucket/` to `main`
 `releases/latest/download/latest.json` names 0.6.0, and the one-line installs from the published release put 0.6.0 on an
 Apple silicon Mac and in Alpine on x86_64. No installed app has taken 0.6.0 from GitHub yet.
 
+0.7.0 brings the redesigned window and the fixes the recipe runs found (2026-12-21, not released). It is the first
+release built with NSH 0.10.1. The Package workflow packaged the redesigned window on the four platforms with that
+NSH, the macOS icon included ([run 50591514218](https://github.com/fengmk2/toolup/actions/runs/50591514218)). An
+installed app up to 0.6.0 updates itself with NSH 0.9.0's updater. In the source of the two `nsh-updater` crates, the
+manifest's fields and the signature check are the same. From 0.7.0 on, an update on macOS keeps the `.app` directory
+and swaps its `Contents`, as NSH 0.10.1 does. No installed app has updated from 0.6.0 to a build of NSH 0.10.1 yet:
+the Update rehearsal workflow can run it once 0.7.0 is published.
+
 Toolup 0.5.0 came out on 2026-12-13. It installs Node.js, pnpm, npm, Yarn and Bun through Vite+, switches the
 language and the appearance in the settings, and adds the terminal app for Windows x86_64,
 `toolup-tui-0.5.0-windows-x86_64.zip`. The Release workflow started each terminal package once, the Windows one in a

@@ -3,6 +3,48 @@
 Toolup's releases, newest first. Versions follow [Semantic Versioning](https://semver.org): before 1.0, a minor
 version may change what the one before it did. The Release workflow takes a version's notes from its section here.
 
+## 0.7.0 - 2026-12-21
+
+A redesigned desktop window, and fixes that runs of every catalog recipe on macOS, Linux and Windows turned up.
+
+- The desktop window has a new design, in light and dark: a grey sidebar and page with white cards, placeholders
+  while the scan runs, the scan's figures on cards, and one Tasks list whose rows open to show a task's output. The
+  terminal app keeps its look.
+- A new black app icon. On macOS 26 and later the system draws it from an Icon Composer document.
+- A window started from the Dock or a launcher has no Homebrew on PATH. The scan now finds the commands of Homebrew
+  formulae there, keg-only ones such as rustup included, and the global packages of the npm that Vite+ or Homebrew
+  keeps. A task runs a package manager it finds off PATH with that directory first in PATH, so Homebrew's npm finds
+  its node, and finds cargo in the keg of a rustup that Homebrew linked alone.
+- uv installs a tool on a Python that uv manages (`--managed-python`), and an update moves a tool built on the
+  system's Python there. On macOS a tool no longer stays on macOS's own Python 3.9, where pre-commit could not update
+  past 4.3.0. The first time, uv downloads that Python from GitHub, about 70 MB.
+- On Windows, with Toolup started from a PowerShell 7 terminal, the install scripts of uv, Vite+, Claude Code and Bun
+  failed in Windows PowerShell, which loaded PowerShell 7's modules. Toolup now runs Windows PowerShell without them.
+- Vite+ 1.11 marks as the default the version that `lts` or `latest` selects, and Toolup took that mark for a version
+  you set and refused to update npm, pnpm or Node.js through Vite+. It now holds a Vite+ default only when you set
+  that exact version.
+- For an official binary from GitHub, the request for the release file's SHA-256 carries the token in `GH_TOKEN` or
+  `GITHUB_TOKEN` when you set one. GitHub's API takes 60 requests an hour from an address without a token. No other
+  host gets the token.
+
+Packages:
+
+- macOS: one universal desktop app for Apple silicon and Intel, and the terminal app for each of them.
+- Linux: the desktop app and the terminal app for x86_64 and aarch64. The desktop app needs GTK 4.14 or newer:
+  Ubuntu 24.04, Debian 13, Fedora 40 or later. The terminal app comes as a build for glibc 2.17 or newer and as
+  the musl build.
+- Windows: the desktop app for x86_64, as a zip and as an installer that needs no administrator rights, and the
+  terminal app for x86_64, `toolup-tui-<version>-windows-x86_64.zip`.
+- `install.sh` and `install.ps1`, the install scripts.
+
+Linux and Windows are still previews: the desktop app has not run an install, an update or a removal on them. CI
+runs every catalog recipe there through the same planner and tasks.
+
+`SHA256SUMS` holds each file's SHA-256. `gh attestation verify <file> --repo fengmk2/toolup` checks that a file was
+built by this repository's Release workflow. `latest.json` and `latest.json.sig` are the signed manifest the desktop
+app updates from. The desktop app 0.3.0 and later offers this version on its own: 0.5.2 and later at the foot of the
+sidebar, 0.5.1 and earlier in an alert.
+
 ## 0.6.0 - 2026-12-14
 
 Install scripts, a musl build that runs on Alpine, a Scoop bucket, and Toolup's first features for Windows.
