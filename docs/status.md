@@ -238,8 +238,16 @@ as the default the version that a default following releases selects (`npm@lates
 mark for an exact version the user set. For a component the list marks, the scan now reads the setting from
 `vp env default <component>` and holds the installation only when the setting is that version. The recipe then
 passed with the real Vite+ 1.11.1 in an empty home on an Apple silicon Mac, and on all four runners (run
-50591519356, 2026-12-20). The run of 2026-12-18 also failed fd@direct on Linux x64, which passed on the other three
-nights. Nobody has looked into that failure.
+50591519356, 2026-12-20).
+
+The run of 2026-12-18 also failed fd@direct on Linux x64, which passed on the other three nights. GitHub's API
+answered the request for the release file's SHA-256 with HTTP 403: it takes 60 requests an hour from an address
+without a token, the runners share addresses, and the request carried no token. A request to `https://api.github.com`
+now carries `GH_TOKEN`, else `GITHUB_TOKEN`, the order the GitHub CLI reads them in, and no other host gets the token.
+The recipe runs already pass the job's token in `GITHUB_TOKEN`. fd@direct then passed on both Linux runners (run
+50630153205, 2026-12-20), and GitHub accepted that token. One run cannot show the 403 is gone, since it came on one
+night of four. A token GitHub refuses now fails that request with HTTP 401, where the request without a token might
+have passed.
 
 The Package workflow packages the windowed app on the three systems and opens each package once (pull request 3,
 2026-12-11). macOS gets one universal app, x86_64 and arm64, 22 MB as a zip, with an ad hoc signature and nothing
