@@ -132,10 +132,13 @@ pub(crate) fn off_path(
         SourceKind::Homebrew => sources::homebrew_command(layout, machine, &package.name, bin),
         SourceKind::Cargo => machine.executable_in(&layout.cargo_home.join("bin"), bin),
         SourceKind::Npm => {
-            // On Windows npm writes a script into its prefix, which leads to no place.
+            // On Windows npm writes a script into its prefix, which leads to no place. A program
+            // of that name is not npm's: a Node.js has its `node.exe` there, and the npm package
+            // `node` adds a `node.cmd`.
             let dir = sources::npm_commands(machine, package.location.as_deref()?)?;
+            let script = |path: &PathBuf| path.extension().is_some_and(|ext| ext == "cmd");
             match machine.platform {
-                Platform::Windows => machine.executable_in(&dir, bin),
+                Platform::Windows => machine.executable_in(&dir, bin).filter(script),
                 _ => first_in(vec![dir]),
             }
         }

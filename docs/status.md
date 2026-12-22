@@ -221,8 +221,11 @@ test that reproduces it, and a fix (2026-12-15):
   that Python from GitHub, about 70 MB on an Apple silicon Mac, and the mirror preset has no mirror for it.
 
 Two smaller findings came out of that run. The scan listed a uv tool off PATH without its executable, which it now
-finds (2026-12-22). On Windows it lists gemini-cli twice: once as the `gemini.cmd` that npm put in its prefix, from an
-unknown source, and once from npm, without an executable. That one stays open until a run on Windows.
+finds (2026-12-22). On Windows it listed gemini-cli twice: once as the `gemini.cmd` that npm put in its prefix, from an
+unknown source, and once from npm. npm writes a script there where it makes a link on the other systems, and a script
+does not lead to its package. The runner's Yarn showed twice for the same reason, and so would a uv tool whose
+directory is on PATH. The scan now gives the file to the package that npm's or uv's record puts there (2026-12-23).
+Unit tests cover it on a simulated Windows machine. A recipe run on Windows has yet to show it.
 
 The run after those fixes (run 49496183415, 2026-12-15) passed 77 of the 80. Three failed on macOS, and each now has
 a fix:
@@ -259,6 +262,9 @@ The recipe runs already pass the job's token in `GITHUB_TOKEN`. fd@direct then p
 50630153205, 2026-12-20), and GitHub accepted that token. One run cannot show the 403 is gone, since it came on one
 night of four. A token GitHub refuses now fails that request with HTTP 401, where the request without a token might
 have passed.
+
+The run of 2026-12-22 (run 51101672058) passed all 83 recipe runs, the first with Go: Homebrew installed Go 1.27.5 on macOS
+and on both Linux runners, and Toolup uninstalled it. The update had nothing newer to install.
 
 The Package workflow packages the windowed app on the three systems and opens each package once (pull request 3,
 2026-12-11). macOS gets one universal app, x86_64 and arm64, 22 MB as a zip, with an ad hoc signature and nothing

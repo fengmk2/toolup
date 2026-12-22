@@ -19,6 +19,8 @@ Packages the catalog does not list can be updated and uninstalled, and the page 
   and does not run, update or delete it.
 - The question before a Homebrew uninstall says that Homebrew then also removes the dependencies nothing needs.
 - An update through cargo builds a crate with the features it was installed with.
+- On Windows, a tool installed with npm, or with uv into a directory on PATH, shows once. The scan listed its command a
+  second time, from an unknown source.
 - Go is in the catalog: through Homebrew on macOS and Linux. The scan finds a Go from go.dev's own package in
   `/usr/local/go`, also when a window from the Dock does not have it on PATH.
 

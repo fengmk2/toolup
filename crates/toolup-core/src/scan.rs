@@ -340,6 +340,30 @@ fn find(
     let mut tools = Vec::new();
     for (tool, mut instances) in found_tools {
         let ours = packages.iter().filter(|package| is_tool(tool, package));
+        // On Windows npm writes a script for a command and uv copies a starter. Neither leads to
+        // the package, but the record of npm or uv says where it is: the executable there is the
+        // package's, also when the prefix is a Node.js that a version manager or Scoop keeps.
+        let recorded = |source: SourceKind| {
+            machine.platform == Platform::Windows
+                && matches!(source, SourceKind::Npm | SourceKind::Uv)
+        };
+        for package in ours.clone().filter(|package| recorded(package.source)) {
+            let started_by = |instance: &&mut Instance| {
+                let command = || outside::off_path(package, &instance.bin, layout, machine);
+                !recorded(instance.source)
+                    && package.bins.contains(&instance.bin)
+                    && command().map(|path| sources::real(&path)) == instance.real_path
+            };
+            for instance in instances.iter_mut().filter(started_by) {
+                instance.source = package.source;
+                instance.manager = None;
+                instance.package = Some(package.name.clone());
+                // An update replaces the version on record. The command may print another one:
+                // Yarn and pnpm run the version that the directory they start in asks for.
+                instance.version = package.version.clone().or(instance.version.take());
+                instance.held = package.held;
+            }
+        }
         // WinGet says where the installers of its packages put them (Git for Windows in
         // `Program Files\Git`): an executable there of unknown origin is the package's. Where
         // WinGet does not know, the package claims one in the directories installers use.
@@ -908,21 +932,214 @@ fn probe_versions(
     found.into_inner().unwrap()
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
-    use std::os::unix::fs::PermissionsExt;
 
     use super::*;
     use crate::machine::Arch;
+    #[cfg(unix)]
     use crate::winget::Installed;
 
+    /// A command that prints nothing, so the scan learns no version from it.
     fn executable(path: &Path) {
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, "#!/bin/sh\n").unwrap();
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        script(path, "exit 0", "@exit /b 0");
     }
 
+    /// A command that runs `sh` here and `batch` on Windows.
+    fn script(path: &Path, sh: &str, batch: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let text = match cfg!(windows) {
+            true => format!("{batch}\r\n"),
+            false => format!("#!/bin/sh\n{sh}\n"),
+        };
+        std::fs::write(path, text).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
+    /// A Windows machine with `path` on PATH.
+    fn windows(home: PathBuf, path: Vec<PathBuf>) -> Machine {
+        Machine {
+            platform: Platform::Windows,
+            arch: Arch::X64,
+            home,
+            path,
+            pathext: vec![".exe".to_string(), ".cmd".to_string()],
+            env: BTreeMap::new(),
+        }
+    }
+
+    fn package(source: SourceKind, name: &str, bin: &str, location: PathBuf) -> Package {
+        std::fs::create_dir_all(&location).unwrap();
+        Package {
+            source,
+            name: name.to_string(),
+            version: Some("1.2.3".to_string()),
+            bins: vec![bin.to_string()],
+            requested: true,
+            held: false,
+            location: Some(location),
+            installed_at: None,
+            needs: Vec::new(),
+        }
+    }
+
+    /// Source, package, path, on PATH, active: what the scan says of each installation of `id`.
+    type Found = (SourceKind, Option<String>, Option<PathBuf>, bool, bool);
+
+    fn installations(
+        machine: &Machine,
+        id: &str,
+        records: Vec<Package>,
+        late: Vec<Package>,
+    ) -> Vec<Found> {
+        let layout = Layout::of(machine);
+        let (tools, _, _) = find(Catalog::builtin(), machine, &layout, records, || late);
+        let tool = tools.iter().find(|tool| tool.id == id).unwrap();
+        let instances = tool.instances.iter();
+        instances
+            .map(|i| {
+                let package = i.package.clone();
+                (i.source, package, i.path.clone(), i.on_path, i.active)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_script_npm_wrote_into_its_prefix_on_windows_is_the_packages() {
+        // On Windows npm writes `gemini.cmd` into its prefix. It is no link, so its path does not
+        // lead to the package.
+        let root = tempfile::tempdir().unwrap();
+        let prefix = root.path().join("npm-prefix");
+        let gemini = prefix.join("gemini.cmd");
+        executable(&gemini);
+        let name = "@google/gemini-cli";
+        let modules = prefix.join("node_modules");
+        let npm = || {
+            let location = modules.join("@google").join("gemini-cli");
+            vec![package(SourceKind::Npm, name, "gemini", location)]
+        };
+        let machine = windows(root.path().join("home"), vec![prefix.clone()]);
+        let from_npm = |on_path: bool, active: bool| {
+            let (package, path) = (Some(name.to_string()), Some(gemini.clone()));
+            (SourceKind::Npm, package, path, on_path, active)
+        };
+        assert_eq!(
+            installations(&machine, "gemini-cli", Vec::new(), npm()),
+            [from_npm(true, true)]
+        );
+
+        // A `gemini` elsewhere on PATH is not npm's, and shadows the one that is.
+        let scripts = root.path().join("scripts");
+        let own = scripts.join("gemini.cmd");
+        executable(&own);
+        let machine = windows(root.path().join("home"), vec![scripts, prefix.clone()]);
+        assert_eq!(
+            installations(&machine, "gemini-cli", Vec::new(), npm()),
+            [
+                (SourceKind::Unknown, None, Some(own), true, true),
+                from_npm(true, false)
+            ]
+        );
+    }
+
+    #[test]
+    fn npms_record_on_windows_says_the_version_and_that_a_package_is_held() {
+        // The command may run another version than the one npm installed, as Yarn and pnpm do in
+        // a project that names one. An update replaces the one npm installed.
+        let root = tempfile::tempdir().unwrap();
+        let prefix = root.path().join("npm-prefix");
+        script(&prefix.join("gemini.cmd"), "echo 9.9.9", "@echo 9.9.9");
+        let location = prefix.join("node_modules").join("@google/gemini-cli");
+        let mut linked = package(SourceKind::Npm, "@google/gemini-cli", "gemini", location);
+        linked.held = true;
+        let machine = windows(root.path().join("home"), vec![prefix]);
+        let layout = Layout::of(&machine);
+        let catalog = Catalog::builtin();
+        let (tools, _, _) = find(catalog, &machine, &layout, Vec::new(), || vec![linked]);
+        let gemini = tools.iter().find(|tool| tool.id == "gemini-cli").unwrap();
+        let found: Vec<_> = gemini
+            .instances
+            .iter()
+            .map(|i| (i.source, i.version.as_deref(), i.held))
+            .collect();
+        assert_eq!(found, [(SourceKind::Npm, Some("1.2.3"), true)]);
+    }
+
+    #[test]
+    fn npm_on_windows_has_its_scripts_in_a_node_that_something_else_keeps() {
+        // fnm's Node.js and Scoop's are npm's prefix too. `node.exe` there is theirs, also when
+        // the npm package `node` is installed.
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        let fnm = home.join("AppData").join("Local/fnm_multishells/1_2");
+        let scoop = home.join("scoop").join("apps/nodejs/26.1.0");
+        let sources = [(&fnm, SourceKind::Manager), (&scoop, SourceKind::Scoop)];
+        for (prefix, keeper) in sources {
+            let (node, yarn) = (prefix.join("node.exe"), prefix.join("yarn.cmd"));
+            executable(&node);
+            executable(&yarn);
+            let modules = prefix.join("node_modules");
+            let npm = || {
+                ["node", "yarn"]
+                    .map(|name| package(SourceKind::Npm, name, name, modules.join(name)))
+                    .to_vec()
+            };
+            let machine = windows(home.clone(), vec![prefix.clone()]);
+            let app = (keeper == SourceKind::Scoop).then(|| "nodejs".to_string());
+            assert_eq!(
+                installations(&machine, "node", Vec::new(), npm()),
+                [
+                    (keeper, app, Some(node), true, true),
+                    (
+                        SourceKind::Npm,
+                        Some("node".to_string()),
+                        None,
+                        false,
+                        false
+                    )
+                ]
+            );
+            let name = Some("yarn".to_string());
+            assert_eq!(
+                installations(&machine, "yarn", Vec::new(), npm()),
+                [(SourceKind::Npm, name, Some(yarn), true, true)]
+            );
+        }
+    }
+
+    #[test]
+    fn the_starter_uv_copies_on_windows_is_the_packages() {
+        // uv copies a small program into `~/.local/bin` for each command of a tool.
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        let bin = home.join(".local/bin");
+        let starter = bin.join("pre-commit.exe");
+        executable(&starter);
+        let mut machine = windows(home, vec![bin]);
+        let tools = root.path().join("uv-tools");
+        machine
+            .env
+            .insert("UV_TOOL_DIR".to_string(), tools.display().to_string());
+        let location = tools.join("pre-commit");
+        let records = vec![package(
+            SourceKind::Uv,
+            "pre-commit",
+            "pre-commit",
+            location,
+        )];
+        let name = Some("pre-commit".to_string());
+        assert_eq!(
+            installations(&machine, "pre-commit", records, Vec::new()),
+            [(SourceKind::Uv, name, Some(starter), true, true)]
+        );
+    }
+
+    #[cfg(unix)]
     #[test]
     fn an_app_of_scoop_is_found_through_its_shim() {
         let root = tempfile::tempdir().unwrap();
@@ -962,6 +1179,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn what_an_installer_from_winget_put_in_place_is_the_packages() {
         // A Windows machine like GitHub's runner: Git for Windows and the GitHub CLI's MSI in
