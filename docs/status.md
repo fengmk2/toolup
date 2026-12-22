@@ -301,13 +301,26 @@ desktop app's window, and committed the tap and `bucket/` to `main`
 `releases/latest/download/latest.json` names 0.6.0, and the one-line installs from the published release put 0.6.0 on an
 Apple silicon Mac and in Alpine on x86_64. No installed app has taken 0.6.0 from GitHub yet.
 
-0.7.0 brings the redesigned window and the fixes the recipe runs found (2026-12-21, not released). It is the first
+Toolup 0.7.0 came out on 2026-12-22 with the redesigned window and the fixes the recipe runs found. It is the first
 release built with NSH 0.10.1. The Package workflow packaged the redesigned window on the four platforms with that
 NSH, the macOS icon included ([run 50591514218](https://github.com/fengmk2/toolup/actions/runs/50591514218)). An
 installed app up to 0.6.0 updates itself with NSH 0.9.0's updater. In the source of the two `nsh-updater` crates, the
 manifest's fields and the signature check are the same. From 0.7.0 on, an update on macOS keeps the `.app` directory
-and swaps its `Contents`, as NSH 0.10.1 does. No installed app has updated from 0.6.0 to a build of NSH 0.10.1 yet:
-the Update rehearsal workflow can run it once 0.7.0 is published.
+and swaps its `Contents`, as NSH 0.10.1 does. No installed 0.7.0 has updated to a later version yet.
+
+The Release run for 0.7.0 drafted the same 19 files as 0.6.0, and each of the five runners installed the terminal app
+from a script ([run 50840608355](https://github.com/fengmk2/toolup/actions/runs/50840608355)). A maintainer
+published the draft. After publishing installed 0.7.0 through Homebrew on four runners and through Scoop on Windows,
+and committed the tap and `bucket/` to `main`
+([run 50948030322](https://github.com/fengmk2/toolup/actions/runs/50948030322)).
+
+The published 0.6.0 updated itself to 0.7.0 from GitHub on 2026-12-22, on macOS (aarch64), Linux x86_64 and aarch64,
+and Windows (installer and zip) ([run 50995899878](https://github.com/fengmk2/toolup/actions/runs/50995899878)).
+On all five, the Update rehearsal workflow pressed Update on the card, waited for Restart to update and quit the app.
+0.6.0 installed 0.7.0 as it quit, and 0.7.0 ran for 20 seconds. On macOS, `codesign` accepted the updated app. The
+workflow did not press Restart to update. Its first run that day failed on all five
+([run 50948078690](https://github.com/fengmk2/toolup/actions/runs/50948078690)): it waited for NSH's automatic
+updates, which the app stopped using in 0.5.2.
 
 Toolup 0.5.0 came out on 2026-12-13. It installs Node.js, pnpm, npm, Yarn and Bun through Vite+, switches the
 language and the appearance in the settings, and adds the terminal app for Windows x86_64,
@@ -331,7 +344,7 @@ itself. On an Apple silicon Mac, in Chinese, a packaged 0.5.1 with a test key re
 served at 800 KB/s. The card showed the notes, the bar counted up to 16.0 MB, Cancel stopped the download, a second
 download finished, and Restart to update started 0.5.2 (build 11). The same run found that a start in a saved
 language built the window twice, with two scans and two update checks, and NSH turned one check away as already in
-progress. No update has gone through the card on Linux or Windows.
+progress. The rehearsal from 0.6.0 to 0.7.0 was the first update through the card on Linux and Windows.
 
 The self-update rehearsal ran on 2026-12-12 with two prereleases. 0.4.0-rc.1 read rc.2's manifest, and the Update
 rehearsal workflow installed it on macOS, Linux x86_64 and aarch64, and Windows (installer and zip), turned on
