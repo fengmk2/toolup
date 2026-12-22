@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # One update of the rehearsal on macOS or Linux (update-rehearsal.yml). Installs Toolup $FROM
-# from the release file $1, lets it update itself, and checks that $TO is on disk and starts.
+# from the release file $1, updates it as a user does, and checks that $TO is on disk and starts.
 #
-# The app's data directory keeps NSH's update prompt choices (`updates/prompt.json`). With
-# "Automatically download and install updates" chosen, the check at start downloads the update
-# without asking and installs it as the app quits. The app logs both steps at info level.
+# The check at start finds $TO, and the card at the foot of the sidebar offers it. This presses
+# the card's Update through the platform's accessibility API, waits for "Restart to update",
+# which shows once the update is downloaded, and quits the app, which installs it. NSH logs the
+# install at info level.
 set -euo pipefail
 
 file=$1
@@ -22,6 +23,9 @@ case "$RUNNER_OS" in
     # NSH quits on a Quit request (the menu item, an Apple event), not on SIGTERM.
     swiftc -O .github/scripts/macos-quit.swift -o "$RUNNER_TEMP/quit"
     quit() { "$RUNNER_TEMP/quit" "$1"; }
+    swiftc -O .github/scripts/macos-button.swift -o "$RUNNER_TEMP/button"
+    press_update() { "$RUNNER_TEMP/button" press "$1" app-update-install 120; }
+    downloaded() { "$RUNNER_TEMP/button" wait "$1" app-update-restart 180; }
     ;;
   Linux)
     tar -xzf "$file" -C "$apps"
@@ -31,6 +35,10 @@ case "$RUNNER_OS" in
     data="${XDG_DATA_HOME:-$HOME/.local/share}/com.fengmk2.toolup"
     # NSH quits on the first SIGTERM as its Quit item does.
     quit() { kill -TERM "$1"; }
+    # The runner's own python3 has no gi: apt puts it in the system's.
+    button() { /usr/bin/python3 .github/scripts/linux-button.py "$@"; }
+    press_update() { button press "$1" "Toolup $TO is available" Update 120; }
+    downloaded() { button wait "$1" "Toolup $TO is ready" "Restart to update" 180; }
     ;;
   *)
     echo "::error::No rehearsal for $RUNNER_OS here" >&2
@@ -57,29 +65,15 @@ if [ "$installed" != "$FROM" ]; then
   exit 1
 fi
 
-mkdir -p "$data/updates"
-printf '{"automatic":true}\n' > "$data/updates/prompt.json"
-
 "$exe" > "$logs/first.log" 2>&1 &
 pid=$!
-staged=
-for _ in $(seq 180); do
-  sleep 1
-  if ! kill -0 "$pid" 2>/dev/null; then
-    echo "::error::The app exited on its own"
-    break
-  fi
-  if grep -qsF "version $TO installs as the app quits" "$log"; then
-    staged=1
-    break
-  fi
-  if grep -qsE "updater: check:|cannot install version" "$log"; then
-    break
-  fi
-done
-grep -sF "updater" "$log" || true
-if [ -z "$staged" ]; then
-  echo "::error::$FROM did not download $TO to install as it quits"
+if ! press_update "$pid"; then
+  echo "::error::$FROM did not offer $TO"
+  kill "$pid" 2>/dev/null || true
+  exit 1
+fi
+if ! downloaded "$pid"; then
+  echo "::error::$FROM did not download $TO"
   kill "$pid" 2>/dev/null || true
   exit 1
 fi

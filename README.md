@@ -300,7 +300,7 @@ icons alike when changing either.
 - [release-published.yml](.github/workflows/release-published.yml) runs when a release is published: see
   Releasing below.
 - [update-rehearsal.yml](.github/workflows/update-rehearsal.yml) installs a published release on each platform,
-  lets it update itself to the next one and starts the result. Only a person starts it.
+  presses Update in its window, quits it and starts the version it installed. Only a person starts it.
 - [workflows.yml](.github/workflows/workflows.yml) runs actionlint, with shellcheck, when a workflow file changes.
   Run `actionlint` in the repository to do the same locally.
 - [catalog-publish.yml](.github/workflows/catalog-publish.yml) publishes the catalog to npm. Only a person starts it.
