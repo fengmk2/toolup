@@ -1077,6 +1077,15 @@ fn verify(
         .unwrap_or_default();
     let recommended = |instance: &&Instance| instance.standing == Standing::Recommended;
     let Some(new) = instances.iter().find(recommended) else {
+        // The new installation may be there: its source gave the scan no answer.
+        if report.unanswered.contains(&plan.source) {
+            let source = serde_json::to_value(plan.source).unwrap_or_default();
+            let source = source.as_str().unwrap_or_default();
+            return Err(format!(
+                "{source} did not say what it installed, so Toolup does not know whether {name} \
+                 is there.{kept}"
+            ));
+        }
         return Err(match uninstalled {
             true => format!(
                 "{name} is gone: removing the old installation took the new one with it. \

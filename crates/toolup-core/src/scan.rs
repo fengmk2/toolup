@@ -49,6 +49,9 @@ pub struct Report {
     /// is no installation.
     #[serde(default)]
     pub pending: Vec<Pending>,
+    /// The sources that did not say what they installed. Their packages are missing here.
+    #[serde(default)]
+    pub unanswered: Vec<SourceKind>,
 }
 
 /// A version of Node.js or a package manager that Vite+'s shim runs from the home directory, and
@@ -168,25 +171,40 @@ impl Report {
 
 /// Scans `machine` for the tools of `catalog`. An installation the user pinned has its rule.
 pub fn scan(catalog: &Catalog, machine: &Machine) -> Report {
+    scan_within(catalog, machine, sources::NPM_LIMIT)
+}
+
+/// `scan`, with the time npm has to answer.
+fn scan_within(catalog: &Catalog, machine: &Machine, npm_limit: Duration) -> Report {
     let started = Instant::now();
     let layout = Layout::of(machine);
     std::thread::scope(|scope| {
         // Asking npm starts Node.js, which takes longer than reading the other sources' records,
         // and WinGet may open its source's index first. Only the last steps need their answers,
         // so they run beside them. The update check says what WinGet could not answer.
-        let npm = scope.spawn(|| sources::npm(machine, &layout));
+        let npm = scope.spawn(|| sources::npm(machine, &layout, npm_limit));
         let winget = scope.spawn(|| {
             let installed = winget::installed(machine).unwrap_or_default();
             winget::packages(catalog, &installed)
         });
         let packages = sources::records(&layout, machine);
+        let mut unanswered = Vec::new();
         let (tools, packages, pending) = find(catalog, machine, &layout, packages, || {
-            let mut late = npm.join().unwrap_or_default();
+            // An npm thread that panicked gave no answer either.
+            let npm = npm.join().unwrap_or(sources::Npm {
+                packages: Vec::new(),
+                unanswered: true,
+            });
+            if npm.unanswered {
+                unanswered.push(SourceKind::Npm);
+            }
+            let mut late = npm.packages;
             late.extend(winget.join().unwrap_or_default());
             late
         });
         let mut report = finish(catalog, machine, &layout, tools, packages, started);
         report.pending = pending;
+        report.unanswered = unanswered;
         // The update check says so when the rules do not read.
         let _ = rules::apply(&mut report, machine);
         report
@@ -609,6 +627,7 @@ fn finish(
         checked: false,
         problems: Vec::new(),
         pending: Vec::new(),
+        unanswered: Vec::new(),
     }
 }
 
@@ -1137,6 +1156,31 @@ mod tests {
             installations(&machine, "pre-commit", records, Vec::new()),
             [(SourceKind::Uv, name, Some(starter), true, true)]
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_report_says_when_npm_did_not_answer() {
+        let root = tempfile::tempdir().unwrap();
+        let bin = root.path().join("bin");
+        script(&bin.join("npm"), "sleep 2; echo '{}'", "");
+        script(&bin.join("rg"), "echo ripgrep 15.1.0", "");
+        let machine = Machine {
+            platform: Platform::Linux,
+            pathext: Vec::new(),
+            env: BTreeMap::from([(
+                "HOMEBREW_PREFIX".to_string(),
+                root.path().join("brew").display().to_string(),
+            )]),
+            ..windows(root.path().join("home"), vec![bin])
+        };
+        let catalog = Catalog::builtin();
+        let report = scan_within(catalog, &machine, Duration::from_millis(100));
+        assert_eq!(report.unanswered, [SourceKind::Npm]);
+        // The rest of the scan stands.
+        assert!(report.tools.iter().any(|tool| tool.id == "ripgrep"));
+        let report = scan_within(catalog, &machine, Duration::from_secs(60));
+        assert_eq!(report.unanswered, []);
     }
 
     #[cfg(unix)]

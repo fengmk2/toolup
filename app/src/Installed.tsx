@@ -503,6 +503,8 @@ export function Installed() {
   };
 
   const lists = () => view() !== "tasks" && view() !== "settings";
+  // The sources whose packages may be missing from the list. A scan that runs asks them again.
+  const unanswered = () => (lists() && !scanning() && !failure() ? (report()?.unanswered ?? []) : []);
   // A page's note under its title, in a window as small and light as the title and in line with it.
   const pageNote = "text-sm font-light text-muted-foreground";
   const notePadding = terminal ? 0 : 16.5;
@@ -801,6 +803,11 @@ export function Installed() {
               {t(found().length > 0 ? "diagnostics.hint" : "diagnostics.none")}
             </Text>
           ) : null}
+          {unanswered().map((source) => (
+            <Text class={terminal ? "text-destructive" : "text-sm font-light text-destructive"} style={{ userSelect: "text", paddingLeft: notePadding }} testID="unanswered">
+              {t("installed.unanswered", { source: sourceName({ source }) })}
+            </Text>
+          ))}
           {tasks.failure() ? <Text class="text-destructive">{t("tasks.failure", { error: tasks.failure()! })}</Text> : null}
           {ruleFailure() ? <Text class="text-destructive" style={{ userSelect: "text" }}>{t("rules.failure", { error: ruleFailure()! })}</Text> : null}
 

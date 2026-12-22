@@ -219,6 +219,9 @@ impl Runner {
                 if instances.iter().any(|instance| instance.place() == place) {
                     return Err("the scan still finds what the uninstall removed".to_string());
                 }
+                if report.unanswered.contains(&source) {
+                    return Err("the scan cannot tell whether the uninstall removed it".to_string());
+                }
                 self.note("Uninstall", "done");
                 Ok(Ended::Passed)
             }
@@ -355,6 +358,9 @@ fn print_instances(report: &Report, id: &str) {
             instance.standing,
             shown(instance),
         );
+    }
+    for source in &report.unanswered {
+        println!("{} did not say what it installed", name(*source));
     }
 }
 

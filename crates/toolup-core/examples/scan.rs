@@ -74,6 +74,11 @@ fn main() {
         report.others.len(),
         report.elapsed_ms
     );
+    for source in &report.unanswered {
+        let source = serde_json::to_value(source).unwrap();
+        let source = source.as_str().unwrap_or_default();
+        println!("{source} did not say what it installed");
+    }
     // What WinGet reports of the catalog's packages, and where it says their installers put them.
     match winget::installed(&machine) {
         Ok(installed) => {

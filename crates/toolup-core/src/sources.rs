@@ -383,11 +383,22 @@ fn normalized(name: &str) -> String {
     name.to_ascii_lowercase().replace(['-', '.'], "_")
 }
 
+/// How long an npm may take to list its packages. The first npm after Windows starts took longer
+/// than 15 s on a CI runner. An npm that hangs must still not hold the scan forever.
+pub const NPM_LIMIT: Duration = Duration::from_secs(60);
+
+/// What the npms on a machine say they installed.
+pub struct Npm {
+    pub packages: Vec<Package>,
+    /// An npm did not say what it installed: its packages are missing.
+    pub unanswered: bool,
+}
+
 /// Global npm packages. npm keeps no record to read, so this asks the first `npm` on PATH. A
 /// window started from the Dock has none there: then it asks the `npm` in Vite+'s `bin` directory
 /// and the one in each Homebrew prefix's `bin`, with that directory first in PATH, and lists a
-/// package that two of them have once.
-pub fn npm(machine: &Machine, layout: &Layout) -> Vec<Package> {
+/// package that two of them have once. The packages of one stand when the other does not answer.
+pub fn npm(machine: &Machine, layout: &Layout, limit: Duration) -> Npm {
     let npms = match machine.find_all("npm").into_iter().next() {
         Some(npm) => vec![(npm, None)],
         None => {
@@ -399,21 +410,32 @@ pub fn npm(machine: &Machine, layout: &Layout) -> Vec<Package> {
         }
     };
     let mut packages: Vec<Package> = Vec::new();
-    let listed = npms
-        .iter()
-        .flat_map(|(npm, first_in_path)| npm_global(machine, npm, first_in_path.as_deref()));
-    for package in listed {
-        if !packages.iter().any(|listed| listed.name == package.name) {
-            packages.push(package);
+    let mut unanswered = false;
+    for (npm, first_in_path) in &npms {
+        let listed = npm_global(machine, npm, first_in_path.as_deref(), limit);
+        unanswered |= listed.is_none();
+        for package in listed.unwrap_or_default() {
+            if !packages.iter().any(|listed| listed.name == package.name) {
+                packages.push(package);
+            }
         }
     }
-    packages
+    Npm {
+        packages,
+        unanswered,
+    }
 }
 
 /// The global packages the npm at `npm` lists. `first_in_path` goes before the PATH this program
 /// passes on: Homebrew's `npm` starts with `#!/usr/bin/env node`, and the `node` it came with sits
-/// in its directory.
-fn npm_global(machine: &Machine, npm: &Path, first_in_path: Option<&Path>) -> Vec<Package> {
+/// in its directory. `None` when npm did not say: it did not start, ran past `limit`, or printed
+/// an error or something other than its JSON.
+fn npm_global(
+    machine: &Machine,
+    npm: &Path,
+    first_in_path: Option<&Path>,
+    limit: Duration,
+) -> Option<Vec<Package>> {
     // Vite+'s `npm` is a shim: it runs the Node.js that the directory it runs in asks for, and
     // downloads that version first when it is missing. Toolup asks it from the home directory,
     // and only once that Node.js is there.
@@ -421,7 +443,9 @@ fn npm_global(machine: &Machine, npm: &Path, first_in_path: Option<&Path>) -> Ve
         None => None,
         Some(vp) => match vite_plus::current(&vp, machine) {
             Ok(current) if current.installed => Some(machine.home.as_path()),
-            _ => return Vec::new(),
+            Ok(_) => return Some(Vec::new()),
+            // That Node.js may be there, and its npm may have packages: nobody asked it.
+            Err(_) => return None,
         },
     };
     let path = first_in_path.and_then(|first| {
@@ -435,17 +459,22 @@ fn npm_global(machine: &Machine, npm: &Path, first_in_path: Option<&Path>) -> Ve
         .collect();
     // `--long` adds where each package is and the commands it has.
     let args = ["ls", "-g", "--json", "--long", "--depth=0"].map(String::from);
-    let Some(output) = process::run_in(npm, &args, &env, dir, Duration::from_secs(15)) else {
-        return Vec::new();
-    };
-    let Ok(json) = serde_json::from_str::<serde_json::Value>(&output.stdout) else {
-        return Vec::new();
-    };
-    let Some(dependencies) = json["dependencies"].as_object() else {
-        return Vec::new();
-    };
-    dependencies
-        .iter()
+    let output = process::run_in(npm, &args, &env, dir, limit)?;
+    let json: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(&output.stdout).ok()?;
+    // npm leaves `dependencies` out when it has no global package. An error may stand beside
+    // them (a package's own dependencies do not fit) or in their place. `ENOENT` says that the
+    // directory for global packages is not there yet, so it holds none.
+    let dependencies = json
+        .get("dependencies")
+        .and_then(|listed| listed.as_object());
+    let error = json.get("error").map(|error| &error["code"]);
+    if dependencies.is_none() && error.is_some_and(|code| code != "ENOENT") {
+        return None;
+    }
+    let packages = dependencies
+        .into_iter()
+        .flatten()
         // npm and corepack come with Node.js.
         .filter(|(name, _)| !matches!(name.as_str(), "npm" | "corepack"))
         .map(|(name, dependency)| {
@@ -468,8 +497,8 @@ fn npm_global(machine: &Machine, npm: &Path, first_in_path: Option<&Path>) -> Ve
                 needs: Vec::new(),
                 location,
             }
-        })
-        .collect()
+        });
+    Some(packages.collect())
 }
 
 /// npm's prefix for the global package in the directory `location`, and the directory npm links
@@ -515,7 +544,166 @@ fn file_name(path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::keg_version;
+    use super::*;
+    use crate::machine::Arch;
+
+    const LISTED: &str =
+        r#"{"name": "lib", "dependencies": {"@google/gemini-cli": {"version": "0.74.1"}}}"#;
+
+    /// A machine whose npm runs `lines`: a shell script here, a batch file on Windows.
+    fn with_npm(root: &Path, lines: &[&str]) -> Machine {
+        let bin = root.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let npm = bin.join("npm");
+            std::fs::write(&npm, format!("#!/bin/sh\n{}\n", lines.join("\n"))).unwrap();
+            std::fs::set_permissions(&npm, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        #[cfg(not(unix))]
+        {
+            let text = format!("@echo off\r\n{}\r\n", lines.join("\r\n"));
+            std::fs::write(bin.join("npm.cmd"), text).unwrap();
+        }
+        Machine {
+            platform: Platform::current(),
+            arch: Arch::X64,
+            home: root.join("home"),
+            path: vec![bin],
+            pathext: vec![".cmd".to_string()],
+            env: Default::default(),
+        }
+    }
+
+    /// A line that prints `text`.
+    fn print(text: &str) -> String {
+        match cfg!(windows) {
+            true => format!("echo {text}"),
+            false => format!("echo '{text}'"),
+        }
+    }
+
+    /// The names npm gave within `limit`, and whether an npm gave no answer.
+    fn ask(machine: &Machine, limit: Duration) -> (Vec<String>, bool) {
+        let npm = npm(machine, &Layout::of(machine), limit);
+        let names = npm.packages.into_iter().map(|package| package.name);
+        (names.collect(), npm.unanswered)
+    }
+
+    #[test]
+    fn an_npm_that_is_slow_to_start_did_not_say_it_has_no_packages() {
+        // The first npm after Windows starts takes longer than the later ones.
+        let root = tempfile::tempdir().unwrap();
+        let wait = if cfg!(windows) {
+            "ping -n 3 127.0.0.1 >nul"
+        } else {
+            "sleep 2"
+        };
+        let machine = with_npm(root.path(), &[wait, &print(LISTED)]);
+        assert_eq!(
+            ask(&machine, Duration::from_millis(100)),
+            (Vec::new(), true)
+        );
+        assert_eq!(
+            ask(&machine, Duration::from_secs(60)),
+            (vec!["@google/gemini-cli".to_string()], false)
+        );
+    }
+
+    #[test]
+    fn an_npm_that_prints_no_list_did_not_say_it_has_no_packages() {
+        let root = tempfile::tempdir().unwrap();
+        let minute = Duration::from_secs(60);
+        let broken = with_npm(root.path(), &[&print("Error: Cannot find module")]);
+        assert_eq!(ask(&broken, minute), (Vec::new(), true));
+        // npm leaves `dependencies` out when it has no global package. That is an answer.
+        let empty = with_npm(root.path(), &[&print(r#"{"name": "lib"}"#)]);
+        assert_eq!(ask(&empty, minute), (Vec::new(), false));
+        // npm prints an error as JSON too. A global directory that is not there yet holds nothing.
+        let missing = with_npm(root.path(), &[&print(r#"{"error": {"code": "ENOENT"}}"#)]);
+        assert_eq!(ask(&missing, minute), (Vec::new(), false));
+        let refused = with_npm(root.path(), &[&print(r#"{"error": {"code": "EACCES"}}"#)]);
+        assert_eq!(ask(&refused, minute), (Vec::new(), true));
+        // With a package whose own dependencies do not fit, npm prints an error and the list.
+        let unmet = LISTED.replace("{\"name\"", r#"{"error": {"code": "ELSPROBLEMS"}, "name""#);
+        let unmet = with_npm(root.path(), &[&print(&unmet)]);
+        let gemini = "@google/gemini-cli".to_string();
+        assert_eq!(ask(&unmet, minute), (vec![gemini], false));
+        // So is a machine without npm.
+        let without = Machine {
+            path: Vec::new(),
+            platform: Platform::Windows,
+            ..empty
+        };
+        assert_eq!(ask(&without, minute), (Vec::new(), false));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_npm_whose_node_vite_plus_has_not_downloaded_has_no_packages() {
+        // Vite+'s `npm` would download that Node.js first, so the scan does not run it.
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let mut machine = with_npm(root.path(), &[&print(LISTED)]);
+        let bin = machine.home.join(".local/share/vite-plus/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::rename(root.path().join("bin/npm"), bin.join("npm")).unwrap();
+        machine.path = vec![bin.clone()];
+        let minute = Duration::from_secs(60);
+        let asked = |installed: bool| {
+            let current = format!(
+                r#"{{"node": {{"version": "26.15.0", "source": "lts", "installed": {installed}, "mode": "managed"}}}}"#
+            );
+            let vp = bin.join("vp");
+            std::fs::write(&vp, format!("#!/bin/sh\n{}\n", print(&current))).unwrap();
+            std::fs::set_permissions(&vp, std::fs::Permissions::from_mode(0o755)).unwrap();
+            ask(&machine, minute)
+        };
+        assert_eq!(asked(false), (Vec::new(), false));
+        let gemini = "@google/gemini-cli".to_string();
+        assert_eq!(asked(true), (vec![gemini], false));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_packages_of_one_npm_stand_when_the_other_does_not_answer() {
+        // With no npm on PATH the scan asks Homebrew's, in `bin` here, and Vite+'s.
+        use std::os::unix::fs::PermissionsExt;
+        let yarn = print(r#"{"dependencies": {"yarn": {"version": "1.22.22"}}}"#);
+        let (gemini, broken) = (print(LISTED), print("Error: Cannot find module"));
+        let current = print(r#"{"node": {"version": "26.15.0", "installed": true}}"#);
+        let cases = [
+            (
+                &current,
+                &yarn,
+                &gemini,
+                vec!["yarn", "@google/gemini-cli"],
+                false,
+            ),
+            (&current, &broken, &gemini, vec!["@google/gemini-cli"], true),
+            (&current, &yarn, &broken, vec!["yarn"], true),
+            // Vite+ does not say whether its npm is there, so nobody asks that npm.
+            (&broken, &yarn, &gemini, vec!["@google/gemini-cli"], true),
+        ];
+        for (vp, vite_plus, homebrew, names, unanswered) in cases {
+            let root = tempfile::tempdir().unwrap();
+            let mut machine = with_npm(root.path(), &[homebrew]);
+            machine.path = Vec::new();
+            let prefix = root.path().display().to_string();
+            machine.env.insert("HOMEBREW_PREFIX".to_string(), prefix);
+            std::fs::create_dir_all(root.path().join("Cellar")).unwrap();
+            let bin = machine.home.join(".local/share/vite-plus/bin");
+            std::fs::create_dir_all(&bin).unwrap();
+            for (name, line) in [("vp", vp), ("npm", vite_plus)] {
+                let path = bin.join(name);
+                std::fs::write(&path, format!("#!/bin/sh\n{line}\n")).unwrap();
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            let names: Vec<String> = names.into_iter().map(String::from).collect();
+            assert_eq!(ask(&machine, Duration::from_secs(60)), (names, unanswered));
+        }
+    }
 
     #[test]
     fn a_keg_name_drops_the_revision() {

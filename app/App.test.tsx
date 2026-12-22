@@ -951,6 +951,25 @@ test("says so when the scan fails", async () => {
   expect(app.texts().some((text) => text.startsWith("The scan failed:") && text.includes("no PATH"))).toBe(true);
 });
 
+test("says when a source did not say what it installed, until a scan has its answer", async () => {
+  let scans = 0;
+  const app = await launch({ scan: () => JSON.stringify((scans += 1) === 1 ? { ...report, unanswered: ["npm"] } : report) }).app;
+  const said = "npm did not say what it installed, so its packages may be missing here. Rescan to ask again.";
+  // A tool of npm's may be missing from each of these lists, or stand in the wrong one.
+  for (const view of ["all", "updates", "other_source", "diagnostics", "available", "outside"]) {
+    await app.press(`id:view-${view}`);
+    expect([view, app.texts().includes(said)]).toEqual([view, true]);
+  }
+  for (const view of ["tasks", "settings"]) {
+    await app.press(`id:view-${view}`);
+    expect([view, app.texts().includes(said)]).toEqual([view, false]);
+  }
+  await app.press("id:view-all");
+  await app.press("id:rescan");
+  await app.waitUntil(() => scans === 2 && app.accessibility("id:rescan")!.disabled === false);
+  expect(app.texts()).not.toContain(said);
+});
+
 test("the Updates view lists what each source has newer, and says what it could not check", async () => {
   const app = await launch().app;
   await app.press("Updates 3");

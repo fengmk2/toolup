@@ -1494,6 +1494,35 @@ fn a_formula_that_wraps_an_npm_package_changes_through_homebrew() {
     );
 }
 
+#[test]
+fn a_switch_to_npm_says_when_npm_did_not_list_what_it_installed() {
+    // npm works in a prefix that is not on PATH, so its list alone says what is there. It
+    // installs the package and prints no list after that.
+    let fixture = fixture(|home, brew| {
+        formula(brew, "gemini-cli", "0.22.4", &["gemini"], true);
+        common::executable(&home.join(".local/bin/node"), "v26.15.0");
+        script(
+            &home.join(".local/bin/npm"),
+            "[ \"$1\" = install ] && touch \"$0.broken\"\n[ -e \"$0.broken\" ] && echo 'npm is broken' || echo '{}'",
+        );
+    });
+    let told = carry_out(
+        &fixture.machine,
+        Action::Migrate,
+        "gemini-cli",
+        SourceKind::Homebrew,
+    );
+    assert_eq!(told.statuses.last(), Some(&Status::Failed), "{told:?}");
+    assert_eq!(
+        told.message.as_deref(),
+        Some(
+            "npm did not say what it installed, so Toolup does not know whether Gemini CLI is \
+             there. The old installation was left as it is."
+        )
+    );
+    assert_eq!(fixture.calls(&fixture.brew), Vec::<String>::new());
+}
+
 /// cargo, as far as these tests care.
 const CARGO: &str = r#"echo "cargo $*" >> "$HOME/calls"
 case "$1" in

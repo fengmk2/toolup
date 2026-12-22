@@ -22,6 +22,9 @@ installed:
   failed:
     en: "The scan failed: %{error}"
     zh: "扫描失败：%{error}"
+  unanswered:
+    en: "%{source} did not say what it installed, so its packages may be missing here. Rescan to ask again."
+    zh: "%{source} 没有回答它装了什么，这里可能缺少它的包。请重新扫描。"
   panel_width:
     en: Width of the columns
     zh: 栏的宽度

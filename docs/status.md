@@ -225,7 +225,14 @@ finds (2026-12-22). On Windows it listed gemini-cli twice: once as the `gemini.c
 unknown source, and once from npm. npm writes a script there where it makes a link on the other systems, and a script
 does not lead to its package. The runner's Yarn showed twice for the same reason, and so would a uv tool whose
 directory is on PATH. The scan now gives the file to the package that npm's or uv's record puts there (2026-12-23).
-Unit tests cover it on a simulated Windows machine. A recipe run on Windows has yet to show it.
+A run on Windows then listed `gemini.cmd` and `yarn.cmd` once each, from npm and on PATH (run 51116240159, 2026-12-22).
+
+That run shows one more thing. The first scan on the Windows runner took 15 s, the time the scan gives npm to answer. It
+went on without npm's packages, said nothing about it, and named no source for the runner's `yarn.cmd`. The next scan
+had them. The scan now gives npm 60 s (2026-12-23). When npm still gives no list, because it hangs, fails or prints
+something else, the report says so, and each list of tools shows a line that npm's packages may be missing. A switch to
+npm that cannot confirm the new installation for that reason says that too, where it said the tool was not there. A
+recipe run on Windows has yet to show how long that first npm takes.
 
 The run after those fixes (run 49496183415, 2026-12-15) passed 77 of the 80. Three failed on macOS, and each now has
 a fix:

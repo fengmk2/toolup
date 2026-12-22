@@ -21,6 +21,9 @@ Packages the catalog does not list can be updated and uninstalled, and the page 
 - An update through cargo builds a crate with the features it was installed with.
 - On Windows, a tool installed with npm, or with uv into a directory on PATH, shows once. The scan listed its command a
   second time, from an unknown source.
+- The scan waits up to 60 s for npm to list its packages, where it gave up after 15 s. On Windows the first npm after
+  a start could take longer, and the tools npm installed were missing or had no source. When npm gives no list, the
+  app now says that its packages may be missing.
 - Go is in the catalog: through Homebrew on macOS and Linux. The scan finds a Go from go.dev's own package in
   `/usr/local/go`, also when a window from the Dock does not have it on PATH.
 

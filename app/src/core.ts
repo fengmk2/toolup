@@ -140,6 +140,8 @@ export type Report = {
   findings?: Finding[];
   /** The tools whose Vite+ shim would download a version at its next run. Such a shim is no installation. */
   pending?: Pending[];
+  /** The sources that did not say what they installed. Their packages are missing here. */
+  unanswered?: Source[];
 };
 
 /**
