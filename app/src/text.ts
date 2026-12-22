@@ -53,6 +53,12 @@ export function when(seconds: number): string {
   return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`;
 }
 
+/** The date of a moment (seconds since 1970) here, short enough for a column: `12-10` in this year, `2025-12` before it. */
+export function day(seconds: number): string {
+  const date = when(seconds).slice(0, 10);
+  return date.startsWith(`${new Date().getFullYear()}-`) ? date.slice(5) : date.slice(0, 7);
+}
+
 export function matches(name: string, query: string): boolean {
   return name.toLowerCase().includes(query.trim().toLowerCase());
 }

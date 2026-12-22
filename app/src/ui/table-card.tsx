@@ -9,6 +9,8 @@ import { terminal } from "./utils";
 import { HAIRLINE } from "./separator";
 import { TABLE_HEADER } from "./table";
 import { TITLE_CLASS } from "./section-title";
+import { Icon } from "./icon";
+import chevronIcon from "../icons/chevron-right.svg";
 
 const INSET = 16;
 
@@ -19,6 +21,15 @@ export function TableCard(props: { children: JSX.Element }) {
     <View class="bg-card rounded-[14px] border-[0.5px] border-border overflow-hidden px-2 pb-2" style={{ flexShrink: 1, minHeight: 0 }}>
       {props.children}
       <View class="bg-foreground/[0.06]" style={{ position: "absolute", top: TABLE_HEADER - HAIRLINE, left: INSET, right: INSET, height: HAIRLINE }} />
+    </View>
+  );
+}
+
+/** In a window a row that opens its details on the right ends in a chevron, as a list's row does. */
+export function Chevron() {
+  return (
+    <View class="flex-1 flex-row items-center justify-end">
+      <Icon src={chevronIcon} color="muted-foreground" />
     </View>
   );
 }

@@ -11,8 +11,9 @@ import type { Ask } from "./Confirm";
 import { byHand, check, fromOtherSource, leading, lookForCatalog, offer, scan, setRule, updatable } from "./core";
 import { createSelfUpdate } from "./selfUpdate";
 import { UpdateCard } from "./AppUpdate";
-import type { Choice, Finding, Instance, Offer, OtherPackage, Scan, Source, Tool, ToolReport } from "./core";
+import type { Choice, Finding, Instance, Offer, Scan, Source, Tool, ToolReport } from "./core";
 import { Detail } from "./Detail";
+import { createOutside, OutsideFigures, OutsideTable, StrayDetail } from "./Outside";
 import iconAll from "./icons/all.svg";
 import iconAvailable from "./icons/available.svg";
 import iconDiagnostics from "./icons/diagnostics.svg";
@@ -28,7 +29,6 @@ import { createTasks } from "./tasks";
 import { findingText, local, matches, note, sourceName } from "./text";
 import { ToolIcon } from "./ToolIcon";
 import { Badge } from "./ui/badge";
-import chevronIcon from "./icons/chevron-right.svg";
 import { Button, buttonVariants } from "./ui/button";
 import { Input } from "./ui/input";
 import { HAIRLINE } from "./ui/separator";
@@ -39,7 +39,7 @@ import groupIcon from "./icons/list-tree.svg";
 import { DropdownMenu, DropdownMenuItem } from "./ui/dropdown-menu";
 import { Sidebar, SIDEBAR_WIDTH, SidebarMenuButton, SidebarSeparator } from "./ui/sidebar";
 import { CELL_TEXT, cellMuted, cellText, fitTable, TABLE_HEADER, TABLE_ROW, tableClasses } from "./ui/table";
-import { headerTitle, TableCard } from "./ui/table-card";
+import { Chevron, headerTitle, TableCard } from "./ui/table-card";
 import { SectionTitle } from "./ui/section-title";
 import { DetailSkeleton, FiguresSkeleton, TableSkeleton } from "./ui/skeleton";
 import { figures, hold, Lane, target, versionText } from "./Version";
@@ -155,7 +155,7 @@ export function Installed() {
   // each down to its own least; a wider window gives the chosen widths back. The sidebar and the
   // inspector keep their widths as the window changes (they are fixed), so without this they stay
   // as wide in a narrow window and the columns go past its edge.
-  const inspectorShown = () => view() !== "tasks" && view() !== "settings" && view() !== "outside";
+  const inspectorShown = () => view() !== "tasks" && view() !== "settings";
   const fitted = computed(() => {
     let side = sidebarWidth();
     let details = inspectorWidth();
@@ -218,7 +218,8 @@ export function Installed() {
   const report = () => scanned()?.report;
   const home = () => report()?.home ?? "";
   const tools = computed(() => report()?.tools ?? []);
-  const others = computed(() => report()?.others ?? []);
+  // The packages the catalog does not list, and the commands of unknown origin.
+  const outside = createOutside(report, query);
   // The catalog's recipe for this platform.
   const recipeHere = (entry: Tool) => entry.recipes.find((recipe) => recipe.platforms.includes(report()!.platform));
   // The tools not installed, without those that do not run on this platform.
@@ -269,12 +270,12 @@ export function Installed() {
     return [...sources].sort(([a], [b]) => a.localeCompare(b)).map(([title, tools]) => ({ title, tools }));
   });
   const shownAvailable = computed(() => available().filter((entry) => matches(entry.name, query())));
-  const shownOthers = computed(() => others().filter((other) => matches(other.name, query())));
   const shownFound = computed(() => (view() === "diagnostics" ? found().filter((entry) => matches(entry.tool.name, query())) : []));
   // The ids down the table of the view: in a window, a list opens with its first row selected.
   const listed = (): string[] => {
     if (view() === "available") return shownAvailable().map((entry) => entry.id);
     if (view() === "diagnostics") return shownFound().map((entry) => entry.tool.id);
+    if (view() === "outside") return outside.ids();
     return (groups()?.flatMap((group) => group.tools) ?? shown()).map((tool) => tool.id);
   };
   const chosen = computed(() => {
@@ -283,7 +284,15 @@ export function Installed() {
     const ids = listed();
     return id !== null && ids.includes(id) ? id : (ids[0] ?? null);
   });
-  const detail = computed(() => [...shown(), ...shownFound().map((entry) => entry.tool)].find((tool) => tool.id === chosen()) ?? null);
+  // The package outside the catalog, or the command of unknown origin, that is selected.
+  const detailPackage = computed(() => (view() === "outside" ? outside.package(chosen()) : null));
+  const detailStray = computed(() => (view() === "outside" ? outside.stray(chosen()) : null));
+  const detail = computed(
+    () =>
+      outside.tool(detailPackage()?.id ?? null) ??
+      [...shown(), ...shownFound().map((entry) => entry.tool)].find((tool) => tool.id === chosen()) ??
+      null,
+  );
   // The finding about the selected tool, in every view that shows the tool.
   const detailFinding = computed(() => found().find((entry) => entry.tool.id === detail()?.id)?.finding ?? null);
   const detailEntry = computed(() => (view() === "available" ? shownAvailable().find((entry) => entry.id === chosen()) : undefined));
@@ -316,9 +325,6 @@ export function Installed() {
   const foundRows = computed(() =>
     shownFound().map(({ finding, tool }) => ({ finding: t(`diagnostics.${finding.kind}`), tool: tool.name, installations: findingText(finding, tool) })),
   );
-  const otherRows = computed(() =>
-    shownOthers().map((other) => ({ package: other.name, version: other.version ?? "", source: sourceName(other) })),
-  );
 
   // Installed's figures, each on a card of its own right under the title, in place of the line.
   const stats = () => view() === "all" && !terminal && scanned() && !failure();
@@ -350,11 +356,11 @@ export function Installed() {
     </View>
   );
 
-  // Every update Toolup can run, in one question.
-  async function updateAll() {
+  // Every update Toolup can run for `list`, in one question.
+  async function updateAll(list: ToolReport[]) {
     const current = report();
     if (!current) return;
-    const requests = views().updates.flatMap((tool) =>
+    const requests = list.flatMap((tool) =>
       tool.instances.flatMap((instance, index) => (updatable(instance) ? [{ action: "update" as const, tool: tool.id, instance: index }] : [])),
     );
     const offers = (await Promise.all(requests.map((request) => offer(current, request)))).filter((offer): offer is Offer => offer !== null);
@@ -395,7 +401,7 @@ export function Installed() {
     other_source: () => t("view.other_source", { count: views().other_source.length }),
     diagnostics: () => t("view.diagnostics", { count: found().length }),
     available: () => t("view.available", { count: available().length }),
-    outside: () => t("view.outside", { count: others().length }),
+    outside: () => t("view.outside", { count: outside.count("packages") }),
     tasks: () => (tasks.active().length > 0 ? t("view.tasks", { count: tasks.active().length }) : t("view.tasks_idle")),
     settings: () => t("view.settings"),
   };
@@ -405,7 +411,8 @@ export function Installed() {
     other_source: () => views().other_source.length,
     diagnostics: () => found().length,
     available: () => available().length,
-    outside: () => others().length,
+    // What the user asked for. The dependencies and the commands of unknown origin have their counts on the page.
+    outside: () => outside.count("packages"),
     tasks: () => (tasks.active().length > 0 ? tasks.active().length : null),
     settings: () => null,
   };
@@ -433,7 +440,7 @@ export function Installed() {
   // The cells of the tools' table. The name leads, with the tool's mark in a window, the version is
   // figures, and the rest is quiet: the one color is on the part of a version that an update changes.
   const toolCell = (list: () => ToolReport[]) => (value: DataTableCell) => {
-    if (value.key === "go") return chevron();
+    if (value.key === "go") return <Chevron />;
     const tool = list()[value.row];
     if (!tool) return <Text class={cellText}>{value.text}</Text>;
     const instance = rowInstance(tool);
@@ -473,16 +480,11 @@ export function Installed() {
     { key: "source", title: t("column.source"), width: terminal ? 160 : 100, grow: 1 },
     ...(terminal ? [] : [go]),
   ];
-  // In a window a row that opens the tool on the right ends in a chevron, as a list's row does.
+  // The chevron at the end of a row.
   const go = { key: "go", title: "", width: 32 };
-  const chevron = () => (
-    <View class="flex-1 flex-row items-center justify-end">
-      <Icon src={chevronIcon} color="muted-foreground" />
-    </View>
-  );
   // The other tables' cells: the name with the tool's mark, the rest in grey.
   const plainCell = (icon: (row: number) => { id: string; name: string } | undefined, named: string) => (value: DataTableCell) => {
-    if (value.key === "go") return chevron();
+    if (value.key === "go") return <Chevron />;
     const tool = icon(value.row);
     if (value.key === named && tool && !terminal) {
       return (
@@ -599,24 +601,34 @@ export function Installed() {
         <Icon src={refreshIcon} />
       </Button>
     );
-  // The one act of the Updates view.
+  // What "Update all" updates in the view: the catalog's tools in Updates, and outside the catalog
+  // the packages the user asked for.
+  const allUpdates = (): ToolReport[] => {
+    if (view() === "updates") return views().updates;
+    return view() === "outside" && outside.list() === "packages" ? outside.updates() : [];
+  };
   const all = () => (
-    <Button onPress={() => void updateAll()} disabled={tasks.active().length > 0} testID="update-all">
+    <Button onPress={() => void updateAll(allUpdates())} disabled={tasks.active().length > 0} testID="update-all">
       {t("updates.all")}
     </Button>
   );
   // A scan gives the selected tool a new value. The inspector is built once per selected tool,
   // so that the end of a scan changes its texts and keeps where the user scrolled it to.
-  const picked = computed(() => detail()?.id ?? detailEntry()?.id ?? null);
+  const picked = computed(() => detail()?.id ?? detailEntry()?.id ?? detailStray()?.path ?? null);
   const inspector = () => (
     <View style={{ flex: 1 }}>
       {loading() ? (
         <DetailSkeleton label={t("installed.scanning")} />
+      ) : detailStray() ? (
+        <Scroll style={{ flex: 1 }}>
+          <StrayDetail stray={detailStray()!} home={home()} />
+        </Scroll>
       ) : picked() !== null ? (
         <Scroll style={{ flex: 1 }}>
           <Detail
             entry={detailEntry() ?? scanned()?.catalog.get(detail()?.id ?? "")}
             tool={detail()}
+            outside={detailPackage()}
             finding={detailFinding()}
             scanned={scanned()!}
             busy={tasks.active().some((task) => task.plan.tool === chosen())}
@@ -727,7 +739,7 @@ export function Installed() {
                 {lists() ? search() : null}
                 {lists() && (view() === "all" || view() === "other_source") ? grouper() : null}
                 {lists() ? rescan() : null}
-                {lists() && view() === "updates" && views().updates.length > 0 ? <View style={{ marginLeft: 4 }}>{all()}</View> : null}
+                {allUpdates().length > 0 ? <View style={{ marginLeft: 4 }}>{all()}</View> : null}
               </TitleBar>
               {/* The figures of the scan are Installed's (its cards): other pages say only that it runs,
                   or why it failed. */}
@@ -758,7 +770,13 @@ export function Installed() {
             </View>
           ) : null}
 
-          {loading() && view() === "all" ? <FiguresSkeleton /> : stats() ? figuresRow() : null}
+          {loading() && (view() === "all" || view() === "outside") ? <FiguresSkeleton /> : stats() ? figuresRow() : null}
+          {view() === "outside" && scanned() && !loading() && !failure() ? (
+            <View style={terminal ? { flexDirection: "row", alignItems: "center", gap: 16 } : undefined}>
+              <OutsideFigures outside={outside} />
+              {terminal && allUpdates().length > 0 ? all() : null}
+            </View>
+          ) : null}
           {/* Only when there is something to say: an empty line would push the table down. */}
           {view() === "updates" && (terminal || checking() || (report()?.problems ?? []).length > 0 || checkFailure()) && (
             <View style={{ gap: 0 }}>
@@ -797,24 +815,7 @@ export function Installed() {
           ) : (
             <View class="flex-1">
               {view() === "outside" ? (
-                <TableCard>
-                  <DataTable
-                    columns={[
-                      { key: "package", title: t("column.package"), width: 240, grow: 1 },
-                      { key: "version", title: t("column.version"), width: 140, cellClass: "text-muted-foreground" },
-                      { key: "source", title: t("column.source"), width: 140, cellClass: "text-muted-foreground" },
-                    ]}
-                    data={otherRows()}
-                    classes={tableClasses}
-                    renderHeaderCell={terminal ? undefined : headerTitle}
-                    rowHeight={terminal ? undefined : TABLE_ROW}
-                    headerHeight={terminal ? undefined : TABLE_HEADER}
-                    testID="others"
-                    accessibilityLabel={t("view.outside", { count: others().length })}
-                    empty={empty()}
-                    style={fitTable(shownOthers().length)}
-                  />
-                </TableCard>
+                <OutsideTable outside={outside} home={home()} chosen={chosen()} onSelect={(id) => selected.set(id)} />
               ) : view() === "diagnostics" ? (
                 <TableCard>
                   <DataTable
@@ -915,7 +916,7 @@ export function Installed() {
                   />
                 </TableCard>
               )}
-              {terminal && view() !== "outside" && (
+              {terminal && (
                 // In a terminal the selected tool is under the table: half the height once one is selected.
                 <View class="rounded-md border border-border" style={{ flex: picked() !== null ? 1 : undefined, padding: 12 }}>
                   {inspector()}

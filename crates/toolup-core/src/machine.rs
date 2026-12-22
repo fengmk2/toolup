@@ -155,6 +155,37 @@ impl Machine {
         found
     }
 
+    /// The executables in `dir`, by the name a shell takes, in the order of their names. A file
+    /// whose name starts with a dot is none.
+    pub fn executables(&self, dir: &Path) -> Vec<(String, PathBuf)> {
+        let windows = self.platform == Platform::Windows;
+        let mut found: Vec<(String, PathBuf)> = Vec::new();
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let Ok(file) = entry.file_name().into_string() else {
+                continue;
+            };
+            let name = match windows {
+                false => Some(file.as_str()),
+                true => self.pathext.iter().find_map(|ext| {
+                    let at = file.len().checked_sub(ext.len())?;
+                    let (name, end) = file.split_at_checked(at)?;
+                    end.eq_ignore_ascii_case(ext).then_some(name)
+                }),
+            };
+            let Some(name) = name.filter(|name| !name.is_empty() && !name.starts_with('.')) else {
+                continue;
+            };
+            // On Windows one command may have a script for each shell.
+            if let Some(path) = self.executable_in(dir, name)
+                && !found.iter().any(|(known, _)| known == name)
+            {
+                found.push((name.to_string(), path));
+            }
+        }
+        found.sort();
+        found
+    }
+
     /// The executable `bin` in `dir`, if it is there.
     pub fn executable_in(&self, dir: &Path, bin: &str) -> Option<PathBuf> {
         if self.platform != Platform::Windows {

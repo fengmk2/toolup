@@ -8,7 +8,7 @@
 import { expect, open, test } from "nsh/test";
 import { fitColumns } from "./src/Installed";
 import { updateCommand } from "./src/selfUpdate";
-import type { Appearance, CatalogStatus, Finding, Mirror, Mirrors, Past, PathLine, PathState, Plan, Preferences, Recipe, Report, Language, Request, Rule, Settings, Source, Status, Step, TaskEvent, Tool } from "./src/core";
+import type { Appearance, CatalogStatus, Finding, Instance, Mirror, Mirrors, OtherPackage, Past, PathLine, PathState, Plan, Preferences, Recipe, Report, Language, Request, Rule, Settings, Source, Status, Step, TaskEvent, Tool } from "./src/core";
 
 const text = (en: string, zh: string) => ({ en, zh });
 
@@ -141,6 +141,36 @@ const withVitePlus = [...catalog.filter((tool) => tool.id !== "node"), nodeTwoWa
 
 const instance = { manager: null, package: null, active: true, on_path: true };
 
+/** When the stand-in says a task changed, in seconds since 1970. */
+const NOW = 1796911380;
+const DAY = 86400;
+
+/** A package the catalog does not list, as the scan finds it: with a command of its own name, else a library in its keg. */
+function outside(source: Source, name: string, version: string, more: Partial<OtherPackage>): OtherPackage {
+  const command = more.bins?.length !== 0;
+  const path = command ? (source === "cargo" ? `/Users/dev/.cargo/bin/${name}` : `/opt/homebrew/bin/${name}`) : null;
+  return {
+    id: `${source}:${name}`,
+    name,
+    bins: [name],
+    instances: [
+      {
+        source,
+        manager: null,
+        package: name,
+        version,
+        bin: name,
+        path,
+        real_path: path ?? `/opt/homebrew/Cellar/${name}/${version}`,
+        on_path: command,
+        active: command,
+        standing: "other-source",
+      },
+    ],
+    ...more,
+  };
+}
+
 const report: Report = {
   platform: "macos",
   home: "/Users/dev",
@@ -230,29 +260,41 @@ const report: Report = {
       ],
     },
   ],
+  // Like the core: what the user asked for first, by source and name, then the dependencies.
   others: [
-    { source: "homebrew", name: "wget", version: "1.25.0", bins: ["wget"] },
-    { source: "cargo", name: "cargo-deny", version: "0.19.0", bins: ["cargo-deny"] },
+    outside("homebrew", "wget", "1.25.0", { installed_at: NOW - 40 * DAY, page: "https://formulae.brew.sh/formula/wget" }),
+    outside("cargo", "cargo-deny", "0.19.0", { installed_at: NOW - DAY }),
+    outside("homebrew", "libidn2", "2.3.8", { bins: [], dependency: true, needed_by: ["wget"], installed_at: NOW - 40 * DAY }),
+    outside("homebrew", "left-over", "1.0", { bins: [], dependency: true, installed_at: NOW - 90 * DAY }),
+  ],
+  strays: [
+    { name: "deploy", path: "/Users/dev/.local/bin/deploy", real_path: "/Users/dev/work/deploy.sh", on_path: true, changed_at: NOW - 2 * DAY, commands: null },
+    { name: "bin", path: "/Users/dev/miniconda3/bin", real_path: null, on_path: false, changed_at: NOW - 300 * DAY, commands: 412 },
   ],
   // Like the core: Node.js is there twice, and PATH resolves to the newer one.
   findings: [{ kind: "duplicate", tool: "node", active: 0, newer: [] }],
 };
 
-/** The report after the update check: ripgrep, uv and pnpm have a newer version. */
+/** The report after the update check: ripgrep, uv and pnpm have a newer version, and outside the catalog wget and what it needs. */
 function checked(from: Report): Report {
-  const latest: Record<string, string> = { ripgrep: "16.0.0", uv: "0.13.13", pnpm: "12.28.0", "node@24": "24.13.0" };
+  const latest: Record<string, string> = { ripgrep: "16.0.0", uv: "0.13.13", pnpm: "12.28.0", "node@24": "24.13.0", wget: "1.26.0", libidn2: "2.4.0" };
+  const ask = (id: string, instances: Instance[]) =>
+    instances.map((found) => {
+      const newest = found.source === "manager" ? undefined : latest[found.package ?? id];
+      return { ...found, latest: newest ?? null, outdated: newest !== undefined && newest !== found.version };
+    });
   return {
     ...from,
     checked: true,
     problems: [],
-    tools: from.tools.map((tool) => ({
-      ...tool,
-      instances: tool.instances.map((found) => {
-        const newest = found.source === "manager" ? undefined : latest[found.package ?? tool.id];
-        return { ...found, latest: newest ?? null, outdated: newest !== undefined && newest !== found.version };
-      }),
-    })),
+    tools: from.tools.map((tool) => ({ ...tool, instances: ask(tool.id, tool.instances) })),
+    others: from.others.map((other) => ({ ...other, instances: ask(other.id, other.instances) })),
   };
+}
+
+/** The installations of what a request calls `id`: a tool, or a package the catalog does not list. */
+function instancesOf(from: Report, id: string): Instance[] {
+  return [...from.tools, ...from.others].find((found) => found.id === id)?.instances ?? [];
 }
 
 /** The core's planner, as far as these tests go. */
@@ -289,7 +331,7 @@ function plan(reportJson: string, requestJson: string, settings?: Settings, chos
     return [...(step.env ?? []).map(([name, value]) => `${name}=${value}`), step.program, ...step.args].join(" ");
   };
   const planned = (source: string, steps: Step[], also_deletes: string[] = [], replaces: object | null = null, path: PathLine | null = null) => {
-    const name = catalog.find((tool) => tool.id === request.tool)?.name ?? request.tool;
+    const name = [...catalog, ...from.others].find((tool) => tool.id === request.tool)?.name ?? request.tool;
     const proxy = settings?.proxy ? settings.proxy.replace(/\/\/[^@/]*@/, "//") : null;
     const plan = { tool: request.tool, name, action: request.action, source, recipe: chosen?.at ?? null, steps, also_deletes, replaces, path, proxy };
     return JSON.stringify({ plan, lines: steps.map(line) });
@@ -332,8 +374,13 @@ function plan(reportJson: string, requestJson: string, settings?: Settings, chos
     }
     return refused({ reason: "already-installed" });
   }
-  const found = from.tools.find((tool) => tool.id === request.tool)?.instances[request.instance ?? -1];
+  const other = from.others.find((other) => other.id === request.tool);
+  const found = instancesOf(from, request.tool)[request.instance ?? -1];
   if (!found) return refused({ reason: "no-instance" });
+  // Like the core: a package the catalog does not list has no install method, and one that another needs stays.
+  if (other && request.action === "migrate") return refused({ reason: "no-recipe" });
+  if (other?.needed_by?.length && request.action === "uninstall") return refused({ reason: "needed-by", packages: other.needed_by });
+  if (found.source === "cargo") return planned("cargo", [run("cargo", request.action === "update" ? "install" : "uninstall", found.package!)]);
   // Vite+ downloads a version again on the next run: Toolup uninstalls none.
   if (found.source === "vite-plus" && request.action === "uninstall") return refused({ reason: "kept-by-vite-plus" });
   if (request.action === "migrate") {
@@ -358,10 +405,6 @@ function plan(reportJson: string, requestJson: string, settings?: Settings, chos
 }
 
 type Stub = string | ((...args: any[]) => unknown);
-
-/** When the stand-in says a task changed, in seconds since 1970. */
-const NOW = 1796911380;
-const DAY = 86400;
 
 /** A moment as the app writes it, in the time zone the tests run in. */
 function when(seconds: number): string {
@@ -508,17 +551,17 @@ function launch(
   const rules = new Map<string, Rule>();
   let scans = 0;
   // Like the core: an installation has its rule while the rule is in force.
-  const withRules = (from: Report): Report => ({
-    ...from,
-    tools: from.tools.map((tool) => ({
+  const withRules = (from: Report): Report => {
+    const ruled = <T extends { id: string; instances: Instance[] }>(tool: T): T => ({
       ...tool,
       instances: tool.instances.map((found, index) => {
         const rule = rules.get(`${tool.id}:${index}`);
         const inForce = rule?.kind === "pin" ? found.version === rule.version : found.outdated && found.latest === rule?.version;
         return { ...found, rule: rule && inForce ? rule : null };
       }),
-    })),
-  });
+    });
+    return { ...from, tools: from.tools.map(ruled), others: from.others.map(ruled) };
+  };
   const core = {
     "Toolup.catalog": () => JSON.stringify(tools),
     // Like the core: a build without a registry asks nobody, the app's own looks follow the
@@ -550,7 +593,7 @@ function launch(
     "Toolup.again": (reportJson: string, planJson: string) => {
       const from: Report = JSON.parse(reportJson);
       const old: Plan = JSON.parse(planJson);
-      const instances = from.tools.find((tool) => tool.id === old.tool)?.instances ?? [];
+      const instances = instancesOf(from, old.tool);
       const index = instances.findIndex((found) => found.source === (old.replaces?.source ?? old.source));
       if (old.action !== "install" && index < 0) return JSON.stringify({ refusal: { reason: "no-instance" } });
       // An install asks again by the method it went by.
@@ -562,7 +605,7 @@ function launch(
       const from: Report = JSON.parse(reportJson);
       const request: { tool: string; instance: number; rule: "pin" | "skip" | "clear" } = JSON.parse(requestJson);
       ruled.push(request);
-      const found = from.tools.find((tool) => tool.id === request.tool)!.instances[request.instance];
+      const found = instancesOf(from, request.tool)[request.instance];
       const key = `${request.tool}:${request.instance}`;
       if (request.rule === "clear") rules.delete(key);
       else rules.set(key, { kind: request.rule, version: (request.rule === "pin" ? found.version : found.latest)! });
@@ -737,14 +780,125 @@ test("narrows the table by view and by name", async () => {
   expect(app.texts()).toContain("No tools match.");
 });
 
-test("lists what package managers installed outside the catalog", async () => {
-  const app = await launch().app;
+/** The page of what the catalog does not list, once the update check ran. */
+async function openOutside(options: Parameters<typeof launch>[0] = {}) {
+  const launched = launch(options);
+  const app = await launched.app;
+  await app.waitUntil(() => app.shows("Updates 3"));
   await app.press("Outside the catalog 2");
-  const texts = app.texts();
-  expect(texts).toContain("wget");
-  expect(texts).toContain("cargo-deny");
-  expect(texts).toContain("0.19.0");
-  expect(app.shows("text:ripgrep")).toBe(false);
+  return { ...launched, app };
+}
+
+test("lists what package managers installed outside the catalog, the newest first", async () => {
+  const { app } = await openOutside();
+  expect(["packages", "dependencies", "strays"].map((list) => app.accessibility(`id:outside-${list}`)!.name)).toEqual([
+    "Packages 2",
+    "Dependencies 2",
+    "Unknown origin 2",
+  ]);
+  // The day in this year, the month in another.
+  const day = (ago: number) => {
+    const date = when(NOW - ago * DAY);
+    return date.startsWith(`${new Date().getFullYear()}-`) ? date.slice(5, 10) : date.slice(0, 7);
+  };
+  expect(rows(app, "others")).toEqual([`cargo-deny 0.19.0 cargo ${day(1)}`, `wget 1.25.0 → 1.26.0 Homebrew ${day(40)}`]);
+  // The first one is selected, as in the other lists: its command and when it came.
+  expect(standing(app, 0)).toBe("cargo, on PATH");
+  expect(app.texts()).toContain("~/.cargo/bin/cargo-deny");
+  expect(app.texts()).toContain(when(NOW - DAY));
+  // The catalog has no install method for it, and the page does not speak of one.
+  expect(app.shows("Install method")).toBe(false);
+  expect(app.shows("id:homepage")).toBe(false);
+  await app.press("text:wget");
+  expect(app.accessibility("id:homepage")!.name).toBe("Package page");
+
+  // A search also finds a package by its command.
+  await app.press("id:search");
+  await app.type("text:Search by name", "WGE");
+  expect(rows(app, "others")[0]).toContain("wget");
+  expect(app.shows("text:cargo-deny")).toBe(false);
+});
+
+test("a package outside the catalog updates, stays at a version, and uninstalls through its source", async () => {
+  const { app, started, ruled } = await openOutside();
+  await app.press("text:wget");
+  await app.waitUntil(() => app.shows("id:update-0"));
+  await choose(app, 0, "pin-0");
+  expect(ruled).toEqual([{ tool: "homebrew:wget", instance: 0, rule: "pin" }]);
+  await app.waitUntil(() => rows(app, "others")[1].includes("1.25.0 pinned"));
+  expect(app.shows("id:update-all")).toBe(false);
+  await choose(app, 0, "unpin-0");
+  await app.waitUntil(() => app.shows("id:update-0"));
+  await app.press("id:update-0");
+  expect(app.texts()).toContain("Update wget?");
+  expect(app.texts()).toContain("$ brew upgrade wget");
+  await app.press("id:confirm-cancel");
+
+  await choose(app, 0, "uninstall-0");
+  expect(app.texts()).toContain("$ brew uninstall wget");
+  expect(app.texts()).toContain("Homebrew then also removes the dependencies that no installed package needs any more.");
+  await app.press("id:confirm-run");
+  expect(started).toEqual([{ action: "uninstall", tool: "homebrew:wget", instance: 0 }]);
+  await app.waitUntil(() => taskRows(app).length === 1);
+  expect(taskRows(app)[0]).toContain("wget");
+});
+
+test("Update all outside the catalog runs the updates of what the user asked for", async () => {
+  const { app, started } = await openOutside();
+  await app.press("id:update-all");
+  // Not libidn2: a dependency moves with what needs it.
+  expect(app.texts().filter((text) => text.startsWith("$ "))).toEqual(["$ brew upgrade wget"]);
+  await app.press("id:confirm-run");
+  expect(started).toEqual([{ action: "update", tool: "homebrew:wget", instance: 0 }]);
+  // The Updates page keeps to the catalog's tools.
+  await app.press("id:view-outside");
+  await app.press("id:outside-dependencies");
+  expect(app.shows("id:update-all")).toBe(false);
+});
+
+test("a dependency says what needs it, and only one that nothing needs can go", async () => {
+  const { app } = await openOutside();
+  await app.press("id:outside-dependencies");
+  expect(rows(app, "others").map((row) => row.replace(/ \S+$/, ""))).toEqual(["libidn2 2.3.8 → 2.4.0 wget", "left-over 1.0 nothing"]);
+  // A library: no command, so nothing about PATH, and its directory stands for it.
+  await app.waitUntil(() => app.shows("id:update-0"));
+  expect(standing(app, 0)).toBe("Homebrew");
+  expect(app.texts()).toContain("/opt/homebrew/Cellar/libidn2/2.3.8");
+  expect(app.texts()).toContain("Toolup does not uninstall a package that others need.");
+  expect(await offers(app, 0, "uninstall-0")).toBe(false);
+  await app.press("text:left-over");
+  expect(await offers(app, 0, "uninstall-0", true)).toBe(true);
+  expect(app.shows("Toolup does not uninstall a package that others need.")).toBe(false);
+});
+
+test("a command of unknown origin is shown with its place, and Toolup offers nothing for it", async () => {
+  const { app, started } = await openOutside();
+  await app.press("id:outside-strays");
+  expect(rows(app, "others").map((row) => row.replace(/ \S+$/, ""))).toEqual(["deploy ~/.local/bin", "412 commands ~/miniconda3/bin"]);
+  let texts = app.texts();
+  expect(texts).toContain("~/.local/bin/deploy");
+  expect(texts).toContain("~/work/deploy.sh");
+  expect(texts).toContain("No package manager that Toolup reads put this command here. Toolup does not run, update or delete it.");
+  expect(app.shows("id:more-0") || app.shows("id:update-0") || app.shows("id:install")).toBe(false);
+  await app.press("text:412 commands");
+  texts = app.texts();
+  expect(texts).toContain("~/miniconda3/bin");
+  expect(texts).toContain("not on PATH");
+  expect(started).toEqual([]);
+});
+
+test("says what the update check could not find out about a package outside the catalog", async () => {
+  const problem = "Refusing to load formula friend/tap/wget from untrusted tap friend/tap.";
+  const { app } = await openOutside({
+    check: (json: string) => {
+      const answer = checked(JSON.parse(json));
+      return JSON.stringify({ ...answer, others: answer.others.map((other) => (other.name === "wget" ? { ...other, problem } : other)) });
+    },
+  });
+  await app.press("text:wget");
+  expect(app.texts()).toContain(`Could not check: ${problem}`);
+  await app.press("Updates 3");
+  expect(app.texts().some((text) => text.includes("friend/tap"))).toBe(false);
 });
 
 test("shows every installation of the selected tool and the catalog's install method", async () => {
@@ -2301,7 +2455,9 @@ test("every page's first card starts at the same place under the title", async (
   // point in, which the layout reports rounded to a whole point.
   const top = (selector: string, inset = 0) => app.layout(selector)!.y - inset;
   expect(top("id:stat-tools")).toBe(56);
-  const pages = { updates: "id:tools", other_source: "id:tools", diagnostics: "id:findings", available: "id:available", outside: "id:others", tasks: "id:tasks" } as const;
+  await app.press("id:view-outside");
+  expect(top("id:outside-packages")).toBe(56);
+  const pages = { updates: "id:tools", other_source: "id:tools", diagnostics: "id:findings", available: "id:available", tasks: "id:tasks" } as const;
   for (const [page, table] of Object.entries(pages)) {
     await app.press(`id:view-${page}`);
     expect([page, top(table, 1)]).toEqual([page, 56]);

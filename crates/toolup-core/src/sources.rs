@@ -1,7 +1,7 @@
 //! What each package manager installed, read from its own records where it keeps any.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use crate::catalog::{Platform, SourceKind};
 use crate::machine::Machine;
@@ -17,10 +17,32 @@ pub struct Package {
     /// The user asked for it. False for a package that came in as a dependency.
     pub requested: bool,
     /// The source keeps it where it is: a crate built from a Git repository or a folder, a uv
-    /// tool installed with a version constraint. The registry's latest version is not its next.
+    /// tool installed with a version constraint, an npm package linked from a folder. The
+    /// registry's latest version is not its next.
     pub held: bool,
-    /// Where the package's installer put it, when the source says (WinGet does).
+    /// The package's own directory: Homebrew's keg, npm's package directory, uv's environment.
+    /// For WinGet where the installer put it, when WinGet says.
     pub location: Option<PathBuf>,
+    /// When this version was installed, in seconds since 1970, as the source recorded it or as
+    /// its files tell.
+    pub installed_at: Option<u64>,
+    /// The packages of the same source it needs, by name. Homebrew alone records them.
+    pub needs: Vec<String>,
+}
+
+/// The directory of Go's commands where Go's own package and archive put it. They leave it to
+/// `/etc/paths.d` or to the user's shell to add it to PATH, which a window started from the Dock
+/// does not read.
+pub fn go_commands(machine: &Machine) -> Option<PathBuf> {
+    let root = machine.var("GOROOT").map(PathBuf::from);
+    let usual = || (machine.platform != Platform::Windows).then(|| PathBuf::from("/usr/local/go"));
+    Some(root.or_else(usual)?.join("bin"))
+}
+
+/// When the file or directory at `path` last changed, in seconds since 1970.
+pub fn changed_at(path: &Path) -> Option<u64> {
+    let changed = path.metadata().ok()?.modified().ok()?;
+    Some(changed.duration_since(UNIX_EPOCH).ok()?.as_secs())
 }
 
 /// Where the sources keep their files on this machine.
@@ -79,9 +101,9 @@ pub fn real(path: &Path) -> PathBuf {
 }
 
 /// What Homebrew, cargo and uv installed, read from the records they keep on disk.
-pub fn records(layout: &Layout) -> Vec<Package> {
+pub fn records(layout: &Layout, machine: &Machine) -> Vec<Package> {
     let mut packages = homebrew(layout);
-    packages.extend(cargo(layout));
+    packages.extend(cargo(layout, machine));
     packages.extend(uv(layout));
     packages
 }
@@ -107,6 +129,7 @@ fn homebrew(layout: &Layout) -> Vec<Package> {
             let receipt: Option<serde_json::Value> =
                 receipt.and_then(|text| serde_json::from_str(&text).ok());
             let requested = receipt
+                .as_ref()
                 .is_none_or(|receipt| receipt["installed_on_request"].as_bool() != Some(false));
             packages.push(Package {
                 source: SourceKind::Homebrew,
@@ -115,11 +138,31 @@ fn homebrew(layout: &Layout) -> Vec<Package> {
                 bins: file_names(&keg.join("bin")),
                 requested,
                 held: false,
-                location: None,
+                installed_at: receipt
+                    .as_ref()
+                    .and_then(|receipt| receipt["time"].as_u64())
+                    .or_else(|| changed_at(&keg)),
+                needs: receipt.as_ref().map(needs).unwrap_or_default(),
+                location: Some(keg),
             });
         }
     }
     packages
+}
+
+/// The formulae the one with this receipt needs. The receipt lists all that come with it, and
+/// marks the ones the formula names itself: the others are needs of those.
+fn needs(receipt: &serde_json::Value) -> Vec<String> {
+    let listed = receipt["runtime_dependencies"].as_array();
+    let named = listed
+        .into_iter()
+        .flatten()
+        .filter(|need| need["declared_directly"].as_bool() != Some(false));
+    // A formula from a tap is named `owner/tap/name`. The Cellar has the last part.
+    named
+        .filter_map(|need| need["full_name"].as_str()?.rsplit('/').next())
+        .map(str::to_string)
+        .collect()
 }
 
 /// Where Homebrew puts the command `bin` of `formula`: the link in the prefix's `bin` when it
@@ -171,38 +214,76 @@ pub fn keg_version(keg: &str) -> String {
 /// repository reads `(git+...)` there, and one from a folder `(path+...)`.
 const CRATES_IO: &str = "(registry+https://github.com/rust-lang/crates.io-index)";
 
+/// cargo's record of what `cargo install` installed: `name version (source)` and the options of
+/// the build.
+fn cargo_installs(layout: &Layout) -> serde_json::Map<String, serde_json::Value> {
+    let text = std::fs::read_to_string(layout.cargo_home.join(".crates2.json"));
+    let json = text
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+    match json.map(|mut json| json["installs"].take()) {
+        Some(serde_json::Value::Object(installs)) => installs,
+        _ => serde_json::Map::new(),
+    }
+}
+
+/// The options that build the crate `name` with the features it was installed with. `cargo
+/// install` takes a crate's default features on every run, whatever the last one was given.
+pub fn cargo_features(layout: &Layout, name: &str) -> Vec<String> {
+    let installs = cargo_installs(layout);
+    let of_crate = |key: &str| key.split_whitespace().next() == Some(name);
+    let Some((_, install)) = installs.iter().find(|(key, _)| of_crate(key)) else {
+        return Vec::new();
+    };
+    let is_set = |option: &str| install[option].as_bool() == Some(true);
+    if is_set("all_features") {
+        return vec!["--all-features".to_string()];
+    }
+    let mut options = Vec::new();
+    if is_set("no_default_features") {
+        options.push("--no-default-features".to_string());
+    }
+    let features: Vec<&str> = install["features"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|feature| feature.as_str())
+        .collect();
+    if !features.is_empty() {
+        options.extend(["--features".to_string(), features.join(",")]);
+    }
+    options
+}
+
 /// Crates installed with `cargo install`, from `.crates2.json`.
-fn cargo(layout: &Layout) -> Vec<Package> {
-    let Ok(text) = std::fs::read_to_string(layout.cargo_home.join(".crates2.json")) else {
-        return Vec::new();
-    };
-    let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return Vec::new();
-    };
-    let Some(installs) = json["installs"].as_object() else {
-        return Vec::new();
-    };
-    installs
+fn cargo(layout: &Layout, machine: &Machine) -> Vec<Package> {
+    let bin_dir = layout.cargo_home.join("bin");
+    cargo_installs(layout)
         .iter()
         .filter_map(|(key, install)| {
             // The key is `name version (source)`.
             let mut words = key.split_whitespace();
             let (name, version, origin) = (words.next()?, words.next()?, words.next());
-            let bins = install["bins"]
+            let bins: Vec<String> = install["bins"]
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(|bin| bin.as_str());
+                .filter_map(|bin| bin.as_str())
+                .map(|bin| bin.trim_end_matches(".exe").to_string())
+                .collect();
+            let built = bins
+                .iter()
+                .find_map(|bin| changed_at(&machine.executable_in(&bin_dir, bin)?));
             Some(Package {
                 source: SourceKind::Cargo,
                 name: name.to_string(),
                 version: Some(version.to_string()),
-                bins: bins
-                    .map(|bin| bin.trim_end_matches(".exe").to_string())
-                    .collect(),
+                bins,
                 requested: true,
                 held: origin != Some(CRATES_IO),
                 location: None,
+                installed_at: built,
+                needs: Vec::new(),
             })
         })
         .collect()
@@ -212,7 +293,8 @@ fn cargo(layout: &Layout) -> Vec<Package> {
 fn uv(layout: &Layout) -> Vec<Package> {
     let mut packages = Vec::new();
     for environment in subdirectories(&layout.uv_tools) {
-        let Ok(text) = std::fs::read_to_string(environment.join("uv-receipt.toml")) else {
+        let file = environment.join("uv-receipt.toml");
+        let Ok(text) = std::fs::read_to_string(&file) else {
             continue;
         };
         let receipt: Option<toml::Table> = toml::from_str(&text).ok();
@@ -254,7 +336,10 @@ fn uv(layout: &Layout) -> Vec<Package> {
                 .collect(),
             requested: true,
             held,
-            location: None,
+            // uv writes the receipt anew at every install and upgrade.
+            installed_at: changed_at(&file),
+            needs: Vec::new(),
+            location: Some(environment),
         });
     }
     packages
@@ -348,7 +433,8 @@ fn npm_global(machine: &Machine, npm: &Path, first_in_path: Option<&Path>) -> Ve
         .map(|path| ("PATH".to_string(), path))
         .into_iter()
         .collect();
-    let args = ["ls", "-g", "--json", "--depth=0"].map(String::from);
+    // `--long` adds where each package is and the commands it has.
+    let args = ["ls", "-g", "--json", "--long", "--depth=0"].map(String::from);
     let Some(output) = process::run_in(npm, &args, &env, dir, Duration::from_secs(15)) else {
         return Vec::new();
     };
@@ -362,19 +448,44 @@ fn npm_global(machine: &Machine, npm: &Path, first_in_path: Option<&Path>) -> Ve
         .iter()
         // npm and corepack come with Node.js.
         .filter(|(name, _)| !matches!(name.as_str(), "npm" | "corepack"))
-        .map(|(name, dependency)| Package {
-            source: SourceKind::Npm,
-            name: name.clone(),
-            version: dependency["version"].as_str().map(str::to_string),
-            bins: Vec::new(),
-            requested: true,
-            held: false,
-            location: None,
+        .map(|(name, dependency)| {
+            let location = dependency["path"].as_str().map(PathBuf::from);
+            // `npm link` puts a folder of the user's among the global packages, and npm names a
+            // package from a Git repository by its address there.
+            let origin = dependency["resolved"].as_str();
+            let from_registry = origin.is_none_or(|origin| origin.starts_with("http"));
+            let commands = dependency["bin"].as_object();
+            Package {
+                source: SourceKind::Npm,
+                name: name.clone(),
+                version: dependency["version"].as_str().map(str::to_string),
+                bins: commands
+                    .map(|commands| commands.keys().cloned().collect())
+                    .unwrap_or_default(),
+                requested: true,
+                held: !from_registry || dependency["link"].as_bool() == Some(true),
+                installed_at: location.as_deref().and_then(changed_at),
+                needs: Vec::new(),
+                location,
+            }
         })
         .collect()
 }
 
-fn subdirectories(dir: &Path) -> Vec<PathBuf> {
+/// npm's prefix for the global package in the directory `location`, and the directory npm links
+/// the package's commands into: the prefix's `bin`, on Windows the prefix itself.
+pub fn npm_commands(machine: &Machine, location: &Path) -> Option<PathBuf> {
+    let modules = location
+        .ancestors()
+        .find(|dir| dir.file_name().is_some_and(|name| name == "node_modules"))?;
+    let above = modules.parent()?;
+    match machine.platform {
+        Platform::Windows => Some(above.to_path_buf()),
+        _ => Some(above.parent()?.join("bin")),
+    }
+}
+
+pub(crate) fn subdirectories(dir: &Path) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()

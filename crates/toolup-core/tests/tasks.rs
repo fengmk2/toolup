@@ -2749,7 +2749,7 @@ fn node_and_pnpm_install_through_vite_plus_or_another_method() {
         "vp env current yarn --json",
         "vp env current bun --json",
         "vp --version",
-        "npm ls -g --json --depth=0",
+        "npm ls -g --json --long --depth=0",
         listed.as_str(),
     ];
     let calls = fixture.calls(&data);

@@ -121,6 +121,9 @@ All in `app/src/ui`. Each file links the shadcn component it follows.
 
 - A page title, then the stat cards on Installed, then tables in cards.
 - Installed groups by source by default; Other source is not grouped. The grouping is remembered per page.
+- Outside catalog has three stat cards that are tabs: Packages, Dependencies, Unknown origin. The selected one has a
+  dark border, and the table under them is its list. Each list has a table of its own, because a DataTable keeps the
+  columns it was built with.
 - Rows that open a tool end in a chevron. The selected row is shaded; there are no row lines.
 - Empty states sit inside the table's empty row, not as a paragraph above it.
 - Updates and Diagnostics have no description line under the title.

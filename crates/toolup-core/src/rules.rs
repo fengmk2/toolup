@@ -45,7 +45,7 @@ pub enum Choice {
 /// What the user asks about the updates of one installation, as the interface sends it.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Request {
-    /// The tool's id.
+    /// The id of the tool, or of a package the catalog does not list.
     pub tool: String,
     /// The installation's place in the report.
     pub instance: usize,
@@ -87,20 +87,18 @@ fn read(machine: &Machine) -> Result<Rules, String> {
 pub fn apply(report: &mut Report, machine: &Machine) -> Result<(), String> {
     let read = read(machine);
     let rules = read.as_ref().map_or(&[][..], |read| &read.rules[..]);
-    for tool in &mut report.tools {
-        for instance in &mut tool.instances {
-            let place = instance.place();
-            let of_instance = |entry: &&Entry| entry.tool == tool.id && entry.place == place;
-            let rule = rules.iter().find(of_instance).map(|entry| &entry.rule);
-            instance.rule = rule.filter(|rule| rule.in_force(instance)).cloned();
-        }
+    for (id, instance) in report.instances_mut() {
+        let place = instance.place();
+        let of_instance = |entry: &&Entry| entry.tool == id && entry.place == place;
+        let rule = rules.iter().find(of_instance).map(|entry| &entry.rule);
+        instance.rule = rule.filter(|rule| rule.in_force(instance)).cloned();
     }
     read.map(drop).map_err(|problem| {
         format!("{problem}. The versions you pinned or skipped are not applied.")
     })
 }
 
-/// Sets the rule of one installation, by the tool's id and the installation's place in the
+/// Sets the rule of one installation, by the id of its tool or its package and its place in the
 /// report, then applies the rules to `report`. A rule takes the place of the one before it.
 pub fn set(
     report: &mut Report,
@@ -109,11 +107,10 @@ pub fn set(
     instance: usize,
     choice: Choice,
 ) -> Result<(), String> {
-    let found = report.tools.iter().find(|found| found.id == tool);
-    let (found, installation) = found
-        .and_then(|found| Some((found, found.instances.get(instance)?)))
+    let (name, installation) = report
+        .installed(tool)
+        .and_then(|(name, instances)| Some((name, instances.get(instance)?)))
         .ok_or("the report has no such installation")?;
-    let name = &found.name;
     let rule = match choice {
         Choice::Clear => None,
         _ if !installation.source.is_managed() || installation.held => {

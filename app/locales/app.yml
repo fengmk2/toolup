@@ -277,6 +277,9 @@ confirm:
   proxy:
     en: "Through the proxy %{proxy}."
     zh: "经过代理 %{proxy}。"
+  autoremove:
+    en: Homebrew then also removes the dependencies that no installed package needs any more.
+    zh: 之后 Homebrew 会顺带删除已经没有包需要的依赖。
   cancel:
     en: Cancel
     zh: 取消
@@ -354,6 +357,21 @@ column:
   package:
     en: Package
     zh: 包名
+  command:
+    en: Command
+    zh: 命令
+  place:
+    en: Location
+    zh: 位置
+  needed_by:
+    en: Needed by
+    zh: 被谁依赖
+  installed_at:
+    en: Installed
+    zh: 安装时间
+  changed:
+    en: Changed
+    zh: 修改时间
   finding:
     en: Finding
     zh: 问题
@@ -420,6 +438,9 @@ detail:
   not_on_path:
     en: not on PATH
     zh: 不在 PATH 上
+  active_directory:
+    en: on PATH
+    zh: 在 PATH 上
   newer:
     en: newer than the one on PATH
     zh: 比生效的那份新
@@ -528,6 +549,55 @@ detail:
   catalog_file:
     en: Catalog file
     zh: 目录配置
+outside:
+  packages:
+    en: Packages
+    zh: 包
+  dependencies:
+    en: Dependencies
+    zh: 依赖
+  strays:
+    en: Unknown origin
+    zh: 来源不明
+  none:
+    en: Nothing here.
+    zh: 这里什么都没有。
+  about:
+    en: About this package
+    zh: 关于这个包
+  page:
+    en: Package page
+    zh: 包的主页
+  bins:
+    en: Commands
+    zh: 命令
+  no_bins:
+    en: None, it is a library.
+    zh: 没有命令，是一个库。
+  needed_by_none:
+    en: nothing
+    zh: 没有
+  needed_why:
+    en: Toolup does not uninstall a package that others need.
+    zh: 还有包需要它，所以 Toolup 不提供卸载。
+  update_check:
+    en: Updates
+    zh: 更新检查
+  origin:
+    en: Unknown origin
+    zh: 来源不明
+  stray_why:
+    en: No package manager that Toolup reads put this command here. Toolup does not run, update or delete it.
+    zh: Toolup 能读到的包管理器都没有这个命令的记录。Toolup 不运行它，也不更新或删除它。
+  stray_directory:
+    en: No package manager that Toolup reads put the commands in this directory here. Toolup does not run, update or delete them.
+    zh: Toolup 能读到的包管理器都没有这个目录里这些命令的记录。Toolup 不运行它们，也不更新或删除它们。
+  links_to:
+    en: Links to
+    zh: 指向
+  commands_in:
+    en: "%{count} commands"
+    zh: "%{count} 个命令"
 settings:
   display:
     en: Language and appearance

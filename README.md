@@ -26,6 +26,8 @@ install scripts yourself. It is built with [NSH](https://github.com/longbridge/n
 - Shows every command a task will run and every path it will delete before the task starts.
 - Moves a tool to its recommended source: it installs the new one, checks that it prints its version, then
   uninstalls the old one.
+- Lists what else Homebrew, npm, cargo and uv installed, the newest first, and updates or uninstalls it. It also shows
+  the dependencies that came along and the commands on PATH that no package manager has a record of.
 - Finds tools installed more than once, and commands on PATH that run an older version than another installation.
 - Keeps a history of tasks, and lets you pin an installation or skip one version. A failed task copies a report
   to paste to a coding agent: the commands, the end of their output, the machine and the settings.
@@ -35,7 +37,7 @@ install scripts yourself. It is built with [NSH](https://github.com/longbridge/n
 
 ## Supported tools
 
-The catalog has 19 tools. Each row names the install method Toolup uses on each platform. Where a row names two,
+The catalog has 20 tools. Each row names the install method Toolup uses on each platform. Where a row names two,
 the first is the recommended one, and the app asks which one to use ³.
 
 | Tool        | macOS                   | Linux                   | Windows                 |
@@ -48,6 +50,7 @@ the first is the recommended one, and the app asks which one to use ³.
 | Gemini CLI  | npm                     | npm                     | npm                     |
 | GitHub CLI  | Homebrew                | release binary          | WinGet                  |
 | Git         | Homebrew                | not managed ¹           | WinGet                  |
+| Go          | Homebrew                | Homebrew                | not managed ¹           |
 | Homebrew    | update only ²           | update only ²           | not managed ¹           |
 | jq          | Homebrew                | release binary          | WinGet                  |
 | Node.js     | Vite+ or Homebrew       | Vite+ or Homebrew       | Vite+                   |
@@ -194,7 +197,10 @@ The app scans the machine at start. Its views:
 - **Other source**: installations that came from another source than the recommended one.
 - **Diagnostics**: tools installed more than once, and commands on PATH that run an older version.
 - **Not installed**: catalog tools this machine does not have.
-- **Outside catalog**: packages you installed through Homebrew, npm, cargo or uv that the catalog does not list.
+- **Outside catalog**: what is installed beside the catalog's tools, the newest first. **Packages** you installed
+  through Homebrew, npm, cargo or uv, to update or uninstall. **Dependencies** that came with them, and what needs
+  each. **Unknown origin**: commands no package manager has a record of, with their paths. Toolup does not run or
+  delete those.
 - **Tasks**: running and finished tasks, with everything they printed. A failed task can run again.
 - **Settings**: proxy, mirrors, the PATH line for `~/.local/bin`, and catalog updates.
 

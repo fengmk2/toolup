@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::catalog::{Catalog, Category, Component, Method, Platform, Recipe, SourceKind, Tool};
 use crate::diagnose::{self, Finding};
 use crate::machine::Machine;
+use crate::outside::{self, OtherPackage, Stray};
 use crate::rules::{self, Rule};
 use crate::sources::{self, Layout, Package};
 use crate::{direct, process, scoop, version, vite_plus, winget};
@@ -27,8 +28,12 @@ pub struct Report {
     pub home: PathBuf,
     /// The catalog tools found on this machine, by name.
     pub tools: Vec<ToolReport>,
-    /// Packages the user installed through a package manager that the catalog does not list.
+    /// What package managers installed that the catalog does not list: the packages the user
+    /// asked for, then the ones that came in with them.
     pub others: Vec<OtherPackage>,
+    /// Commands of unknown origin.
+    #[serde(default)]
+    pub strays: Vec<Stray>,
     pub elapsed_ms: u64,
     /// The update check ran on this report (`latest::check`).
     #[serde(default)]
@@ -131,12 +136,34 @@ pub enum Standing {
     ReadOnly,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct OtherPackage {
-    pub source: SourceKind,
-    pub name: String,
-    pub version: Option<String>,
-    pub bins: Vec<String>,
+impl Report {
+    /// The name and the installations of what a request calls `id`: a tool of the catalog, or a
+    /// package the catalog does not list.
+    pub fn installed(&self, id: &str) -> Option<(&str, &[Instance])> {
+        let tool = self.tools.iter().find(|tool| tool.id == id);
+        let tool = tool.map(|tool| (tool.name.as_str(), &tool.instances[..]));
+        tool.or_else(|| {
+            let other = self.other(id)?;
+            Some((other.name.as_str(), &other.instances[..]))
+        })
+    }
+
+    /// The package the catalog does not list with this id.
+    pub fn other(&self, id: &str) -> Option<&OtherPackage> {
+        self.others.iter().find(|other| other.id == id)
+    }
+
+    /// Every installation, with the id of its tool or its package.
+    pub(crate) fn instances_mut(&mut self) -> impl Iterator<Item = (&str, &mut Instance)> {
+        let tools = self.tools.iter_mut().flat_map(|tool| {
+            let id = tool.id.as_str();
+            tool.instances.iter_mut().map(move |found| (id, found))
+        });
+        tools.chain(self.others.iter_mut().flat_map(|other| {
+            let id = other.id.as_str();
+            other.instances.iter_mut().map(move |found| (id, found))
+        }))
+    }
 }
 
 /// Scans `machine` for the tools of `catalog`. An installation the user pinned has its rule.
@@ -152,13 +179,13 @@ pub fn scan(catalog: &Catalog, machine: &Machine) -> Report {
             let installed = winget::installed(machine).unwrap_or_default();
             winget::packages(catalog, &installed)
         });
-        let packages = sources::records(&layout);
+        let packages = sources::records(&layout, machine);
         let (tools, packages, pending) = find(catalog, machine, &layout, packages, || {
             let mut late = npm.join().unwrap_or_default();
             late.extend(winget.join().unwrap_or_default());
             late
         });
-        let mut report = finish(catalog, machine, tools, packages, started);
+        let mut report = finish(catalog, machine, &layout, tools, packages, started);
         report.pending = pending;
         // The update check says so when the rules do not read.
         let _ = rules::apply(&mut report, machine);
@@ -205,6 +232,13 @@ fn find(
                     .find_map(|bin| Some((bin, machine.executable_in(&dir, bin)?)));
                 candidates.extend(found.map(|(bin, path)| (bin, path, false)));
             }
+        }
+        // So does Go's own package. No recipe of the catalog uses it.
+        if tool.id == "go"
+            && let Some(dir) = sources::go_commands(machine)
+            && let Some(path) = machine.executable_in(&dir, &tool.bins[0])
+        {
+            candidates.push((&tool.bins[0], path, false));
         }
         // So does Vite+'s, for its shims of the tools it installs.
         if methods
@@ -342,18 +376,10 @@ fn find(
                     && instance.package.as_deref() == Some(&package.name)
             };
             if !instances.iter().any(listed) {
-                // Homebrew's prefix, or the installer's directory, may have the command, off the
-                // PATH this program started with.
+                // The source's directory of commands may have it, off the PATH this program
+                // started with.
                 let bin = &tool.bins[0];
-                let path = match package.source {
-                    SourceKind::Homebrew => {
-                        sources::homebrew_command(layout, machine, &package.name, bin)
-                    }
-                    _ => placed(&package).and_then(|location| {
-                        let dirs = winget::command_dirs(&location);
-                        dirs.iter().find_map(|dir| machine.executable_in(dir, bin))
-                    }),
-                };
+                let path = outside::off_path(package, bin, layout, machine);
                 instances.push(Instance {
                     standing: Standing::ReadOnly,
                     source: package.source,
@@ -539,23 +565,14 @@ fn component(tool: &Tool, platform: Platform) -> Option<Component> {
 fn finish(
     catalog: &Catalog,
     machine: &Machine,
+    layout: &Layout,
     tools: Vec<ToolReport>,
     packages: Vec<Package>,
     started: Instant,
 ) -> Report {
-    let mut others: Vec<OtherPackage> = packages
-        .into_iter()
-        .filter(|package| {
-            package.requested && !catalog.tools().iter().any(|tool| is_tool(tool, package))
-        })
-        .map(|package| OtherPackage {
-            source: package.source,
-            name: package.name,
-            version: package.version,
-            bins: package.bins,
-        })
-        .collect();
-    others.sort_by_key(|other| (other.source, other.name.to_lowercase()));
+    let strays = outside::strays(&tools, &packages, catalog.tools(), layout, machine);
+    let listed = |package: &Package| catalog.tools().iter().any(|tool| is_tool(tool, package));
+    let others = outside::packages(packages, listed, layout, machine);
 
     Report {
         platform: machine.platform,
@@ -563,6 +580,7 @@ fn finish(
         findings: diagnose::findings(&tools),
         tools,
         others,
+        strays,
         elapsed_ms: started.elapsed().as_millis() as u64,
         checked: false,
         problems: Vec::new(),
@@ -617,7 +635,7 @@ impl Origin {
 }
 
 /// Version managers, and what the paths of the executables they keep contain.
-const MANAGERS: &[(&str, &[&str])] = &[
+pub(crate) const MANAGERS: &[(&str, &[&str])] = &[
     // Vite+ on macOS and Linux, before 0.3.0 there, and on Windows.
     (
         "vp",
@@ -825,7 +843,7 @@ impl NpmPackage {
 /// The source the scan names for npm and Corepack's commands, which come with Node.js.
 const NODE: &str = "Node.js";
 
-/// The global npm package that owns `real_path`: a file under `lib/node_modules/<package>`
+/// The global npm package that owns `real_path`: `lib/node_modules/<package>` or a file under it
 /// (`node_modules/<package>` in npm's directory on Windows). npm and corepack come with Node.js,
 /// so the commands they provide (corepack's `pnpm`) belong to that Node.js: see [`bundled`].
 pub(crate) fn npm_package(real_path: &Path) -> Option<NpmPackage> {
@@ -851,7 +869,7 @@ fn global_package(real_path: &Path) -> Option<NpmPackage> {
         false => (name.clone(), 1),
     };
     let global = under_lib || in_npm_dir;
-    if !global || parts.len() <= at + 1 + length {
+    if !global || parts.len() < at + 1 + length {
         return None;
     }
     Some(NpmPackage {
@@ -861,7 +879,7 @@ fn global_package(real_path: &Path) -> Option<NpmPackage> {
     })
 }
 
-fn slashes(path: &Path) -> String {
+pub(crate) fn slashes(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 

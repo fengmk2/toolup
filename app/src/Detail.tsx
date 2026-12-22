@@ -1,4 +1,4 @@
-// The inspector of the selected tool: each of its installations with its version, where it is
+// The inspector of the selected tool, or of a package the catalog does not list: each of its installations with its version, where it is
 // and what Toolup can do with it, what the scan found wrong with them, how Toolup installs the
 // tool here (the user picks the method where the core offers several), and the tool's latest
 // tasks. Beside the table in a window, under it in a terminal.
@@ -8,13 +8,14 @@ import { Link } from "nsh/base";
 import { t } from "nsh/i18n";
 import type { Ask } from "./Confirm";
 import { byHand, catalogFile, offer, plan, updatable } from "./core";
-import type { Choice, Finding, Instance, Offer, Planned, Recipe, Refusal, Request, Scan, Source, Tool, ToolReport } from "./core";
+import type { Choice, Finding, Instance, Offer, OtherPackage, Planned, Recipe, Refusal, Request, Scan, Source, Tool, ToolReport } from "./core";
+import { AboutPackage } from "./Outside";
 import type { Task } from "./tasks";
 import { findingText, linkClass, local, mono, note, short, sourceName, statusName, when } from "./text";
 import arrowUpRight from "./icons/arrow-up-right.svg";
 import ellipsis from "./icons/ellipsis.svg";
 import globe from "./icons/globe.svg";
-import { SectionTitle } from "./ui/section-title";
+import { Row, Section, small } from "./ui/section";
 import { ToolIcon } from "./ToolIcon";
 import { Badge } from "./ui/badge";
 import { Button, buttonVariants } from "./ui/button";
@@ -25,13 +26,10 @@ import { RadioGroup, RadioGroupItem } from "./ui/radio-group";
 import { figures, Lane, target } from "./Version";
 
 const terminal = platform.idiom === "terminal";
-// The inspector's spacing in a window, in points: between its sections, between a section's title
-// and its content, and between the lines of a group. A terminal keeps to its rows.
+// The inspector's spacing in a window, in points: between its sections, and between the lines of a
+// group. A terminal keeps to its rows.
 const SECTION_GAP = terminal ? 8 : 24;
-const TITLE_GAP = terminal ? 0 : 8;
 const LINE_GAP = terminal ? 0 : 4;
-// The install method's rows, a size under the body text: 13 points on lines of 18.
-const small = "text-[13px] leading-[18px]";
 // The tool's icon atop the panel, a little smaller than its name and description beside it.
 const HEADER_ICON = 28;
 
@@ -93,6 +91,8 @@ export function Detail(props: {
   entry: Tool | undefined;
   /** The tool as the scan found it. `null`: not installed. */
   tool: ToolReport | null;
+  /** The package that stands behind `tool`, when the catalog does not list it. */
+  outside?: OtherPackage | null;
   /** What the scan found wrong with the tool's installations. */
   finding: Finding | null;
   scanned: Scan;
@@ -144,6 +144,8 @@ export function Detail(props: {
   // The version Vite+'s shim would download at its next run: the shim alone is no installation.
   const pending = () => props.scanned.report.pending?.find((pending) => pending.tool === id());
   const where = (instance: Instance) => {
+    // A library has no command that PATH could have.
+    if (props.outside && props.outside.bins.length === 0) return "";
     if (instance.active) return t("detail.active");
     return instance.path && instance.on_path !== false ? t("detail.shadowed") : t("detail.not_on_path");
   };
@@ -233,29 +235,33 @@ export function Detail(props: {
       {items}
     </DropdownMenu>
   );
-  // A part of the panel: its title and, in a window, its content on a card, or on cards of its own
-  // (`cards`), the title in line with their text.
   const section = (title: string, content: JSX.Element, cards = false) => (
-    <View style={{ gap: TITLE_GAP }}>
-      {terminal ? <Text class="text-xs text-muted-foreground">{title}</Text> : <SectionTitle>{title}</SectionTitle>}
-      {terminal || cards ? content : <View class="bg-card rounded-[14px] border-[0.5px] border-border p-4">{content}</View>}
-    </View>
+    <Section title={title} cards={cards}>
+      {content}
+    </Section>
   );
+  // The tool's homepage, or the package's page at its registry.
+  const page = () => props.entry?.homepage ?? props.outside?.page ?? null;
+  const pageLabel = () => t(props.outside ? "outside.page" : "detail.homepage");
   const homepage = (href: string) =>
     terminal ? (
       <Link href={href}>
-        <Text class={linkClass}>{t("detail.homepage")}</Text>
+        <Text class={linkClass}>{pageLabel()}</Text>
       </Link>
     ) : (
-      <Link href={href} accessibilityLabel={t("detail.homepage")} class={buttonVariants({ variant: "surface", size: "icon" }).box} testID="homepage">
+      <Link href={href} accessibilityLabel={pageLabel()} class={buttonVariants({ variant: "surface", size: "icon" }).box} testID="homepage">
         <Icon src={globe} />
       </Link>
     );
+  // Where the installation is: its command, else the directory of a package without one, else its name.
+  const location = (instance: Instance) => {
+    const path = instance.path ?? (props.outside ? instance.real_path : null);
+    return path ? short(path, props.scanned.report.home) : (instance.package ?? "");
+  };
   // One installation: its version and how it stands, where it is, and what Toolup can do with it.
   const installation = (instance: Instance, index: number) => {
     const offered = () => current()?.instances[index];
     const items = () => more(instance, index);
-    const location = () => (instance.path ? short(instance.path, props.scanned.report.home) : (instance.package ?? ""));
     // In a window: the version is the card's title, the ⋯ menu at its end; how the installation
     // stands is a row of round tags under it; at the foot, where it is and, at the end, its update.
     if (!terminal)
@@ -288,7 +294,7 @@ export function Detail(props: {
               class="text-xs text-muted-foreground"
               style={{ ...mono, flexGrow: 1, flexShrink: 1, flexBasis: 120, minWidth: 120, numberOfLines: 1, textOverflow: "ellipsis-middle", userSelect: "text" }}
             >
-              {location()}
+              {location(instance)}
             </Text>
             {offered()?.update || offered()?.migrate ? (
               <View class="flex-row items-center gap-2">
@@ -327,7 +333,7 @@ export function Detail(props: {
             class="text-xs text-muted-foreground"
             style={{ ...mono, numberOfLines: 1, textOverflow: "ellipsis-middle", userSelect: "text" }}
           >
-            {instance.path ? short(instance.path, props.scanned.report.home) : (instance.package ?? "")}
+            {location(instance)}
           </Text>
         </View>
         {/* Vite+ downloads a version again on the next run, so Toolup does not uninstall one: the ways out are Vite+'s. */}
@@ -356,7 +362,7 @@ export function Detail(props: {
         <View style={{ gap: 0 }}>
           <View class="flex-row items-center gap-3">
             <Text class="text-lg text-foreground" style={{ flex: 1, numberOfLines: 1 }}>{name()}</Text>
-            {props.entry ? homepage(props.entry.homepage) : null}
+            {page() ? homepage(page()!) : null}
           </View>
           {props.entry && <Text class="text-sm text-muted-foreground">{local(props.entry.description)}</Text>}
           {props.busy && <Text class="text-sm text-foreground">{t("detail.busy")}</Text>}
@@ -364,7 +370,8 @@ export function Detail(props: {
       ) : (
         // In a window: the tool's icon, beside it its name over its description, and the homepage
         // button at the end, level with the middle column's buttons.
-        <View class="flex-row items-center gap-3">
+        // As tall as that button also for a package without a page.
+        <View class="flex-row items-center gap-3" style={{ minHeight: 32 }}>
           <ToolIcon id={id()} name={name()} size={HEADER_ICON} />
           {/* Name and description together as tall as the button (32): the row's middle is the
               middle column's buttons'. */}
@@ -373,7 +380,7 @@ export function Detail(props: {
             {props.entry && <Text class="text-xs leading-[14px] font-light text-muted-foreground" style={{ numberOfLines: 1 }}>{local(props.entry.description)}</Text>}
             {props.busy && <Text class="text-xs leading-[14px] text-foreground">{t("detail.busy")}</Text>}
           </View>
-          {props.entry ? homepage(props.entry.homepage) : null}
+          {page() ? homepage(page()!) : null}
         </View>
       )}
 
@@ -389,7 +396,7 @@ export function Detail(props: {
         ? section(t("detail.installations"), <View style={{ gap: terminal ? 0 : 12 }}>{props.tool.instances.map(installation)}</View>, true)
         : null}
 
-      {section(
+      {props.outside ? <AboutPackage other={props.outside} /> : section(
         t("detail.method"),
         <View style={{ gap: terminal ? 0 : 12 }}>
           {choices() && (
@@ -485,10 +492,9 @@ function RecipeNote(props: { recipe: Recipe | undefined; file: string | null; pi
   };
   const method = () => (status() || props.picked ? "" : t(`source.${source() as Source}`));
   const row = (label: string, value: JSX.Element) => (
-    <View class="flex-row" style={{ gap: terminal ? 1 : 12 }}>
-      <Text class={`${small} text-muted-foreground`} style={{ width: terminal ? undefined : 52 }}>{label}</Text>
-      <View style={{ flex: 1, gap: LINE_GAP }}>{value}</View>
-    </View>
+    <Row label={label} width={52}>
+      {value}
+    </Row>
   );
   // Which rows show follows the recipe: a newer catalog may change it under the selected tool.
   return (

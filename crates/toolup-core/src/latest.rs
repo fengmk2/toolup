@@ -31,6 +31,10 @@ const BREW_LIMIT: Duration = Duration::from_secs(120);
 /// How many `brew` commands the check runs at once. Each one loads Ruby and Homebrew's code.
 const BREW_AT_ONCE: usize = 4;
 
+/// How many registries and pages the check reads at once. A machine may have a hundred packages
+/// the catalog does not list.
+const PAGES_AT_ONCE: usize = 16;
+
 /// What a part of the check that panicked reports.
 const STOPPED: &str = "the check stopped unexpectedly";
 
@@ -385,7 +389,8 @@ fn answer(
 /// Fills `latest` and `outdated` for the installations Toolup can update: the ones from
 /// Homebrew, WinGet, Scoop, npm, cargo and uv, the ones an official script installed, and the binaries
 /// Toolup installed itself. What it could not find out goes to `problems`, such as a formula
-/// from a tap Homebrew does not trust. The user's rules about updates are applied again, so
+/// from a tap Homebrew does not trust, and for a package the catalog does not list to that
+/// package. The user's rules about updates are applied again, so
 /// `outdated` with a rule means: newer, and held back.
 pub fn check(mut report: Report, catalog: &Catalog, machine: &Machine, web: &dyn Web) -> Report {
     let (mut has_homebrew, mut has_winget) = (false, false);
@@ -393,22 +398,20 @@ pub fn check(mut report: Report, catalog: &Catalog, machine: &Machine, web: &dyn
     // Formulae from a tap other than homebrew/core, by name, with their full names.
     let mut tapped: BTreeMap<String, String> = BTreeMap::new();
     let layout = Layout::of(machine);
-    for tool in &report.tools {
-        for instance in &tool.instances {
-            has_homebrew |= instance.source == SourceKind::Homebrew;
-            has_winget |= instance.source == SourceKind::Winget;
-            if let Some(question) = question(&tool.id, instance)
-                && !questions.contains(&question)
-            {
-                questions.push(question);
-            }
-            if instance.source == SourceKind::Homebrew
-                && let (Some(name), Some(path)) = (&instance.package, &instance.real_path)
-                && let Some(tap) = sources::homebrew_tap(&layout, path)
-                && !tap.eq_ignore_ascii_case("homebrew/core")
-            {
-                tapped.insert(name.clone(), format!("{tap}/{name}"));
-            }
+    for (id, instance) in report.instances_mut() {
+        has_homebrew |= instance.source == SourceKind::Homebrew;
+        has_winget |= instance.source == SourceKind::Winget;
+        if let Some(question) = question(id, instance)
+            && !questions.contains(&question)
+        {
+            questions.push(question);
+        }
+        if instance.source == SourceKind::Homebrew
+            && let (Some(name), Some(path)) = (&instance.package, &instance.real_path)
+            && let Some(tap) = sources::homebrew_tap(&layout, path)
+            && !tap.eq_ignore_ascii_case("homebrew/core")
+        {
+            tapped.insert(name.clone(), format!("{tap}/{name}"));
         }
     }
 
@@ -420,22 +423,22 @@ pub fn check(mut report: Report, catalog: &Catalog, machine: &Machine, web: &dyn
         let homebrew =
             has_homebrew.then(|| scope.spawn(|| homebrew_outdated(machine, settings, tapped)));
         let winget = has_winget.then(|| scope.spawn(|| winget::outdated(machine)));
-        let asked: Vec<_> = questions
-            .iter()
-            .map(|question| {
-                scope.spawn(move || answer(question, catalog, machine, asking, registries, web))
-            })
-            .collect();
-        let answers: BTreeMap<&Question, Result<String, String>> = questions
-            .iter()
-            .zip(asked)
-            .filter_map(|(question, handle)| {
-                let answer = handle
-                    .join()
-                    .unwrap_or_else(|_| Some(Err(STOPPED.to_string())));
-                Some((question, answer?))
-            })
-            .collect();
+        let mut answers: BTreeMap<&Question, Result<String, String>> = BTreeMap::new();
+        for batch in questions.chunks(PAGES_AT_ONCE) {
+            let asked: Vec<_> = batch
+                .iter()
+                .map(|question| {
+                    let ask = move || answer(question, catalog, machine, asking, registries, web);
+                    (question, scope.spawn(ask))
+                })
+                .collect();
+            for (question, handle) in asked {
+                let stopped = |_| Some(Err(STOPPED.to_string()));
+                if let Some(answer) = handle.join().unwrap_or_else(stopped) {
+                    answers.insert(question, answer);
+                }
+            }
+        }
         (homebrew.map(joined), winget.map(joined), answers)
     });
 
@@ -446,66 +449,75 @@ pub fn check(mut report: Report, catalog: &Catalog, machine: &Machine, web: &dyn
     if let Some(Err(problem)) = &winget {
         problems.push(format!("WinGet: {problem}"));
     }
+    // What the answers say of one installation: the newest version and whether that is an update,
+    // or the question that failed and why.
+    type Told = Result<(Option<String>, bool), (Question, String)>;
+    let tell = |id: &str, instance: &Instance| -> Told {
+        let package = instance.package.as_deref();
+        let current = instance.version.as_deref();
+        let compared = |latest: String| {
+            let newer = current.is_some_and(|current| version::newer(&latest, current));
+            (Some(latest), newer)
+        };
+        Ok(match instance.source {
+            SourceKind::Homebrew => match (&homebrew, package) {
+                (Some(Ok(outdated)), Some(package)) => match outdated.get(package) {
+                    Some(Ok(newer)) => (Some(newer.clone()), true),
+                    Some(Err(problem)) => {
+                        let question = (SourceKind::Homebrew, package.to_string());
+                        return Err((question, problem.clone()));
+                    }
+                    None => (instance.version.clone(), false),
+                },
+                _ => (None, false),
+            },
+            // Scoop's buckets are on disk, as of the last `scoop update`.
+            SourceKind::Scoop => package
+                .and_then(|name| scoop::latest(machine, name))
+                .map_or((None, false), compared),
+            SourceKind::Winget => match (&winget, package) {
+                (Some(Ok(outdated)), Some(package)) => {
+                    let mut newer = outdated.iter();
+                    match newer.find(|(id, _)| id.eq_ignore_ascii_case(package)) {
+                        Some((_, newer)) => (Some(newer.clone()), true),
+                        None => (instance.version.clone(), false),
+                    }
+                }
+                _ => (None, false),
+            },
+            _ => {
+                let asked = question(id, instance);
+                match asked.and_then(|asked| Some((answers.get(&asked)?, asked))) {
+                    Some((Ok(latest), _)) => compared(latest.clone()),
+                    Some((Err(problem), asked)) => return Err((asked, problem.clone())),
+                    None => (None, false),
+                }
+            }
+        })
+    };
     for tool in &mut report.tools {
         // One line per question that failed, however many installations asked it.
         let mut failed: Vec<Question> = Vec::new();
         for instance in &mut tool.instances {
-            let question = question(&tool.id, instance);
-            let answer = question.as_ref().and_then(|question| answers.get(question));
-            (instance.latest, instance.outdated) = match (instance.source, answer) {
-                (SourceKind::Homebrew, _) => match (&homebrew, &instance.package) {
-                    (Some(Ok(outdated)), Some(package)) => match outdated.get(package) {
-                        Some(Ok(newer)) => (Some(newer.clone()), true),
-                        Some(Err(problem)) => {
-                            let question = (SourceKind::Homebrew, package.clone());
-                            if !failed.contains(&question) {
-                                problems.push(format!("{}: {problem}", tool.name));
-                                failed.push(question);
-                            }
-                            (None, false)
-                        }
-                        None => (instance.version.clone(), false),
-                    },
-                    _ => (None, false),
-                },
-                // Scoop's buckets are on disk, as of the last `scoop update`.
-                (SourceKind::Scoop, _) => {
-                    let name = instance.package.as_deref();
-                    match name.and_then(|name| scoop::latest(machine, name)) {
-                        Some(latest) => {
-                            let current = instance.version.as_deref();
-                            let newer = current.is_some_and(|now| version::newer(&latest, now));
-                            (Some(latest), newer)
-                        }
-                        None => (None, false),
-                    }
-                }
-                (SourceKind::Winget, _) => match (&winget, &instance.package) {
-                    (Some(Ok(outdated)), Some(package)) => {
-                        let newer = outdated
-                            .iter()
-                            .find(|(id, _)| id.eq_ignore_ascii_case(package));
-                        match newer {
-                            Some((_, newer)) => (Some(newer.clone()), true),
-                            None => (instance.version.clone(), false),
-                        }
-                    }
-                    _ => (None, false),
-                },
-                (_, Some(Ok(latest))) => {
-                    let current = instance.version.as_deref();
-                    let outdated = current.is_some_and(|current| version::newer(latest, current));
-                    (Some(latest.clone()), outdated)
-                }
-                (_, Some(Err(problem))) => {
-                    if let Some(question) = question.filter(|question| !failed.contains(question)) {
+            (instance.latest, instance.outdated) =
+                tell(&tool.id, instance).unwrap_or_else(|(question, problem)| {
+                    if !failed.contains(&question) {
                         problems.push(format!("{}: {problem}", tool.name));
                         failed.push(question);
                     }
                     (None, false)
-                }
-                (_, None) => (None, false),
-            };
+                });
+        }
+    }
+    // A package the catalog does not list keeps its own problem: there may be many.
+    for other in &mut report.others {
+        other.problem = None;
+        for instance in &mut other.instances {
+            (instance.latest, instance.outdated) =
+                tell(&other.id, instance).unwrap_or_else(|(_, problem)| {
+                    other.problem = Some(problem);
+                    (None, false)
+                });
         }
     }
     report.checked = true;

@@ -55,9 +55,14 @@ export function troubleshooting(task: Task, home: string, report?: Report, prefe
   const clean = (text: string) => withoutLogins(shortLine(text, home));
   const out: string[] = [];
 
+  // The id of a package the catalog does not list has its source before a colon.
+  const outside = plan.tool.includes(":");
+  const where = outside
+    ? "the catalog does not list this package, crates/toolup-core/src/outside.rs finds it"
+    : `the recipe is catalog/tools/${plan.tool}.toml`;
   out.push(
-    `Toolup could not ${what(task)}. Find the cause and fix it in ${REPOSITORY}: the recipe is ` +
-      `catalog/tools/${plan.tool}.toml, and crates/toolup-core/src/tasks.rs plans and runs tasks.`,
+    `Toolup could not ${what(task)}. Find the cause and fix it in ${REPOSITORY}: ${where}, ` +
+      "and crates/toolup-core/src/tasks.rs plans and runs tasks.",
     "",
     "## Task",
     "",
@@ -96,12 +101,13 @@ export function troubleshooting(task: Task, home: string, report?: Report, prefe
     out.push(`- Mirrors: ${settings.mirrors.on && mirrors.length ? mirrors.join(", ") : "off"}`);
   }
 
-  const found = report?.tools.find((tool) => tool.id === plan.tool);
+  const tool = report?.tools.find((tool) => tool.id === plan.tool);
+  const found = tool ?? report?.others.find((other) => other.id === plan.tool);
   out.push("", `## Installations of ${plan.name} the last scan found`, "");
   if (!report) out.push("The app had no scan.");
   else if (!found || found.instances.length === 0) out.push("None.");
   else out.push(...found.instances.map((instance) => withoutLogins(installation(instance, home))));
-  if (found) out.push("", `The catalog's recipe on this platform: ${found.recipe_source ?? "none"}.`);
+  if (tool) out.push("", `The catalog's recipe on this platform: ${tool.recipe_source ?? "none"}.`);
 
   return out.join("\n") + "\n";
 }

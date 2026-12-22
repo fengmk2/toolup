@@ -5,7 +5,7 @@
 mod common;
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use common::{executable, formula, link, manager_current, vite_plus, vite_plus_with, write};
 
@@ -14,6 +14,15 @@ use toolup_core::machine::Arch;
 use toolup_core::scan::{Instance, Standing};
 use toolup_core::tasks::{self, Action, Request, Step};
 use toolup_core::{Catalog, Machine, Platform, Report, SourceKind, scan};
+
+/// Homebrew in `brew`, and no Go of the real machine's in `/usr/local`.
+fn homebrew_in(brew: &Path) -> BTreeMap<String, String> {
+    let variable = |name: &str, dir: PathBuf| (name.to_string(), dir.display().to_string());
+    BTreeMap::from([
+        variable("HOMEBREW_PREFIX", brew.to_path_buf()),
+        variable("GOROOT", brew.join("no-go")),
+    ])
+}
 
 struct Fixture {
     _root: tempfile::TempDir,
@@ -126,7 +135,7 @@ fn fixture() -> Fixture {
             elsewhere,
         ],
         pathext: Vec::new(),
-        env: BTreeMap::from([("HOMEBREW_PREFIX".to_string(), brew.display().to_string())]),
+        env: homebrew_in(&brew),
     };
     let report = scan(Catalog::builtin(), &machine);
     Fixture {
@@ -320,7 +329,7 @@ fn a_formulas_commands_are_found_off_path() {
         home,
         path: Vec::new(),
         pathext: Vec::new(),
-        env: BTreeMap::from([("HOMEBREW_PREFIX".to_string(), brew.display().to_string())]),
+        env: homebrew_in(&brew),
     };
     let catalog = Catalog::builtin();
     let report = scan(catalog, &machine);
@@ -382,7 +391,7 @@ fn cargo_is_found_in_the_keg_of_a_rustup_linked_alone() {
         home,
         path: Vec::new(),
         pathext: Vec::new(),
-        env: BTreeMap::from([("HOMEBREW_PREFIX".to_string(), brew.display().to_string())]),
+        env: homebrew_in(&brew),
     };
     let catalog = Catalog::builtin();
     let report = scan(catalog, &machine);
@@ -443,13 +452,14 @@ fn global_npm_packages_are_found_when_npm_is_off_path() {
                 // `node` in the prefix's `bin` answers for it here.
                 formula(&brew, "node", "25.2.1", &[], true);
                 let node = brew.join("Cellar/node/25.2.1/bin/node");
-                executable(&node, listed);
+                let package = brew.join("lib/node_modules/@google/gemini-cli");
+                let at = format!(r#""0.73.0", "path": "{}""#, package.display());
+                executable(&node, &listed.replace(r#""0.73.0""#, &at));
                 link(&node, &brew.join("bin/node"));
                 let npm = brew.join("lib/node_modules/npm/bin/npm-cli.js");
                 write(&npm, "#!/usr/bin/env node\n");
                 std::fs::set_permissions(&npm, std::fs::Permissions::from_mode(0o755)).unwrap();
                 link(&npm, &brew.join("bin/npm"));
-                let package = brew.join("lib/node_modules/@google/gemini-cli");
                 write(
                     &package.join("package.json"),
                     r#"{"name": "@google/gemini-cli", "version": "0.73.0"}"#,
@@ -464,7 +474,7 @@ fn global_npm_packages_are_found_when_npm_is_off_path() {
             home,
             path: Vec::new(),
             pathext: Vec::new(),
-            env: BTreeMap::from([("HOMEBREW_PREFIX".to_string(), brew.display().to_string())]),
+            env: homebrew_in(&brew),
         };
         let report = scan(Catalog::builtin(), &machine);
         let found = report.tools.iter().find(|tool| tool.id == "gemini-cli");
@@ -477,6 +487,12 @@ fn global_npm_packages_are_found_when_npm_is_off_path() {
             Some((Some("@google/gemini-cli"), Some("0.73.0"))),
             "{layout}: {found:?}"
         );
+        // npm linked the command into Homebrew's `bin`, off PATH too: the list shows where it is.
+        if layout == "Homebrew" {
+            let path = npm.and_then(|instance| instance.path.clone());
+            assert_eq!(path, Some(brew.join("bin/gemini")));
+            assert!(!npm.unwrap().on_path);
+        }
     }
 }
 
@@ -487,15 +503,20 @@ fn lists_what_the_user_installed_outside_the_catalog() {
         .report
         .others
         .iter()
-        .map(|other| (other.source, other.name.as_str(), other.version.as_deref()))
+        .map(|other| {
+            let instance = &other.instances[0];
+            let version = instance.version.as_deref();
+            (instance.source, other.name.as_str(), version)
+        })
         .collect();
-    // Not pcre2: it came in as a dependency.
+    // pcre2 came in as a dependency, so it is after what the user asked for.
     assert_eq!(
         others,
         [
             (SourceKind::Homebrew, "wget", Some("1.25.0")),
             (SourceKind::Npm, "typescript", Some("5.9.3")),
             (SourceKind::Cargo, "cargo-deny", Some("0.19.0")),
+            (SourceKind::Homebrew, "pcre2", Some("10.47")),
         ]
     );
 }
@@ -568,7 +589,7 @@ fn npm_owns_the_commands_it_linked_and_no_others() {
             brew.join("bin"),
         ],
         pathext: Vec::new(),
-        env: BTreeMap::from([("HOMEBREW_PREFIX".to_string(), brew.display().to_string())]),
+        env: homebrew_in(&brew),
     };
     let report = scan(Catalog::builtin(), &machine);
     use SourceKind::*;
@@ -619,7 +640,7 @@ fn a_formula_that_wraps_an_npm_package_is_homebrews() {
         home,
         path: vec![brew.join("bin")],
         pathext: Vec::new(),
-        env: BTreeMap::from([("HOMEBREW_PREFIX".to_string(), brew.display().to_string())]),
+        env: homebrew_in(&brew),
     };
     let report = scan(Catalog::builtin(), &machine);
     assert_eq!(
@@ -645,7 +666,7 @@ fn vite_plus_is_the_tool_among_its_own_shims() {
         home: home.clone(),
         path: vec![home.join(".local/share/vite-plus/bin"), brew.join("bin")],
         pathext: Vec::new(),
-        env: BTreeMap::from([("HOMEBREW_PREFIX".to_string(), brew.display().to_string())]),
+        env: homebrew_in(brew),
     };
     let summarize = |report: &Report, id: &str| -> Vec<(SourceKind, Option<String>, Standing)> {
         instances(report, id)
@@ -742,7 +763,7 @@ fn homebrew_itself_is_what_its_installer_put_in_the_prefix() {
                 Vec::new()
             },
             pathext: Vec::new(),
-            env: BTreeMap::from([("HOMEBREW_PREFIX".to_string(), brew.display().to_string())]),
+            env: homebrew_in(&brew),
         };
         let report = scan(Catalog::builtin(), &machine);
         assert_eq!(
@@ -852,7 +873,7 @@ fn the_report_says_when_path_resolves_to_an_older_version() {
         home: home.clone(),
         path: vec![home.join(".cargo/bin"), brew.join("bin")],
         pathext: Vec::new(),
-        env: BTreeMap::from([("HOMEBREW_PREFIX".to_string(), brew.display().to_string())]),
+        env: homebrew_in(&brew),
     };
     let report = scan(Catalog::builtin(), &machine);
 
@@ -906,7 +927,7 @@ fn vite_plus_says_which_node_and_pnpm_it_keeps() {
         home: home.clone(),
         path: vec![data.join("bin"), brew.join("bin")],
         pathext: Vec::new(),
-        env: BTreeMap::from([("HOMEBREW_PREFIX".to_string(), brew.display().to_string())]),
+        env: homebrew_in(&brew),
     };
     let lay_out = |list: &str, current: &str, pnpm: &str| {
         let _ = std::fs::remove_dir_all(&data);
@@ -1210,7 +1231,7 @@ fn vite_plus_keeps_npm_yarn_and_bun_and_a_node_keeps_its_own() {
         home: home.clone(),
         path: vec![data.join("bin"), brew.join("bin")],
         pathext: Vec::new(),
-        env: BTreeMap::from([("HOMEBREW_PREFIX".to_string(), brew.display().to_string())]),
+        env: homebrew_in(&brew),
     };
     // What `vp env current` says of each package manager: the version the shims run, and whether
     // Vite+ downloaded it. An npm of Vite+'s own runs only as the default.
@@ -1375,4 +1396,41 @@ fn bun_from_its_script_is_found_where_the_script_puts_it() {
     );
     let bun = report.tools.iter().find(|tool| tool.id == "bun").unwrap();
     assert_eq!(bun.recipe_source, Some(SourceKind::VitePlus));
+}
+
+#[test]
+fn go_from_its_own_package_is_found_off_path() {
+    // Go's package adds `/usr/local/go/bin` to PATH through `/etc/paths.d`: a window started from
+    // the Dock does not have it.
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().canonicalize().unwrap();
+    let go = base.join("usr/local/go");
+    executable(&go.join("bin/go"), "go version go1.27.5 darwin/arm64");
+    executable(&go.join("bin/gofmt"), "gofmt, not asked");
+    let mut env = homebrew_in(&base.join("brew"));
+    env.insert("GOROOT".to_string(), go.display().to_string());
+    let machine = Machine {
+        platform: Platform::Macos,
+        arch: Arch::Arm64,
+        home: base.join("home"),
+        path: vec![base.join("system")],
+        pathext: Vec::new(),
+        env,
+    };
+    let report = scan(Catalog::builtin(), &machine);
+    let version = Some("1.27.5");
+    let from_the_package = (
+        SourceKind::Unknown,
+        None,
+        version,
+        Standing::ReadOnly,
+        false,
+    );
+    assert_eq!(summary(&report, "go"), [from_the_package]);
+    let instance = &instances(&report, "go")[0];
+    assert_eq!(instance.path, Some(go.join("bin/go")));
+    assert!(!instance.on_path);
+    // `gofmt` beside it is Go's too.
+    let beside = |stray: &toolup_core::outside::Stray| stray.path.starts_with(&go);
+    assert!(!report.strays.iter().any(beside), "{:?}", report.strays);
 }

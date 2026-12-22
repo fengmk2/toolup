@@ -61,6 +61,8 @@ Three of these need a credit:
 - bacon: Canop/bacon has `img/logo-icon.svg`. The repository is AGPL 3.0 and says nothing else about the logo,
   so the file was left where it is.
 - ripgrep: BurntSushi/ripgrep has no logo file.
+- go: go.dev/brand (2026-12-22) asks not to use the Go logo without permission, and takes the name in plain
+  text. Simple Icons has the logo. The Gopher is under CC BY 4.0, but it is a drawing, not a mark for a 16 point square.
 
 ## Adding one
 

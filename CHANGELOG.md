@@ -3,6 +3,25 @@
 Toolup's releases, newest first. Versions follow [Semantic Versioning](https://semver.org): before 1.0, a minor
 version may change what the one before it did. The Release workflow takes a version's notes from its section here.
 
+## Unreleased
+
+Packages the catalog does not list can be updated and uninstalled, and the page shows more of what is on the machine.
+
+- Outside catalog: each package from Homebrew, npm, cargo or uv has details, an update, an uninstall, a pin and a
+  skip, as a catalog tool has. The task runs the package manager's own command. "Update all" there covers the
+  packages you asked for.
+- The page lists the newest installs first, with the date, so what an agent or a script installed lately is at the
+  top. Toolup does not know who ran an install.
+- Dependencies have a list of their own that says which packages need each one. Toolup does not uninstall a formula
+  that another installed formula needs.
+- Commands of unknown origin have a list too: files in `~/.local/bin`, `~/go/bin`, `/usr/local/bin` and other
+  directories of yours on PATH that no package manager Toolup reads has a record of. Toolup shows where each one is,
+  and does not run, update or delete it.
+- The question before a Homebrew uninstall says that Homebrew then also removes the dependencies nothing needs.
+- An update through cargo builds a crate with the features it was installed with.
+- Go is in the catalog: through Homebrew on macOS and Linux. The scan finds a Go from go.dev's own package in
+  `/usr/local/go`, also when a window from the Dock does not have it on PATH.
+
 ## 0.7.0 - 2026-12-21
 
 A redesigned desktop window, and fixes that runs of every catalog recipe on macOS, Linux and Windows turned up.

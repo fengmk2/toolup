@@ -19,6 +19,9 @@
 //! first, checks that the new installation is there and runs, and only then uninstalls the old
 //! one through the source it came from. When the install fails, the old installation stays.
 //!
+//! A package the catalog does not list ([`crate::outside`]) has no install method. Toolup updates
+//! and uninstalls it through its source, and leaves one that another package needs.
+//!
 //! A tool may have several install methods on a platform ([`methods`]): Node.js, pnpm and Bun
 //! through Vite+, or another. The request names the one the user picked. The method through Vite+
 //! installs Vite+ first when the machine does not have it.
@@ -39,6 +42,7 @@ use crate::direct::{self, Download, Stop, Unfit};
 use crate::history::{self, History, Record};
 use crate::latest::Web;
 use crate::machine::Machine;
+use crate::outside::OtherPackage;
 use crate::scan::{self, Instance, Place, Report, Standing, ToolReport};
 use crate::settings::{MIRRORS, Mirrors, Settings};
 use crate::shell::{self, PathLine};
@@ -64,7 +68,7 @@ pub enum Action {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Request {
     pub action: Action,
-    /// The tool's id.
+    /// The tool's id, or the id of a package the catalog does not list (`homebrew:wget`).
     pub tool: String,
     /// Which installation of the tool, by its place in the report. Not for an install.
     #[serde(default)]
@@ -237,6 +241,8 @@ pub enum Refusal {
     /// Vite+ keeps this Node.js or package manager and downloads it again when a shim runs:
     /// `vp env off` prefers another one, and uninstalling Vite+ removes it.
     KeptByVitePlus,
+    /// These installed packages need it, so its source does not uninstall it.
+    NeededBy { packages: Vec<String> },
 }
 
 /// The install methods Toolup offers for `tool` on `machine`, the recommended one first. A method
@@ -253,7 +259,12 @@ pub fn plan(
     report: &Report,
     request: &Request,
 ) -> Result<Plan, Refusal> {
-    let tool = catalog.tool(&request.tool).ok_or(Refusal::UnknownTool)?;
+    let other = report.other(&request.tool);
+    let outside = other.map(OtherPackage::as_tool);
+    let tool = catalog
+        .tool(&request.tool)
+        .or(outside.as_ref())
+        .ok_or(Refusal::UnknownTool)?;
     let found = report.tools.iter().find(|found| found.id == tool.id);
     let settings = Settings::load(machine);
     let offered = methods(tool, machine, report);
@@ -278,7 +289,7 @@ pub fn plan(
         mirrors: settings.mirrors,
     };
     let instance = || {
-        let instances = found.map(|found| &found.instances);
+        let instances = report.installed(&tool.id).map(|(_, instances)| instances);
         request
             .instance
             .and_then(|index| instances?.get(index))
@@ -306,6 +317,13 @@ pub fn plan(
             let instance = instance()?;
             if update && instance.rule.is_some() {
                 return Err(Refusal::ByRule);
+            }
+            if let Some(other) = other
+                && !update
+                && !other.needed_by.is_empty()
+            {
+                let packages = other.needed_by.clone();
+                return Err(Refusal::NeededBy { packages });
             }
             // An update of the catalog's own installation runs the method the catalog took back.
             if update && instance.standing == Standing::Recommended {
@@ -374,9 +392,9 @@ pub fn again(plan: &Plan, report: &Report) -> Option<Request> {
         (None, Action::Install) => None,
         (None, _) => return None,
         (Some(target), _) => {
-            let tool = report.tools.iter().find(|tool| tool.id == plan.tool)?;
+            let (_, instances) = report.installed(&plan.tool)?;
             let same = |instance: &Instance| instance.place() == *target;
-            Some(tool.instances.iter().position(same)?)
+            Some(instances.iter().position(same)?)
         }
     };
     Some(Request {
@@ -438,14 +456,17 @@ impl<'a> Planner<'a> {
         }
     }
 
-    /// `cargo install` also moves an installed crate to the newest version.
+    /// `cargo install` also moves an installed crate to the newest version. It builds the crate
+    /// with the features it was installed with.
     fn cargo_install(&self, name: &str) -> Step {
         let locked = matches!(self.recipe_from(SourceKind::Cargo).map(|recipe| &recipe.method),
             Some(Method::Cargo(package)) if package.package == name && package.locked);
         let mirror = self.mirrors.cargo_args();
+        let features = sources::cargo_features(&sources::Layout::of(self.machine), name);
         let mut args = vec!["install"];
         args.extend(mirror.iter().map(String::as_str));
         args.extend(locked.then_some("--locked"));
+        args.extend(features.iter().map(String::as_str));
         args.push(name);
         self.run("cargo", &args)
     }
@@ -454,14 +475,18 @@ impl<'a> Planner<'a> {
     /// settings and the tool's own record lead to. Without `--managed-python` uv takes the
     /// system's Python, and macOS's own 3.9 is too old for current tools: pre-commit stops at
     /// 4.3.0 on it. An upgrade keeps the environment's Python, so it also takes `--python 3`,
-    /// which moves an environment built on the system's Python to the managed one.
+    /// which moves an environment built on the system's Python to the managed one. A tool the
+    /// catalog does not list may need the Python it has, so its environment stays as it is.
     fn uv_tool(&self, verb: &str, package: &str) -> Step {
         let layout = sources::Layout::of(self.machine);
         let recorded = sources::uv_index(&layout, package);
         let index = self.mirrors.uv_args(recorded.as_deref());
-        let mut args = vec!["tool", verb, "--managed-python"];
-        if verb == "upgrade" {
-            args.extend(["--python", "3"]);
+        let mut args = vec!["tool", verb];
+        if self.report.other(&self.tool.id).is_none() {
+            args.push("--managed-python");
+            if verb == "upgrade" {
+                args.extend(["--python", "3"]);
+            }
         }
         args.extend(index.iter().map(String::as_str));
         args.push(package);

@@ -1,5 +1,5 @@
 // What the core hands over as JSON (`crates/toolup-core`: `catalog.rs`, `delivery.rs`, `scan.rs`,
-// `tasks.rs`, `diagnose.rs`, `history.rs`, `rules.rs`, `settings.rs`, `shell.rs`), and the calls
+// `outside.rs`, `tasks.rs`, `diagnose.rs`, `history.rs`, `rules.rs`, `settings.rs`, `shell.rs`), and the calls
 // into it.
 import { setColorScheme } from "nsh";
 import { setLocale } from "nsh/i18n";
@@ -97,7 +97,28 @@ export type ToolReport = {
   instances: Instance[];
 };
 
-export type OtherPackage = { source: Source; name: string; version: string | null; bins: string[] };
+/**
+ * A package the catalog does not list, by its source and name: `homebrew:wget`. `dependency`: it came in with
+ * a package that needs it. `needed_by`: the installed packages that need it. `installed_at`: seconds since 1970.
+ * `page`: its page at the registry. `problem`: what the update check could not find out about it.
+ */
+export type OtherPackage = {
+  id: string;
+  name: string;
+  bins: string[];
+  dependency?: boolean;
+  needed_by?: string[];
+  installed_at?: number | null;
+  page?: string | null;
+  problem?: string | null;
+  instances: Instance[];
+};
+
+/**
+ * A command no package manager Toolup reads put there. `real_path`: where the link at `path` leads. With
+ * `commands`, `path` is a directory with that many of them.
+ */
+export type Stray = { name: string; path: string; real_path: string | null; on_path: boolean; changed_at: number | null; commands: number | null };
 
 /** A version that Vite+'s shim runs from the home directory and that Vite+ has not downloaded yet. */
 export type Pending = { tool: string; version: string };
@@ -108,6 +129,8 @@ export type Report = {
   home: string;
   tools: ToolReport[];
   others: OtherPackage[];
+  /** Commands of unknown origin, the ones that changed last first. */
+  strays?: Stray[];
   elapsed_ms: number;
   /** The update check ran on this report. */
   checked?: boolean;
@@ -129,7 +152,7 @@ export type Finding = { kind: "shadowed" | "duplicate"; tool: string; active: nu
 /** `migrate`: install the catalog's way, then uninstall one installation from another source. */
 export type Action = "install" | "update" | "uninstall" | "migrate";
 
-/** What the user asks for. `instance` is the installation's place in `ToolReport.instances`. */
+/** What the user asks for. `instance` is the installation's place in `ToolReport.instances`. `tool` may be the id of an `OtherPackage`. */
 /** `path`: the answer to the plan's offer to put the bin directory on PATH. Left out: as the user answered last. */
 /** `recipe`: the install method the user picked, as its place in `Tool.recipes`. Left out: the recommended one. */
 export type Request = { action: Action; tool: string; instance?: number | null; path?: boolean | null; recipe?: number | null };
@@ -188,6 +211,8 @@ export type Refusal =
   | { reason: "requires"; tools: string[] }
   | { reason: "withdrawn"; why: Text2 }
   | { reason: "source-not-ready"; source: Source }
+  /** These installed packages need the package, so it stays. */
+  | { reason: "needed-by"; packages: string[] }
   | { reason: "in-the-way"; path: string };
 
 /**
@@ -425,6 +450,11 @@ export function catalogFile(id: string): string {
 /** You install the tool by hand, and Toolup only updates it: Homebrew, whose installer asks for a password. */
 export function byHand(recipe: Recipe | undefined): boolean {
   return recipe?.method.source === "script" && recipe.method.install === null;
+}
+
+/** The package in the shape of a tool, without an install method: its updates, rules and tasks work as a tool's. */
+export function packageAsTool(other: OtherPackage): ToolReport {
+  return { id: other.id, name: other.name, category: "", recipe_source: null, instances: other.instances };
 }
 
 /** An update Toolup offers: a newer version that no rule of the user holds back. */

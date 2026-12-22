@@ -58,6 +58,8 @@ export function Confirm(props: { ask: Ask | null; home: string; onConfirm: (path
     (offer.plan.also_deletes ?? []).map((path) =>
       t(offer.plan.source === "direct" ? "confirm.replaces" : "confirm.also_deletes", { path: shortLine(path, props.home) }),
     );
+  // Homebrew's own clean-up after an uninstall. `HOMEBREW_NO_AUTOREMOVE` turns it off.
+  const autoremoves = () => props.ask?.offers.some(({ plan }) => plan.steps.some((step) => step.kind === "run" && step.program.endsWith("brew") && step.args[0] === "uninstall")) ?? false;
   const migration = () => {
     const offers = props.ask?.offers ?? [];
     return offers.length === 1 && offers[0].plan.replaces ? offers[0] : null;
@@ -125,6 +127,7 @@ export function Confirm(props: { ask: Ask | null; home: string; onConfirm: (path
             </View>
           ))}
           {migration() ? <Text class={terminal ? "text-sm text-muted-foreground" : "text-[13px] leading-[18px] text-muted-foreground"}>{t("confirm.migrate_data")}</Text> : null}
+          {autoremoves() ? <Text class={terminal ? "text-sm text-muted-foreground" : "text-[13px] leading-[18px] text-muted-foreground"}>{t("confirm.autoremove")}</Text> : null}
           {pathLine() ? (
             <View style={{ gap: terminal ? 0 : 4 }}>
               <Checkbox checked={addsPath()} onChange={(event) => answered.set(event.checked)} testID="confirm-path">

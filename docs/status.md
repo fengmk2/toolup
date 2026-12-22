@@ -20,6 +20,16 @@ The app runs on macOS as a window and in a terminal.
 - It installs, updates and uninstalls through Homebrew, npm, cargo, uv and official install scripts. Before a task
   starts, the app shows every command the task runs and every path it deletes. Tasks of one source run one at a
   time, and a running task can be cancelled.
+- It lists what the catalog does not have: the packages Homebrew, npm, cargo and uv installed, the newest first, with
+  the same update check, tasks, rules and history as a catalog tool. A package has no install method and no switch.
+  Homebrew's receipts give the install time and what each formula needs; for the others the time is the one of the
+  package's files. A formula that another one needs has no uninstall. A crate builds again with the features cargo
+  recorded, and a uv tool keeps its Python. A package from a Git repository or a linked folder gets no update. What
+  the update check could not find out about such a package shows with the package, not on the Updates page.
+- It lists commands of unknown origin: executables in the directories of the home directory, `/usr/local`, `/opt` and
+  Homebrew's prefix that PATH has, and in `~/.local/bin`, `~/bin`, `~/go/bin`, `~/.bun/bin`, `~/.deno/bin`, cargo's
+  `bin` and `/usr/local/bin` when PATH does not have them. A directory with more than 100 is one line. Toolup reads
+  their names and dates, and runs none of them.
 - It switches an installation from another source to the catalog's install method, one tool at a time. The task
   installs first, checks that the new installation prints its version, and only then uninstalls the old one through
   the source it came from. When the install fails, the old installation stays. An installation of unknown origin
@@ -123,7 +133,7 @@ tool an inspector on the right with each installation's path and buttons. An upd
 version (`15.1.0 → 16.0.0`), with the part that changes on the one accent color, the yellow of a tool's handle.
 That color marks what the user can act on: the update button, the count of updates, the changed part of a version.
 The theme (light and dark) is in `app/nsh.json`. A tool's own logo stands before its name, in the color of the
-text: 16 of the catalog's 19 tools have one in `app/src/icons/tools`, whose README names each source and its
+text: 16 of the catalog's 20 tools have one in `app/src/icons/tools`, whose README names each source and its
 terms, and the others show the first letter of their name. The terminal app has the same views as a row of tabs,
 and the selected tool under the table. It shows no logos. Screenshots of the window on one Mac in both appearances
 were the check of the look (2026-12-10). The terminal app's screen was read as text there.
@@ -210,9 +220,9 @@ test that reproduces it, and a fix (2026-12-15):
   update adds `--python 3`, which moves a tool built on the system's Python to a Python uv manages. uv downloads
   that Python from GitHub, about 70 MB on an Apple silicon Mac, and the mirror preset has no mirror for it.
 
-Two smaller findings stay open. The scan lists a uv tool off PATH without its executable. On Windows it lists
-gemini-cli twice: once as the `gemini.cmd` that npm put in its prefix, from an unknown source, and once from npm,
-without an executable.
+Two smaller findings came out of that run. The scan listed a uv tool off PATH without its executable, which it now
+finds (2026-12-22). On Windows it lists gemini-cli twice: once as the `gemini.cmd` that npm put in its prefix, from an
+unknown source, and once from npm, without an executable. That one stays open until a run on Windows.
 
 The run after those fixes (run 49496183415, 2026-12-15) passed 77 of the 80. Three failed on macOS, and each now has
 a fix:
@@ -229,8 +239,9 @@ The next run (run 49568026591, 2026-12-15) passed 79 of the 80. gemini-cli insta
 scan now runs an npm it finds off PATH with that npm's directory first in PATH. A run of gemini-cli@npm alone (run
 49571855741, 2026-12-15) then passed on all four runners, so each of the 80 recipes has passed in one of the last two runs.
 
-That run adds a third open finding. On macOS the scan lists gemini-cli from npm without its executable: npm linked
-`gemini` into `/opt/homebrew/bin`, which is off PATH there, as with the uv tool above.
+That run added a third finding. On macOS the scan listed gemini-cli from npm without its executable: npm linked
+`gemini` into `/opt/homebrew/bin`, which is off PATH there. The scan now looks in the directory where that npm links
+commands (2026-12-22).
 
 The nightly runs of 2026-12-17 to 2026-12-20 failed npm@vite-plus on all four runners. Vite+ 1.11.1 installed npm
 12.2.3, and the update refused it as held. Since Vite+ 1.11 (voidzero-dev/vite-plus#3806), `vp env list` also marks
@@ -389,6 +400,11 @@ passes `--sign -`, the ad hoc signature NSH 0.9 gave by itself.
 The setting of the design that picks the sources to scan, archives other than `.tar.gz` and `.zip` for official
 binaries, and a catalog publish that waits for every recipe to pass: `recipes.yml` runs them every day and on
 changes to the catalog, and publishing does not look at its result.
+
+Outside catalog leaves out what Scoop and WinGet installed, Homebrew's casks, and the dependencies inside a project.
+It reads the global packages of one npm, the first on PATH. A Mac with nvm, Volta and Homebrew's prefix beside it has
+more: a command another npm linked into a directory on PATH shows under Unknown origin, with the package's directory as
+its link's target, and the rest does not show. No runner has updated or uninstalled a package outside the catalog.
 
 Git needs a run on a Windows account without administrator rights. Its WinGet manifest
 (`Git.Git`) offers an install for the current user, and the Git for Windows installer asks for no elevation
