@@ -402,8 +402,16 @@ installed 0.8.0 through Homebrew on four runners and through Scoop on Windows, a
 `bucket/` to `main` ([run 51268900214](https://github.com/fengmk2/toolup/actions/runs/51268900214)). The Update
 rehearsal from 0.7.0 to 0.8.0 has not run, so no running 0.7.0 has updated itself on any system.
 
-0.9.0 brings the list of your own (2026-12-23, not released). Before the version changed, its code passed CI, both
+Toolup 0.9.0 came out later that day with the list of your own. Before the version changed, its code passed CI, both
 Package workflows and all 84 recipes (commit ab66dfe, run 51316758149). The catalog is the one of 0.8.0.
+
+The Release run for 0.9.0 drafted the same 19 files as 0.8.0, and each of the five runners installed the terminal app
+from a script ([run 51320746985](https://github.com/fengmk2/toolup/actions/runs/51320746985)). The checks on the draft
+were those of 0.8.0, with the configuration inside the 0.8.0 app and a copy of it. The draft's terminal app also started
+in an empty home on an Apple silicon Mac, read a list from a file there and marked what was not on it. After publishing
+installed 0.9.0 through Homebrew on four runners and through Scoop on Windows, and committed the tap and `bucket/` to
+`main` ([run 51324817928](https://github.com/fengmk2/toolup/actions/runs/51324817928)). The Update rehearsal from 0.8.0
+to 0.9.0 has not run.
 
 Toolup 0.5.0 came out on 2026-12-13. It installs Node.js, pnpm, npm, Yarn and Bun through Vite+, switches the
 language and the appearance in the settings, and adds the terminal app for Windows x86_64,
