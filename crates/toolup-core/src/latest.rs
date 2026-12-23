@@ -395,8 +395,9 @@ fn answer(
 pub fn check(mut report: Report, catalog: &Catalog, machine: &Machine, web: &dyn Web) -> Report {
     let (mut has_homebrew, mut has_winget) = (false, false);
     let mut questions: Vec<Question> = Vec::new();
-    // Formulae from a tap other than homebrew/core, by name, with their full names.
-    let mut tapped: BTreeMap<String, String> = BTreeMap::new();
+    // What Homebrew's list of formulae may leave out, with the full names: the formulae from a
+    // tap other than homebrew/core, and every cask.
+    let mut unlisted: BTreeMap<Brewed, String> = BTreeMap::new();
     let layout = Layout::of(machine);
     for (id, instance) in report.instances_mut() {
         has_homebrew |= instance.source == SourceKind::Homebrew;
@@ -406,22 +407,28 @@ pub fn check(mut report: Report, catalog: &Catalog, machine: &Machine, web: &dyn
         {
             questions.push(question);
         }
-        if instance.source == SourceKind::Homebrew
-            && let (Some(name), Some(path)) = (&instance.package, &instance.real_path)
+        let Some(brewed) = Brewed::of(instance) else {
+            continue;
+        };
+        if brewed.cask {
+            let full_name = sources::cask_full_name(&layout, &brewed.name);
+            unlisted.insert(brewed, full_name);
+        } else if let Some(path) = &instance.real_path
             && let Some(tap) = sources::homebrew_tap(&layout, path)
             && !tap.eq_ignore_ascii_case("homebrew/core")
         {
-            tapped.insert(name.clone(), format!("{tap}/{name}"));
+            let full_name = format!("{tap}/{}", brewed.name);
+            unlisted.insert(brewed, full_name);
         }
     }
 
     let settings = Settings::load(machine);
     let registries = settings.mirrors.registries();
-    let (settings, registries, tapped) = (&settings, &registries, &tapped);
+    let (settings, registries, unlisted) = (&settings, &registries, &unlisted);
     let asking = &report;
     let (homebrew, winget, answers) = std::thread::scope(|scope| {
         let homebrew =
-            has_homebrew.then(|| scope.spawn(|| homebrew_outdated(machine, settings, tapped)));
+            has_homebrew.then(|| scope.spawn(|| homebrew_outdated(machine, settings, unlisted)));
         let winget = has_winget.then(|| scope.spawn(|| winget::outdated(machine)));
         let mut answers: BTreeMap<&Question, Result<String, String>> = BTreeMap::new();
         for batch in questions.chunks(PAGES_AT_ONCE) {
@@ -460,11 +467,13 @@ pub fn check(mut report: Report, catalog: &Catalog, machine: &Machine, web: &dyn
             (Some(latest), newer)
         };
         Ok(match instance.source {
-            SourceKind::Homebrew => match (&homebrew, package) {
-                (Some(Ok(outdated)), Some(package)) => match outdated.get(package) {
+            SourceKind::Homebrew => match (&homebrew, Brewed::of(instance)) {
+                (Some(Ok(outdated)), Some(brewed)) => match outdated.get(&brewed) {
+                    // The app of a cask may be newer than the one Homebrew installed.
+                    Some(Ok(newer)) if brewed.cask => compared(newer.clone()),
                     Some(Ok(newer)) => (Some(newer.clone()), true),
                     Some(Err(problem)) => {
-                        let question = (SourceKind::Homebrew, package.to_string());
+                        let question = (SourceKind::Homebrew, brewed.name);
                         return Err((question, problem.clone()));
                     }
                     None => (instance.version.clone(), false),
@@ -527,51 +536,65 @@ pub fn check(mut report: Report, catalog: &Catalog, machine: &Machine, web: &dyn
     report
 }
 
-/// What Homebrew says about its formulae: the ones it can upgrade, with the version it would
-/// install, and why it could not check a formula. A formula left out has nothing newer, and a
+/// A formula or a cask, by the name Homebrew keeps it under. The two may share a name.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Brewed {
+    name: String,
+    cask: bool,
+}
+
+impl Brewed {
+    fn of(instance: &Instance) -> Option<Brewed> {
+        let name = instance.package.clone()?;
+        let cask = instance.cask;
+        (instance.source == SourceKind::Homebrew).then_some(Brewed { name, cask })
+    }
+}
+
+/// What Homebrew says about its formulae and casks: the ones it can upgrade, with the version it
+/// would install, and why it could not check one. A formula left out has nothing newer, and a
 /// pinned one is left out: the user told Homebrew to keep it. Homebrew may fetch its formula list
 /// first, which it does through the user's proxy and from the mirror, as an upgrade would.
 ///
-/// Homebrew loads a formula from a third-party tap only when the user trusts the tap, and its
-/// list leaves out the others without a word. So the check asks again, by its full name, about
-/// each formula of `tapped` (name, full name) that the list leaves out, and Homebrew answers or
-/// says why not.
+/// Homebrew loads a formula or a cask from a third-party tap only when the user trusts the tap,
+/// and its list leaves out the others without a word. So the check asks by its full name about
+/// each formula of `unlisted` that the list leaves out, and about each cask there, and Homebrew
+/// answers or says why not.
 fn homebrew_outdated(
     machine: &Machine,
     settings: &Settings,
-    tapped: &BTreeMap<String, String>,
-) -> Result<BTreeMap<String, Result<String, String>>, String> {
+    unlisted: &BTreeMap<Brewed, String>,
+) -> Result<BTreeMap<Brewed, Result<String, String>>, String> {
     let brew = brew(machine).ok_or("the `brew` command was not found")?;
     let mut env = settings.proxy_env();
     env.extend(settings.mirrors.homebrew_env());
-    let ask = |formula: Option<&str>| {
-        let args = ["outdated", "--formula", "--json=v2"]
-            .into_iter()
-            .chain(formula);
+    let ask = |cask: bool, name: Option<&str>| {
+        let kind = if cask { "--cask" } else { "--formula" };
+        let args = ["outdated", kind, "--json=v2"].into_iter().chain(name);
         let args: Vec<String> = args.map(String::from).collect();
         process::run_with(&brew, &args, &env, BREW_LIMIT)
             .ok_or_else(|| "`brew outdated` did not answer".to_string())
     };
-    let mut outdated: BTreeMap<String, Result<String, String>> = listed(&ask(None)?)?
+    let mut outdated: BTreeMap<Brewed, Result<String, String>> = listed(&ask(false, None)?, false)?
         .into_iter()
-        .map(|(name, newer)| (name, Ok(newer)))
+        .map(|(brewed, newer)| (brewed, Ok(newer)))
         .collect();
 
-    let unlisted: Vec<(&String, &String)> = tapped
+    let unlisted: Vec<(&Brewed, &String)> = unlisted
         .iter()
-        .filter(|(name, _)| !outdated.contains_key(*name))
+        .filter(|(brewed, _)| !outdated.contains_key(*brewed))
         .collect();
     let ask = &ask;
     for batch in unlisted.chunks(BREW_AT_ONCE) {
         let answers: Vec<Result<Option<String>, String>> = std::thread::scope(|scope| {
-            // One formula a call: Homebrew stops at the first one it refuses.
+            // One name a call: Homebrew stops at the first one it refuses.
             let asked: Vec<_> = batch
                 .iter()
-                .map(|(name, full_name)| {
+                .map(|(brewed, full_name)| {
                     scope.spawn(move || {
-                        let output = ask(Some(full_name.as_str()))?;
-                        match listed(&output) {
-                            Ok(mut listed) => Ok(listed.remove(*name)),
+                        let output = ask(brewed.cask, Some(full_name.as_str()))?;
+                        match listed(&output, brewed.cask) {
+                            Ok(mut listed) => Ok(listed.remove(*brewed)),
                             Err(problem) => Err(said(&output.stderr).unwrap_or(problem)),
                         }
                     })
@@ -579,34 +602,40 @@ fn homebrew_outdated(
                 .collect();
             asked.into_iter().map(joined).collect()
         });
-        for ((name, _), answer) in batch.iter().zip(answers) {
+        for ((brewed, _), answer) in batch.iter().zip(answers) {
             if let Some(answer) = answer.transpose() {
-                outdated.insert(name.to_string(), answer);
+                outdated.insert((*brewed).clone(), answer);
             }
         }
     }
     Ok(outdated)
 }
 
-/// The formulae a `brew outdated --formula --json=v2` answer lists, by the name of their Cellar
-/// directory, with the version Homebrew would install. A pinned formula is left out.
-fn listed(output: &process::Output) -> Result<BTreeMap<String, String>, String> {
+/// The formulae or the casks a `brew outdated --json=v2` answer lists, by the name of their
+/// directory in the Cellar or the Caskroom, with the version Homebrew would install. A pinned one
+/// is left out.
+fn listed(output: &process::Output, cask: bool) -> Result<BTreeMap<Brewed, String>, String> {
     let json: serde_json::Value =
         serde_json::from_str(&output.stdout).map_err(|_| match output.stderr.trim() {
             "" => "`brew outdated` printed no JSON".to_string(),
             stderr => format!("`brew outdated` printed no JSON: {stderr}"),
         })?;
-    let formulae = json["formulae"]
+    let kind = if cask { "casks" } else { "formulae" };
+    let packages = json[kind]
         .as_array()
-        .ok_or("`brew outdated` listed no formulae")?;
-    Ok(formulae
+        .ok_or_else(|| format!("`brew outdated` listed no {kind}"))?;
+    Ok(packages
         .iter()
-        .filter(|formula| formula["pinned"].as_bool() != Some(true))
-        .filter_map(|formula| {
+        .filter(|package| package["pinned"].as_bool() != Some(true))
+        .filter_map(|package| {
             // A formula from a tap is named `owner/tap/name`. The Cellar has the last part.
-            let name = formula["name"].as_str()?.rsplit('/').next()?;
-            let newer = formula["current_version"].as_str()?;
-            Some((name.to_string(), sources::keg_version(newer)))
+            let name = package["name"].as_str()?.rsplit('/').next()?.to_string();
+            let newer = package["current_version"].as_str()?;
+            let newer = match cask {
+                true => sources::cask_version(newer).to_string(),
+                false => sources::keg_version(newer),
+            };
+            Some((Brewed { name, cask }, newer))
         })
         .collect())
 }

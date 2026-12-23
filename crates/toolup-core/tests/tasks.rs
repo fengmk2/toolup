@@ -36,6 +36,23 @@ case "$1 $2" in
       echo "Run \`brew trust --formula $4\` or \`brew trust ${4%/*}\` to trust it." >&2
       exit 1
     fi ;;
+  "outdated --cask")
+    # Homebrew names a cask by its last part, and lists nothing for one that is up to date.
+    if [ -e "$prefix/untrusted" ]; then
+      echo "Error: Refusing to load cask $4 from untrusted tap ${4%/*}." >&2
+      exit 1
+    fi
+    cat "$prefix/casks.json" ;;
+  "install --cask")
+    app="${prefix%/*}/Applications/Codiff.app/Contents/Resources/app/bin/codiff-app"
+    room="$prefix/Caskroom/codiff"
+    mkdir -p "${app%/*}" "$prefix/Cellar" "$room/.metadata" "$room/2.0.0"
+    printf '#!/bin/sh\necho codiff v2.0.0\n' > "$app"
+    chmod +x "$app"
+    echo '{"source": {"tap": "nkzw-tech/tap", "version": "2.0.0"}, "uninstall_artifacts": [{"binary": ["'"$app"'", {"target": "codiff"}]}]}' > "$room/.metadata/INSTALL_RECEIPT.json"
+    ln -s "$app" "$prefix/bin/codiff" ;;
+  "uninstall --cask")
+    rm -rf "$prefix/Caskroom/$3" "${prefix%/*}/Applications/Codiff.app" "$prefix/bin/$3" ;;
   "install fd")
     echo "==> Fetching fd"
     printf '\033[1;32m==>\033[0m Pouring fd--10.3.0.arm64_tahoe.bottle.tar.gz\r\n'
@@ -1017,6 +1034,85 @@ fn installing_and_uninstalling_through_homebrew() {
     assert_eq!(told.statuses.last(), Some(&Status::Succeeded));
     assert_eq!(ids(&fixture.scan()), ["homebrew"]);
     assert_eq!(fixture.calls(&fixture.brew), ["install fd", "uninstall fd"]);
+}
+
+/// The recipe names the cask with its tap, which Homebrew 7 then trusts. Homebrew knows the
+/// installed cask by its last part.
+#[test]
+fn installing_updating_and_uninstalling_a_cask() {
+    let fixture = fixture(|_, _| {});
+    let catalog = Catalog::builtin();
+    let tasks = Arc::new(Tasks::default());
+    let run = |action: Action| {
+        let report = fixture.scan();
+        let instance = instance(&report, "codiff", SourceKind::Homebrew);
+        let request = request(action, "codiff", instance);
+        let plan = plan(catalog, &fixture.machine, &report, &request).unwrap();
+        let id = tasks.start(plan, fixture.machine.clone());
+        let told = follow(&tasks).remove(&id).unwrap();
+        assert_eq!(told.statuses.last(), Some(&Status::Succeeded), "{told:?}");
+        told.lines[0].clone()
+    };
+    assert_eq!(
+        run(Action::Install),
+        "$ brew install --cask nkzw-tech/tap/codiff"
+    );
+    let report = fixture.scan();
+    let codiff = &found(&report, "codiff").instances[0];
+    assert_eq!(
+        (codiff.version.as_deref(), codiff.standing),
+        (Some("2.0.0"), Standing::Recommended)
+    );
+    assert_eq!(run(Action::Update), "$ brew upgrade --cask codiff");
+    assert_eq!(run(Action::Uninstall), "$ brew uninstall --cask codiff");
+    assert_eq!(ids(&fixture.scan()), ["homebrew"]);
+}
+
+/// `brew outdated --formula` leaves out casks, so the check asks about each cask by its full name.
+/// Homebrew compares the version it installed: an app that updated itself may be newer.
+#[test]
+fn the_update_check_asks_homebrew_about_a_cask() {
+    let check = |running: &str, casks: Option<&str>| {
+        let fixture = fixture(|home, brew| {
+            let app = home.join("Applications/codiff-app");
+            executable(&app, &format!("codiff v{running}"));
+            common::cask(brew, "nkzw-tech/tap", "codiff", "1.18.2", &app, "codiff");
+        });
+        let none = r#"{"formulae": [], "casks": []}"#;
+        write(&fixture.brew.join("outdated.json"), none);
+        match casks {
+            Some(casks) => write(&fixture.brew.join("casks.json"), casks),
+            None => write(&fixture.brew.join("untrusted"), ""),
+        }
+        let web = Pages(&[HOMEBREW_RELEASE]);
+        let report = latest::check(fixture.scan(), Catalog::builtin(), &fixture.machine, &web);
+        assert_eq!(
+            fixture.calls(&fixture.brew),
+            [
+                "outdated --formula --json=v2",
+                "outdated --cask --json=v2 nkzw-tech/tap/codiff"
+            ]
+        );
+        let codiff = &found(&report, "codiff").instances[0];
+        let told = (codiff.latest.clone(), codiff.outdated);
+        (told, report.problems)
+    };
+    let newer = r#"{"formulae": [], "casks": [{"name": "codiff", "installed_versions": ["1.18.2"], "current_version": "2.0.0", "pinned": false}]}"#;
+    let pinned = newer.replace("false", "true");
+    let none = r#"{"formulae": [], "casks": []}"#;
+    let told = |latest: &str, outdated: bool| ((Some(latest.to_string()), outdated), Vec::new());
+    assert_eq!(check("1.18.2", Some(newer)), told("2.0.0", true));
+    assert_eq!(check("2.0.0", Some(newer)), told("2.0.0", false));
+    assert_eq!(check("1.18.2", Some(&pinned)), told("1.18.2", false));
+    assert_eq!(check("1.18.2", Some(none)), told("1.18.2", false));
+
+    let (told, problems) = check("1.18.2", None);
+    assert_eq!(told, (None, false));
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(
+        problems[0].starts_with("Codiff: Refusing to load cask nkzw-tech/tap/codiff"),
+        "{problems:?}"
+    );
 }
 
 #[test]

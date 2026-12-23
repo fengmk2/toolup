@@ -133,7 +133,7 @@ tool an inspector on the right with each installation's path and buttons. An upd
 version (`15.1.0 → 16.0.0`), with the part that changes on the one accent color, the yellow of a tool's handle.
 That color marks what the user can act on: the update button, the count of updates, the changed part of a version.
 The theme (light and dark) is in `app/nsh.json`. A tool's own logo stands before its name, in the color of the
-text: 16 of the catalog's 20 tools have one in `app/src/icons/tools`, whose README names each source and its
+text: 17 of the catalog's 21 tools have one in `app/src/icons/tools`, whose README names each source and its
 terms, and the others show the first letter of their name. The terminal app has the same views as a row of tabs,
 and the selected tool under the table. It shows no logos. Screenshots of the window on one Mac in both appearances
 were the check of the look (2026-12-10). The terminal app's screen was read as text there.
@@ -242,6 +242,13 @@ before it that ran the recipe, and Node.js in that run; the next scan had both. 
 version, once, while npm started. It now asks a tool that did not answer once more, after npm has (2026-12-23). A tool
 that hangs holds each scan for up to 10 s, where it held it for 5 s. The limit as the cause comes from reading the code
 and the logs: a run on Windows has yet to show those versions in a first scan.
+
+Codiff is the first cask in the catalog (2026-12-23). Its recipe ran on an Apple silicon Mac against a separate
+Homebrew 7 in a temporary directory, with the app in a temporary directory too: install, update check, update and
+uninstall passed. There Toolup also offered 2.0.0 for an installed 1.25.0, and `brew upgrade --cask codiff`, the
+command of its plan, installed it. The scan of that Mac finds the Codiff its user had installed. No runner has run the
+recipe yet, and nobody has tried it on an Intel Mac, where the cask does not install: the app offers it there, and
+Homebrew's error is what the user sees. The recipe that installs a cask needs a Toolup newer than 0.7.0.
 
 The run after the four fixes of 2026-12-15 (run 49496183415, the same day) passed 77 of the 80. Three failed on macOS,
 and each now has a fix:

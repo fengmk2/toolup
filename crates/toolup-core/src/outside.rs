@@ -129,6 +129,9 @@ pub(crate) fn off_path(
         })
     };
     match package.source {
+        SourceKind::Homebrew if package.cask => {
+            machine.executable_in(&sources::cask_commands(package)?, bin)
+        }
         SourceKind::Homebrew => sources::homebrew_command(layout, machine, &package.name, bin),
         SourceKind::Cargo => machine.executable_in(&layout.cargo_home.join("bin"), bin),
         SourceKind::Npm => {
@@ -272,6 +275,7 @@ fn instance(package: &Package, layout: &Layout, machine: &Machine) -> Instance {
         latest: None,
         outdated: false,
         held: package.held,
+        cask: package.cask,
         rule: None,
     }
 }
@@ -409,6 +413,12 @@ fn known(
         })
     });
     if of_tool {
+        return true;
+    }
+    if packages
+        .iter()
+        .any(|package| sources::links(package, name, dir.as_deref()))
+    {
         return true;
     }
     // Homebrew's own files, a formula's, and a command of an app from a cask.

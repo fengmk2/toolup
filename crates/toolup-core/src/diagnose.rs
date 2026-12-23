@@ -95,6 +95,7 @@ mod tests {
             latest: None,
             outdated: false,
             held: false,
+            cask: false,
             rule: None,
         };
         ToolReport {

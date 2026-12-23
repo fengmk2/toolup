@@ -219,7 +219,7 @@ pub struct Recipe {
 pub enum Method {
     Script(Script),
     Direct(Direct),
-    Homebrew(Package),
+    Homebrew(HomebrewPackage),
     Winget(Package),
     Scoop(ScoopPackage),
     Npm(Package),
@@ -258,17 +258,23 @@ impl Method {
         })
     }
 
-    /// The package name in the recipe's package manager.
+    /// The name the recipe's package manager knows the installed package by. Homebrew drops the
+    /// tap from it.
     pub fn package(&self) -> Option<&str> {
         match self {
-            Method::Homebrew(package)
-            | Method::Winget(package)
-            | Method::Npm(package)
-            | Method::Uv(package) => Some(&package.package),
+            Method::Homebrew(package) => package.package.rsplit('/').next(),
+            Method::Winget(package) | Method::Npm(package) | Method::Uv(package) => {
+                Some(&package.package)
+            }
             Method::Scoop(package) => Some(&package.package),
             Method::Cargo(package) => Some(&package.package),
             _ => None,
         }
+    }
+
+    /// Whether the recipe installs a Homebrew cask.
+    pub fn is_cask(&self) -> bool {
+        matches!(self, Method::Homebrew(package) if package.cask)
     }
 }
 
@@ -318,6 +324,16 @@ pub struct Direct {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Package {
     pub package: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HomebrewPackage {
+    /// The name in Homebrew's own taps, or `owner/tap/name`. Homebrew trusts a package of
+    /// another tap when an install names it in full.
+    pub package: String,
+    /// The package is a cask: an app that links a command into Homebrew's `bin`.
+    #[serde(default)]
+    pub cask: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -672,7 +688,8 @@ fn parse_recipe(mut table: toml::Table, problems: &mut Vec<String>) -> Result<Re
             "bin_dirs",
         ],
         "direct" => &["repo", "tag", "asset", "arch", "bins", "checksum"],
-        "homebrew" | "winget" | "npm" | "uv" => &["package"],
+        "homebrew" => &["package", "cask"],
+        "winget" | "npm" | "uv" => &["package"],
         "scoop" => &["package", "bucket"],
         "cargo" => &["package", "locked"],
         "vite-plus" => &["component"],
@@ -1001,6 +1018,14 @@ fn check_recipe(tool: &Tool, recipe: &Recipe, problems: &mut Vec<String>) {
         | Method::Unsupported
         | Method::Unavailable
         | Method::NeedsNewerApp { .. } => {}
+        Method::Homebrew(HomebrewPackage { package, .. }) => {
+            let parts: Vec<&str> = package.split('/').map(str::trim).collect();
+            if !matches!(parts.len(), 1 | 3) || parts.contains(&"") {
+                problems.push(format!(
+                    "`package`: `{package}` is no name of a package or `owner/tap/name`"
+                ));
+            }
+        }
         method => {
             if method
                 .package()
@@ -1179,6 +1204,43 @@ requires = ["homebrew"]
 docs = "https://nodejs.org/en/download"
 reason = { en = "Homebrew", zh = "Homebrew" }
 "#;
+
+    #[test]
+    fn a_cask_may_come_from_a_tap() {
+        let recipe = |package: &str| {
+            let text = NODE.replace(
+                "package = \"node\"",
+                &format!("package = \"{package}\"\ncask = true"),
+            );
+            let (catalog, mut problems) = parse_one("node.toml", &text);
+            problems.retain(|problem| !problem.starts_with("requires"));
+            let tool = catalog.tool("node");
+            let method = tool.and_then(|tool| {
+                let recipe = tool.recipe_from(Platform::Macos, SourceKind::Homebrew)?;
+                Some((
+                    recipe.method.package()?.to_string(),
+                    recipe.method.is_cask(),
+                ))
+            });
+            (method, problems)
+        };
+        // Homebrew knows what it installed by the last part of the name.
+        for package in ["codiff", "nkzw-tech/tap/codiff"] {
+            assert_eq!(
+                recipe(package),
+                (Some(("codiff".to_string(), true)), Vec::new())
+            );
+        }
+        for package in ["tap/codiff", "nkzw-tech//codiff", "nkzw-tech/tap/"] {
+            let (_, problems) = recipe(package);
+            assert_eq!(
+                problems,
+                [format!(
+                    "recipe 2: `package`: `{package}` is no name of a package or `owner/tap/name`"
+                )]
+            );
+        }
+    }
 
     #[test]
     fn reads_the_methods_through_vite_plus_and_another() {

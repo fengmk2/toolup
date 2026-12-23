@@ -38,6 +38,28 @@ pub fn formula(brew: &Path, name: &str, keg: &str, bins: &[&str], requested: boo
     }
 }
 
+/// A Homebrew cask that puts `app` in place and links the command `bin` to it, with the receipt
+/// Homebrew writes. `app` is in the directory for apps, outside Homebrew's prefix.
+pub fn cask(brew: &Path, tap: &str, name: &str, version: &str, app: &Path, bin: &str) {
+    std::fs::create_dir_all(brew.join("Cellar")).unwrap();
+    let dir = brew.join("Caskroom").join(name);
+    std::fs::create_dir_all(dir.join(version)).unwrap();
+    let app_path = app.display();
+    write(
+        &dir.join(".metadata/INSTALL_RECEIPT.json"),
+        &format!(
+            r#"{{"installed_on_request": true, "time": 1792999080,
+                "source": {{"tap": "{tap}", "version": "{version}"}},
+                "uninstall_artifacts": [
+                    {{"app": ["Some.app"]}},
+                    {{"binary": ["{app_path}", {{"target": "{bin}"}}]}},
+                    {{"zap": [{{"trash": ["~/Library/Preferences/some.plist"]}}]}}
+                ]}}"#
+        ),
+    );
+    link(app, &brew.join("bin").join(bin));
+}
+
 /// Writes an executable shell script.
 pub fn script(path: &Path, body: &str) {
     write(path, &format!("#!/bin/sh\nPATH=/bin:/usr/bin\n{body}\n"));

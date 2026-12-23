@@ -303,7 +303,7 @@ Homebrew、Scoop、npm、cargo、uv 报告的顶层包即使不在目录里也�
 
 | 项目 | macOS、Linux | Windows |
 |---|---|---|
-| 配方可用的渠道 | 官方脚本、官方二进制直装、Homebrew（formula）、npm 全局、cargo、uv tool | 官方脚本或官方安装程序、官方二进制直装、WinGet、Scoop、npm 全局、cargo、uv tool |
+| 配方可用的渠道 | 官方脚本、官方二进制直装、Homebrew（formula，以及带命令的 cask，D19）、npm 全局、cargo、uv tool | 官方脚本或官方安装程序、官方二进制直装、WinGet、Scoop、npm 全局、cargo、uv tool |
 | 直装的 bin 目录 | `~/.local/bin` | `%LOCALAPPDATA%\toolup\bin` |
 | 官方脚本的形式 | `curl … \| sh` | PowerShell 的 `irm … \| iex` |
 | 命令执行 | 直接执行可执行文件 | npm、pnpm 等是 `.cmd` 批处理 shim，要经 `cmd.exe` 执行 |
@@ -337,7 +337,7 @@ Homebrew、Scoop、npm、cargo、uv 报告的顶层包即使不在目录里也�
 - 多数操作需要管理员权限的渠道：Chocolatey、apt、dnf。
 - 直装工具的多版本并存、指定版本安装和版本回退。
 - WSL 内的工具。用户可以在 WSL 里运行 Linux 版来管理它们。
-- GUI 应用（cask、IDE、Docker Desktop，以及 WinGet 里目录之外的程序）。
+- GUI 应用（cask、IDE、Docker Desktop，以及 WinGet 里目录之外的程序）。目录里带命令的 cask 除外（D19）。
 - 语言运行时的多版本切换。v1 只展示 fnm、mise、rustup、vp 管着哪些版本，切换仍由它们负责。Vite+ 装的 Node.js 和包管理器由 Toolup 安装和更新（D18），切换版本仍用 `vp env`。
 - 清单导入导出、团队基线。
 - 命令行模式和 MCP 接口。
@@ -376,6 +376,7 @@ Homebrew、Scoop、npm、cargo、uv 报告的顶层包即使不在目录里也�
 | D16 | Linux 上 TUI 出哪些包 | 每个架构两个：用 zig 对着 glibc 2.17 链接的 glibc 版，和 musl 静态版。两个都在 GitHub 的运行器上构建，安装脚本按系统的 C 库选包（`prototypes/README.md` 第 2 节） |
 | D17 | 镜像预设里每个渠道用哪家镜像 | npm 用 npmmirror（`registry.npmmirror.com`）；Homebrew 用清华 TUNA（`mirrors.tuna.tsinghua.edu.cn/homebrew-bottles`）；crates 用 RsProxy（`rsproxy.cn/index`，索引和下载都走它）；PyPI 用清华 TUNA（`pypi.tuna.tsinghua.edu.cn`，版本检查要用的 `/pypi/<包名>/json` 接口在 2026-12-10 只有它提供，阿里云和中科大返回 404）。2026-12-10 确认 |
 | D18 | Node.js 和 JavaScript 包管理器怎么装 | 各有两种装法，推荐的是 Vite+（`vp env on`，再 `vp env install`）。第二种：Node.js 在 macOS 和 Linux 上用 Homebrew 的 `node`，pnpm 用它的官方脚本。Windows 上 Node.js 只有 Vite+，因为 WinGet 的 Node.js 安装程序要管理员权限。本机没有 Vite+ 时，安装确认框让用户二选一，默认选 Vite+，选它会先按 Vite+ 自己的配方装 Vite+。本机有 Vite+（任何渠道）时只提供 Vite+，别的渠道装的 Node.js 和 pnpm 标为非推荐渠道，Toolup 能卸载旧实例时提供改用 Vite+。Vite+ 装的由 Toolup 更新，不提供卸载：Vite+ 会在下次运行 `node` 时重新下载。设置了 `VP_ENV_FORBIDDEN=1` 时不提供 Vite+。这是 D6 和第 10 节的例外（RFC 0003，2026-12-13）。npm、Yarn、Bun 同理（2026-12-13）：npm 和 Yarn 只用 Vite+ 装，都要求先有 Node.js；npm 装完还要 `vp env default npm@latest`，否则 Vite+ 的 `npm` 跑的是它那个 Node.js 自带的 npm。Bun 的第二种装法是它的官方脚本。Node.js 自带的 npm 和 Corepack 的 `yarn`、`pnpm` 归那个 Node.js，渠道显示为 Node.js，只读：经 Homebrew 卸载它们等于卸载 Node.js |
+| D19 | 官方只发 cask 的命令行工具怎么装 | 目录可以用 cask，条件是它带一个命令，而且项目没有发布 formula。cask 可以来自项目自己的 tap，安装时写全名，Homebrew 只信任这一个 cask。目录外的 cask 仍不列出。第一个是 Codiff（2026-12-23） |
 
 **按推荐执行，有异议随时改：**
 

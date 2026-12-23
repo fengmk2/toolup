@@ -47,6 +47,9 @@ Three of these need a credit:
 
 ## From the project
 
+- `codiff.svg` is the front page and the two signs of `electron/icons/Codiff.icon/Assets/codiff.svg` in
+  nkzw-tech/codiff (2026-12-23), whose `LICENSE` is MIT, copyright Nakazawa Tech. Changed here: one color, the
+  signs cut out of the page, and neither the background, the two pages behind it nor the shadows.
 - `jq.svg` is `docs/public/icon.svg` in jqlang/jq. jq's `COPYING` puts everything under `docs/` under the
   Creative Commons Attribution 3.0 license (https://creativecommons.org/licenses/by/3.0/). Changed here: one
   color where the file has two grays, and no style rule.

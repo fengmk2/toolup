@@ -37,7 +37,7 @@ install scripts yourself. It is built with [NSH](https://github.com/longbridge/n
 
 ## Supported tools
 
-The catalog has 20 tools. Each row names the install method Toolup uses on each platform. Where a row names two,
+The catalog has 21 tools. Each row names the install method Toolup uses on each platform. Where a row names two,
 the first is the recommended one, and the app asks which one to use ³.
 
 | Tool        | macOS                   | Linux                   | Windows                 |
@@ -46,6 +46,7 @@ the first is the recommended one, and the app asks which one to use ³.
 | bat         | Homebrew                | release binary          | WinGet                  |
 | Bun         | Vite+ or install script | Vite+ or install script | Vite+ or install script |
 | Claude Code | install script          | install script          | install script          |
+| Codiff      | Homebrew ⁴              | not managed ¹           | not managed ¹           |
 | fd          | Homebrew                | release binary          | WinGet                  |
 | Gemini CLI  | npm                     | npm                     | npm                     |
 | GitHub CLI  | Homebrew                | release binary          | WinGet                  |
@@ -69,6 +70,7 @@ the first is the recommended one, and the app asks which one to use ³.
 ³ Vite+ (`vp env`) installs Node.js and the package managers, and Toolup installs Vite+ first when it is missing.
   With Vite+ on the machine, Vite+ is the only method. The npm that comes with a Node.js, and Corepack's `yarn`
   and `pnpm`, stay with that Node.js: Toolup shows them and leaves them alone.
+⁴ A cask from the project's own tap, for Macs with Apple silicon. It installs the app and links its `codiff` command.
 
 A Homebrew recipe needs Homebrew: on a Mac without it, the app asks you to install Homebrew from brew.sh first.
 On Windows, Toolup asks WinGet for the installer that installs for the current user, so an install needs no

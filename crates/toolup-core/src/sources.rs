@@ -20,6 +20,8 @@ pub struct Package {
     /// tool installed with a version constraint, an npm package linked from a folder. The
     /// registry's latest version is not its next.
     pub held: bool,
+    /// A Homebrew cask: an app outside Homebrew's prefix, with a command linked into its `bin`.
+    pub cask: bool,
     /// The package's own directory: Homebrew's keg, npm's package directory, uv's environment.
     /// For WinGet where the installer put it, when WinGet says.
     pub location: Option<PathBuf>,
@@ -103,6 +105,7 @@ pub fn real(path: &Path) -> PathBuf {
 /// What Homebrew, cargo and uv installed, read from the records they keep on disk.
 pub fn records(layout: &Layout, machine: &Machine) -> Vec<Package> {
     let mut packages = homebrew(layout);
+    packages.extend(casks(layout));
     packages.extend(cargo(layout, machine));
     packages.extend(uv(layout));
     packages
@@ -138,6 +141,7 @@ fn homebrew(layout: &Layout) -> Vec<Package> {
                 bins: file_names(&keg.join("bin")),
                 requested,
                 held: false,
+                cask: false,
                 installed_at: receipt
                     .as_ref()
                     .and_then(|receipt| receipt["time"].as_u64())
@@ -148,6 +152,75 @@ fn homebrew(layout: &Layout) -> Vec<Package> {
         }
     }
     packages
+}
+
+/// Homebrew casks that link a command, from the receipts in the Caskroom. The app may lie anywhere
+/// and update itself, so the version is the one Homebrew installed.
+fn casks(layout: &Layout) -> Vec<Package> {
+    let prefixes = layout.cellars.iter().filter_map(|cellar| cellar.parent());
+    prefixes
+        .flat_map(|prefix| subdirectories(&prefix.join("Caskroom")))
+        .filter_map(|dir| {
+            let receipt = cask_receipt(&dir)?;
+            // {"binary": [<file>, {"target": <command>}]}, without a target when the file has the
+            // command's name.
+            let artifacts = receipt["uninstall_artifacts"].as_array()?.iter();
+            let bins: Vec<String> = artifacts
+                .filter_map(|artifact| {
+                    let target = &artifact["binary"][1]["target"];
+                    let command = target.as_str().or(artifact["binary"][0].as_str())?;
+                    Some(file_name(Path::new(command)))
+                })
+                .collect();
+            let version = receipt["source"]["version"].as_str();
+            (!bins.is_empty()).then(|| Package {
+                source: SourceKind::Homebrew,
+                name: file_name(&dir),
+                version: version.map(|version| cask_version(version).to_string()),
+                bins,
+                requested: true,
+                held: false,
+                cask: true,
+                installed_at: receipt["time"].as_u64(),
+                needs: Vec::new(),
+                location: Some(dir),
+            })
+        })
+        .collect()
+}
+
+/// What Homebrew recorded of the cask in `dir`, its directory in the Caskroom.
+fn cask_receipt(dir: &Path) -> Option<serde_json::Value> {
+    let receipt = std::fs::read_to_string(dir.join(".metadata/INSTALL_RECEIPT.json")).ok()?;
+    serde_json::from_str(&receipt).ok()
+}
+
+/// A cask's version without what its download address needs after a comma: `3.0.0,abc` is `3.0.0`.
+pub fn cask_version(version: &str) -> &str {
+    version.split(',').next().unwrap_or(version)
+}
+
+/// The directory a cask links its commands into: `bin` in the prefix whose Caskroom has it.
+pub fn cask_commands(cask: &Package) -> Option<PathBuf> {
+    Some(cask.location.as_deref()?.parent()?.parent()?.join("bin"))
+}
+
+/// Whether `cask` is a cask that links the command `name` into `dir`.
+pub fn links(cask: &Package, name: &str, dir: Option<&Path>) -> bool {
+    let into = || cask_commands(cask).map(|bin| real(&bin));
+    cask.cask && cask.bins.iter().any(|bin| bin == name) && into().as_deref() == dir
+}
+
+/// The name that says which cask `name` is: with its tap, unless that is Homebrew's own.
+pub fn cask_full_name(layout: &Layout, name: &str) -> String {
+    let prefixes = layout.cellars.iter().filter_map(|cellar| cellar.parent());
+    let mut receipts =
+        prefixes.filter_map(|prefix| cask_receipt(&prefix.join("Caskroom").join(name)));
+    let tap = receipts.find_map(|receipt| receipt["source"]["tap"].as_str().map(str::to_string));
+    match tap.filter(|tap| !tap.is_empty() && !tap.eq_ignore_ascii_case("homebrew/cask")) {
+        Some(tap) => format!("{tap}/{name}"),
+        None => name.to_string(),
+    }
 }
 
 /// The formulae the one with this receipt needs. The receipt lists all that come with it, and
@@ -281,6 +354,7 @@ fn cargo(layout: &Layout, machine: &Machine) -> Vec<Package> {
                 bins,
                 requested: true,
                 held: origin != Some(CRATES_IO),
+                cask: false,
                 location: None,
                 installed_at: built,
                 needs: Vec::new(),
@@ -336,6 +410,7 @@ fn uv(layout: &Layout) -> Vec<Package> {
                 .collect(),
             requested: true,
             held,
+            cask: false,
             // uv writes the receipt anew at every install and upgrade.
             installed_at: changed_at(&file),
             needs: Vec::new(),
@@ -493,6 +568,7 @@ fn npm_global(
                     .unwrap_or_default(),
                 requested: true,
                 held: !from_registry || dependency["link"].as_bool() == Some(true),
+                cask: false,
                 installed_at: location.as_deref().and_then(changed_at),
                 needs: Vec::new(),
                 location,

@@ -5,6 +5,7 @@ import { Image, Text, token, View } from "nsh";
 import bat from "./icons/tools/bat.svg";
 import bun from "./icons/tools/bun.svg";
 import claudeCode from "./icons/tools/claude-code.svg";
+import codiff from "./icons/tools/codiff.svg";
 import geminiCli from "./icons/tools/gemini-cli.svg";
 import gh from "./icons/tools/gh.svg";
 import git from "./icons/tools/git.svg";
@@ -24,6 +25,7 @@ const marks: Record<string, typeof git | undefined> = {
   bat,
   bun,
   "claude-code": claudeCode,
+  codiff,
   "gemini-cli": geminiCli,
   gh,
   git,

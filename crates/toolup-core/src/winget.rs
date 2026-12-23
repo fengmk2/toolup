@@ -223,6 +223,7 @@ pub fn packages(catalog: &Catalog, installed: &[Installed]) -> Vec<Package> {
                 bins: Vec::new(),
                 requested: true,
                 held: false,
+                cask: false,
                 location: package.location.clone(),
                 installed_at: None,
                 needs: Vec::new(),

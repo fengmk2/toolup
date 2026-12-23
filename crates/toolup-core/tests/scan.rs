@@ -7,10 +7,11 @@ mod common;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use common::{executable, formula, link, manager_current, vite_plus, vite_plus_with, write};
+use common::{cask, executable, formula, link, manager_current, vite_plus, vite_plus_with, write};
 
 use toolup_core::diagnose::{Finding, Kind};
 use toolup_core::machine::Arch;
+use toolup_core::outside::Stray;
 use toolup_core::scan::{Instance, Standing};
 use toolup_core::tasks::{self, Action, Request, Step};
 use toolup_core::{Catalog, Machine, Platform, Report, SourceKind, scan};
@@ -370,6 +371,71 @@ fn a_formulas_commands_are_found_off_path() {
         program("bacon"),
         brew.join("opt/rustup/bin/cargo").display().to_string()
     );
+}
+
+/// A cask installs an app outside Homebrew's prefix and links its command into the prefix's
+/// `bin`. The app may update itself, so the command says its version, and Homebrew's receipt says
+/// it when the command does not. A cask the catalog does not list is an app, and stays out.
+#[test]
+fn a_cask_is_known_by_the_command_it_links() {
+    for on_path in [true, false] {
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path().canonicalize().unwrap();
+        let (home, brew) = (base.join("home"), base.join("brew"));
+        std::fs::create_dir_all(&home).unwrap();
+        let apps = base.join("Applications");
+        let codiff = apps.join("Codiff.app/Contents/Resources/app/bin/codiff-app");
+        executable(&codiff, "codiff v2.1.0");
+        cask(&brew, "nkzw-tech/tap", "codiff", "2.0.0", &codiff, "codiff");
+        // The catalog installs Claude Code by its script, and lists no formula or cask of it.
+        let claude = brew.join("Caskroom/claude-code/2.1.337/claude");
+        executable(&claude, "no version here");
+        let core = "homebrew/cask";
+        cask(&brew, core, "claude-code", "2.1.337", &claude, "claude");
+        let ngrok = apps.join("ngrok");
+        executable(&ngrok, "ngrok version 3.0.0");
+        cask(&brew, core, "ngrok", "3.0.0,abc", &ngrok, "ngrok");
+
+        let machine = Machine {
+            platform: Platform::Macos,
+            arch: Arch::Arm64,
+            home,
+            path: match on_path {
+                true => vec![brew.join("bin")],
+                false => Vec::new(),
+            },
+            pathext: Vec::new(),
+            env: homebrew_in(&brew),
+        };
+        let report = scan(Catalog::builtin(), &machine);
+        use SourceKind::Homebrew;
+        let found = &instances(&report, "codiff")[0];
+        assert_eq!(found.path, Some(brew.join("bin/codiff")));
+        assert!(found.cask);
+        assert_eq!(
+            summary(&report, "codiff"),
+            [(
+                Homebrew,
+                Some("codiff"),
+                Some("2.1.0"),
+                Standing::Recommended,
+                on_path
+            )]
+        );
+        assert_eq!(
+            summary(&report, "claude-code"),
+            [(
+                Homebrew,
+                Some("claude-code"),
+                Some("2.1.337"),
+                Standing::OtherSource,
+                on_path
+            )]
+        );
+        assert!(report.others.is_empty(), "{:?}", report.others);
+        let stray = |stray: &&Stray| stray.path.starts_with(&brew);
+        assert_eq!(report.strays.iter().find(stray), None);
+    }
 }
 
 /// Homebrew may link `rustup` alone into the prefix's `bin` while its keg also has `cargo`. A tool

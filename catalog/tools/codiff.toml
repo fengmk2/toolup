@@ -1,0 +1,43 @@
+format = 1
+id = "codiff"
+name = "Codiff"
+homepage = "https://codiff.dev"
+category = "vcs"
+bins = ["codiff"]
+
+[description]
+en = "Reviews code changes in a window or in the terminal"
+zh = "在窗口或终端里审查代码改动"
+
+# The cask is for Apple silicon alone. Homebrew refuses it on an Intel Mac.
+[[recipe]]
+platforms = ["macos"]
+source = "homebrew"
+package = "nkzw-tech/tap/codiff"
+cask = true
+docs = "https://github.com/nkzw-tech/codiff#download"
+requires = ["homebrew"]
+
+[recipe.reason]
+en = "Codiff's documentation lists Homebrew first. The cask comes from the project's own tap, installs the app and links its command, codiff. It needs a Mac with Apple silicon."
+zh = "Codiff 的文档把 Homebrew 列在第一位。这个 cask 来自项目自己的 tap，会装好应用和 codiff 命令。只支持 Apple 芯片的 Mac。"
+
+[[recipe]]
+platforms = ["linux"]
+source = "unsupported"
+docs = "https://github.com/nkzw-tech/codiff#download"
+
+[recipe.reason]
+en = "Codiff for Linux comes as a Debian or an RPM package for x86_64, and installing one needs administrator rights."
+zh = "Linux 版 Codiff 只有 x86_64 的 Debian 包和 RPM 包，安装需要管理员权限。"
+
+# The `codiff.exe` in the zip looks for the app beside itself, and Toolup copies a command out of
+# a release on Windows: a direct install would leave a command that opens no app.
+[[recipe]]
+platforms = ["windows"]
+source = "unsupported"
+docs = "https://github.com/nkzw-tech/codiff#terminal-review"
+
+[recipe.reason]
+en = "Codiff for Windows comes as a zip without an installer. Unzip it, open Codiff and choose File > Install Terminal Helper to get the command."
+zh = "Windows 版 Codiff 是没有安装程序的 zip。解压后打开 Codiff，选择 File > Install Terminal Helper 就有命令了。"

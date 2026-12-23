@@ -26,6 +26,10 @@ Packages the catalog does not list can be updated and uninstalled, and the page 
   app now says that its packages may be missing.
 - The first scan after Windows starts no longer leaves out the version of a tool that was slow while npm started. The
   scan asks that tool again once npm has answered.
+- Codiff is in the catalog: through its Homebrew cask on Macs with Apple silicon. On Linux and Windows the app points
+  to Codiff's own instructions.
+- A catalog tool installed from a Homebrew cask, such as Claude Code, shows Homebrew as its source and can be updated
+  and uninstalled through it. The scan did not know where such a command came from.
 - Go is in the catalog: through Homebrew on macOS and Linux. The scan finds a Go from go.dev's own package in
   `/usr/local/go`, also when a window from the Dock does not have it on PATH.
 

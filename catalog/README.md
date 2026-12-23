@@ -103,7 +103,8 @@ The other fields depend on `source`:
 | --- | --- |
 | `script` | `install` and `update`: commands, each a list of arguments. `uninstall`: commands, and `remove`: paths to delete (give one of the two, or both). `uninstall_deletes`: optional, the paths the `uninstall` commands delete. `bin_dirs`: the directories the script puts executables in. Leave out `install` for a tool the user installs by hand and Toolup only updates: Homebrew, whose installer asks for an administrator password. Such a recipe needs no `uninstall` or `remove`, and Toolup 0.1.0 skips it. Do not write `install = []`: 0.1.0 would run the empty install. |
 | `direct` | `repo` (`owner/name` on GitHub), `tag`, `asset`, `[recipe.arch]` with `x64` and `arm64`. Optional: `[recipe.bins]` (executable name to its path inside the archive) and `checksum` (the release file that lists SHA-256 sums). |
-| `homebrew`, `winget`, `npm`, `uv` | `package` |
+| `homebrew` | `package`, optional `cask = true` for a cask. The name of a package from another tap is `owner/tap/name`. Toolup 0.7.0 and earlier do not know `cask`, and list the tool as needing a newer Toolup. |
+| `winget`, `npm`, `uv` | `package` |
 | `scoop` | `package`, optional `bucket` |
 | `cargo` | `package`, optional `locked = true` |
 | `unsupported` | None. The tool runs on these platforms, but Toolup has no install method there that fits the rules. The app lists the tool among the tools to install as not supported yet, and `docs` points to the official instructions. |
@@ -115,6 +116,7 @@ A package manager's recipe has no commands of its own. Toolup runs the package m
 | `source` | Install | Update | Uninstall |
 | --- | --- | --- | --- |
 | `homebrew` | `brew install <package>` | `brew upgrade <package>` | `brew uninstall <package>` |
+| `homebrew`, a cask | `brew install --cask <package>` | `brew upgrade --cask <name>` | `brew uninstall --cask <name>` |
 | `npm` | `npm install -g <package>` | `npm install -g <package>@latest` | `npm uninstall -g <package>` |
 | `cargo` | `cargo install <package>` | `cargo install <package>` | `cargo uninstall <package>` |
 | `uv` | `uv tool install --managed-python <package>` | `uv tool upgrade --managed-python --python 3 <package>` | `uv tool uninstall <package>` |
@@ -127,6 +129,12 @@ downloads the version it runs first when it is missing. It asks `vp env current 
 for a package manager) from the home directory instead, and counts that version as installed once Vite+ has
 downloaded it. A version the user set as Vite+'s default (`vp env default 24.24.0`), which `vp env list --json`
 marks, is held: the update check skips it.
+
+Use a cask only for a tool with a command, and only when the project publishes no formula: the scan knows a cask by
+the command its receipt says it links into Homebrew's `bin`. The install names a cask of another tap in full, and
+Homebrew 7 then trusts that cask alone. `<name>` is the last part, the name Homebrew keeps it under. An app from a
+cask may update itself, so Toolup takes the version its command prints, and offers an update only when Homebrew has
+a newer one. An upgrade of a running app quits it and opens it again.
 
 `cargo install` takes `--locked` when the recipe says `locked = true`. An update or an uninstall of an npm package
 adds `--prefix` with the prefix the package sits in: the npm on PATH may belong to another Node.js. Toolup offers no

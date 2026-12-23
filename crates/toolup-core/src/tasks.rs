@@ -430,10 +430,16 @@ impl<'a> Planner<'a> {
         }
     }
 
-    /// A `brew` command that downloads: with the mirror of its formula list and its bottles.
-    fn brew(&self, verb: &str, formula: &str) -> Step {
-        let mut step = self.run("brew", &[verb, formula]);
-        if let Step::Run { env, .. } = &mut step {
+    /// A `brew` command for a formula or a cask. One that downloads runs with the mirror of
+    /// Homebrew's formula list and its bottles.
+    fn brew(&self, verb: &str, package: &str, cask: bool) -> Step {
+        let mut args = vec![verb];
+        args.extend(cask.then_some("--cask"));
+        args.push(package);
+        let mut step = self.run("brew", &args);
+        if let Step::Run { env, .. } = &mut step
+            && verb != "uninstall"
+        {
             *env = self.mirrors.homebrew_env();
         }
         step
@@ -574,7 +580,7 @@ impl<'a> Planner<'a> {
             }
             Method::Homebrew(package) => (
                 SourceKind::Homebrew,
-                vec![self.brew("install", &package.package)],
+                vec![self.brew("install", &package.package, package.cask)],
             ),
             Method::Winget(package) => (
                 SourceKind::Winget,
@@ -660,10 +666,10 @@ impl<'a> Planner<'a> {
         }
         let mut also_deletes = Vec::new();
         let steps = match instance.source {
-            SourceKind::Homebrew => vec![match update {
-                true => self.brew("upgrade", package()?),
-                false => self.run("brew", &["uninstall", package()?]),
-            }],
+            SourceKind::Homebrew => {
+                let verb = if update { "upgrade" } else { "uninstall" };
+                vec![self.brew(verb, package()?, instance.cask)]
+            }
             SourceKind::Npm => {
                 let package = package()?;
                 // Without a prefix npm works in the prefix of the Node.js that PATH resolves,

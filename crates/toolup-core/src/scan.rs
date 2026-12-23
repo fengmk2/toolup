@@ -103,6 +103,9 @@ pub struct Instance {
     /// folder, a uv tool installed with a version constraint): Toolup offers no update for it.
     #[serde(default)]
     pub held: bool,
+    /// `package` is a Homebrew cask: `brew` takes its name with `--cask`.
+    #[serde(default)]
+    pub cask: bool,
     /// The user's rule about its updates, while the rule is in force (`rules`): Toolup offers
     /// no update for it.
     #[serde(default)]
@@ -286,6 +289,14 @@ fn find(
                 .find_map(|bin| Some((bin, machine.executable_in(&dir, bin)?)));
             candidates.extend(found.map(|(bin, path)| (bin, path, false)));
         }
+        // So does a cask, into Homebrew's `bin`: a window from the Dock may not have it on PATH.
+        for cask in packages.iter().filter(|package| package.cask) {
+            let found = sources::cask_commands(cask).and_then(|dir| {
+                let mut ours = tool.bins.iter().filter(|bin| cask.bins.contains(*bin));
+                ours.find_map(|bin| Some((bin, machine.executable_in(&dir, bin)?)))
+            });
+            candidates.extend(found.map(|(bin, path)| (bin, path, false)));
+        }
         // WinGet adds the directory it links portable packages into to the PATH of programs
         // started after the install.
         if methods
@@ -337,6 +348,7 @@ fn find(
                 latest: None,
                 outdated: false,
                 held: origin.held,
+                cask: origin.cask,
                 rule: None,
             });
         }
@@ -399,6 +411,15 @@ fn find(
                 instance.held = package.held;
             }
         }
+        // The app of a cask may update itself, so its command says its version first.
+        for package in ours.clone().filter(|package| package.cask) {
+            let of_cask = |instance: &&mut Instance| {
+                instance.cask && instance.package.as_deref() == Some(&package.name)
+            };
+            for instance in instances.iter_mut().filter(of_cask) {
+                instance.version = instance.version.take().or_else(|| package.version.clone());
+            }
+        }
         // WinGet says where the installers of its packages put them (Git for Windows in
         // `Program Files\Git`): an executable there of unknown origin is the package's. Where
         // WinGet does not know, the package claims one in the directories installers use.
@@ -453,6 +474,7 @@ fn find(
                     latest: None,
                     outdated: false,
                     held: package.held,
+                    cask: package.cask,
                     rule: None,
                 });
             }
@@ -482,7 +504,7 @@ fn find(
         let offered = tool.offered(machine.platform, &installed, forbidden);
         report.recipe_source = offered.first().and_then(|recipe| recipe.method.kind());
         for instance in &mut report.instances {
-            instance.standing = standing(&offered, instance.source, instance.package.as_deref());
+            instance.standing = standing(&offered, instance);
         }
     }
 
@@ -630,7 +652,10 @@ fn finish(
     started: Instant,
 ) -> Report {
     let strays = outside::strays(&tools, &packages, catalog.tools(), layout, machine);
-    let listed = |package: &Package| catalog.tools().iter().any(|tool| is_tool(tool, package));
+    // A cask is an app. Only the commands the catalog lists are tools.
+    let listed = |package: &Package| {
+        package.cask || catalog.tools().iter().any(|tool| is_tool(tool, package))
+    };
     let others = outside::packages(packages, listed, layout, machine);
 
     Report {
@@ -652,23 +677,26 @@ fn finish(
 /// executable.
 fn is_tool(tool: &Tool, package: &Package) -> bool {
     let named = |method: &Method| {
-        method.kind() == Some(package.source) && method.package() == Some(&package.name)
+        method.kind() == Some(package.source)
+            && method.package() == Some(&package.name)
+            && method.is_cask() == package.cask
     };
     tool.recipes.iter().any(|recipe| named(&recipe.method)) || package.bins.contains(&tool.bins[0])
 }
 
-/// Whether an installation from `source` is one of the `offered` methods'.
-fn standing(offered: &[&Recipe], source: SourceKind, package: Option<&str>) -> Standing {
-    if !source.is_managed() {
+/// Whether an installation is one of the `offered` methods'.
+fn standing(offered: &[&Recipe], instance: &Instance) -> Standing {
+    if !instance.source.is_managed() {
         return Standing::ReadOnly;
     }
-    let same_package = |method: &Method| match (method.package(), package) {
-        (Some(expected), Some(found)) => expected == found,
+    let same_package = |method: &Method| match (method.package(), instance.package.as_deref()) {
+        (Some(expected), Some(found)) => expected == found && method.is_cask() == instance.cask,
         _ => true,
     };
-    let by =
-        |recipe: &&&Recipe| recipe.method.kind() == Some(source) && same_package(&recipe.method);
-    match offered.iter().any(|recipe| by(&recipe)) {
+    let by = |recipe: &&Recipe| {
+        recipe.method.kind() == Some(instance.source) && same_package(&recipe.method)
+    };
+    match offered.iter().any(by) {
         true => Standing::Recommended,
         false => Standing::OtherSource,
     }
@@ -680,6 +708,7 @@ struct Origin {
     package: Option<String>,
     version: Option<String>,
     held: bool,
+    cask: bool,
 }
 
 impl Origin {
@@ -690,6 +719,7 @@ impl Origin {
             package: None,
             version: None,
             held: false,
+            cask: false,
         }
     }
 }
@@ -796,6 +826,16 @@ fn attribute(
                 ..Origin::of(SourceKind::Homebrew)
             };
         }
+    }
+    // A cask links the command of its app into the prefix's `bin`. The app lies outside.
+    let command = path.file_name().unwrap_or_default().to_string_lossy();
+    let linked_by = |package: &&Package| sources::links(package, &command, dir.as_deref());
+    if let Some(package) = packages.iter().find(linked_by) {
+        return Origin {
+            package: Some(package.name.clone()),
+            cask: true,
+            ..Origin::of(SourceKind::Homebrew)
+        };
     }
     if let Some(package) = npm {
         return package.origin();
@@ -1027,6 +1067,7 @@ mod tests {
             bins: vec![bin.to_string()],
             requested: true,
             held: false,
+            cask: false,
             location: Some(location),
             installed_at: None,
             needs: Vec::new(),
