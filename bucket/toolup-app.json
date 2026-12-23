@@ -1,13 +1,13 @@
 {
-  "##": ".github/scripts/scoop.sh wrote this file for Toolup 0.8.0. Each release replaces it.",
-  "version": "0.8.0",
+  "##": ".github/scripts/scoop.sh wrote this file for Toolup 0.9.0. Each release replaces it.",
+  "version": "0.9.0",
   "description": "Install, update and remove developer command-line tools. The desktop app.",
   "homepage": "https://github.com/fengmk2/toolup",
   "license": "MIT",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/fengmk2/toolup/releases/download/v0.8.0/Toolup-0.8.0-windows-x86_64.zip",
-      "hash": "63e41efa0bf11ae991b14647badff6934fff72b779a6e8108da7d29a5e564b72"
+      "url": "https://github.com/fengmk2/toolup/releases/download/v0.9.0/Toolup-0.9.0-windows-x86_64.zip",
+      "hash": "c3759e3300eba007a0adbf1f122642d7dd4d5618a4b303f114811fa1b77deada"
     }
   },
   "extract_dir": "Toolup",
