@@ -352,7 +352,7 @@ release built with NSH 0.10.1. The Package workflow packaged the redesigned wind
 NSH, the macOS icon included ([run 50591514218](https://github.com/fengmk2/toolup/actions/runs/50591514218)). An
 installed app up to 0.6.0 updates itself with NSH 0.9.0's updater. In the source of the two `nsh-updater` crates, the
 manifest's fields and the signature check are the same. From 0.7.0 on, an update on macOS keeps the `.app` directory
-and swaps its `Contents`, as NSH 0.10.1 does. No installed 0.7.0 has updated to a later version yet.
+and swaps its `Contents`, as NSH 0.10.1 does.
 
 The Release run for 0.7.0 drafted the same 19 files as 0.6.0, and each of the five runners installed the terminal app
 from a script ([run 50840608355](https://github.com/fengmk2/toolup/actions/runs/50840608355)). A maintainer
@@ -368,11 +368,20 @@ workflow did not press Restart to update. Its first run that day failed on all f
 ([run 50948078690](https://github.com/fengmk2/toolup/actions/runs/50948078690)): it waited for NSH's automatic
 updates, which the app stopped using in 0.5.2.
 
-0.8.0 brings updates and uninstalls for packages outside the catalog, Go and Codiff, and the Windows scan fixes
-(2026-12-23, not released). Before the version changed, its code passed CI, both Package workflows and all 84 recipes
+Toolup 0.8.0 came out on 2026-12-23 with updates and uninstalls for packages outside the catalog, Go and Codiff, and
+the Windows scan fixes. Before the version changed, its code passed CI, both Package workflows and all 84 recipes
 (commit 07d2491). An installed 0.7.0 may hold a catalog from npm, the newest from 2026-12-13. The catalog built into
-0.8.0 is newer, so 0.8.0 uses its own. The rehearsal from 0.7.0 to 0.8.0 will be the first update out of a build of
-NSH 0.10.1, and it can run once 0.8.0 is published.
+0.8.0 is newer: the released terminal app, in an empty home on an Apple silicon Mac, asked npm, kept its own catalog and
+listed Codiff and Go.
+
+The Release run for 0.8.0 drafted the same 19 files as 0.7.0, and each of the five runners installed the terminal app
+from a script ([run 51260896128](https://github.com/fengmk2/toolup/actions/runs/51260896128)). Before publishing,
+NSH's updater crate 0.10.1, given the configuration inside the 0.7.0 app, offered 0.8.0 on all five platform keys,
+refused a changed manifest and an unsigned one, and installed the macOS archive over a copy of 0.7.0, which `codesign`
+accepted. `gh release edit` published the draft after these checks, with no click on GitHub. After publishing
+installed 0.8.0 through Homebrew on four runners and through Scoop on Windows, and committed the tap and
+`bucket/` to `main` ([run 51268900214](https://github.com/fengmk2/toolup/actions/runs/51268900214)). The Update
+rehearsal from 0.7.0 to 0.8.0 has not run, so no running 0.7.0 has updated itself on any system.
 
 Toolup 0.5.0 came out on 2026-12-13. It installs Node.js, pnpm, npm, Yarn and Bun through Vite+, switches the
 language and the appearance in the settings, and adds the terminal app for Windows x86_64,

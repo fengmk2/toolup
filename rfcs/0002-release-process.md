@@ -15,7 +15,7 @@ Decided (2026-12-11):
 - 0.3.0 has self-update in the windowed app. 0.1.0 and 0.2.0 have none, so their users download 0.3.0 or later by hand. The terminal app does not update itself, however it was installed (decided 2026-12-12): Homebrew and Scoop update it, and running the install script again does too. Its settings page shows the command for the way it was installed. A release therefore signs one update manifest, `latest.json`, for the windowed app.
 - The repository is public, since 2026-12-11. Before that, gitleaks scanned 44 commits and found no secrets.
 - The app id is `com.fengmk2.toolup`. Once released, self-update, the settings directory and the operating system all identify the app by it, so it stays fixed.
-- Merging the release PR starts the `release` workflow. It builds only a draft, and a person still publishes it.
+- Merging the release PR starts the `release` workflow. It builds only a draft, which step 4 publishes.
 - The first release is 0.1.0, as this RFC's title says. 0.0.1 never shipped.
 - No Apple Developer Program for now: the macOS packages carry only an ad hoc signature and are not notarized. Users download from GitHub, not the App Store. "Signing and notarization" covers the consequences.
 - Windows stays unsigned too (decided 2026-12-12). SmartScreen stops a program or installer downloaded in a browser until the user clicks "More info" and then "Run anyway".
@@ -191,9 +191,9 @@ Since 2026-12-14 `release.yml` installs the terminal app from the gathered files
 
 Users cannot see a draft, and `releases/latest` does not point at one. If something goes wrong up to here, delete the draft, fix the problem and start `release.yml` by hand; nothing has gone out.
 
-### 4. Publish (a person)
+### 4. Publish
 
-A maintainer reviews the draft on GitHub and clicks "Publish release". From then on:
+No workflow publishes a draft. Once its checks pass, `gh release edit v0.4.0 --draft=false --latest` publishes it, as 0.8.0 was. Up to 0.7.0 a maintainer clicked "Publish release" on the draft's page, which does the same. From then on:
 
 - `releases/latest/download/…` points at the new version;
 - the install scripts install it;
