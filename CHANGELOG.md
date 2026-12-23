@@ -3,9 +3,10 @@
 Toolup's releases, newest first. Versions follow [Semantic Versioning](https://semver.org): before 1.0, a minor
 version may change what the one before it did. The Release workflow takes a version's notes from its section here.
 
-## Unreleased
+## 0.8.0 - 2026-12-23
 
-Packages the catalog does not list can be updated and uninstalled, and the page shows more of what is on the machine.
+Packages the catalog does not list can be updated and uninstalled, Codiff and Go join the catalog, and the scan on
+Windows finds what npm installed.
 
 - Outside catalog: each package from Homebrew, npm, cargo or uv has details, an update, an uninstall, a pin and a
   skip, as a catalog tool has. The task runs the package manager's own command. "Update all" there covers the
@@ -17,6 +18,12 @@ Packages the catalog does not list can be updated and uninstalled, and the page 
 - Commands of unknown origin have a list too: files in `~/.local/bin`, `~/go/bin`, `/usr/local/bin` and other
   directories of yours on PATH that no package manager Toolup reads has a record of. Toolup shows where each one is,
   and does not run, update or delete it.
+- Codiff is in the catalog: through its Homebrew cask on Macs with Apple silicon. On Linux and Windows the app points
+  to Codiff's own instructions.
+- Go is in the catalog: through Homebrew on macOS and Linux. The scan finds a Go from go.dev's own package in
+  `/usr/local/go`, also when a window from the Dock does not have it on PATH.
+- A catalog tool installed from a Homebrew cask, such as Claude Code, shows Homebrew as its source and can be updated
+  and uninstalled through it. The scan did not know where such a command came from.
 - The question before a Homebrew uninstall says that Homebrew then also removes the dependencies nothing needs.
 - An update through cargo builds a crate with the features it was installed with.
 - On Windows, a tool installed with npm, or with uv into a directory on PATH, shows once. The scan listed its command a
@@ -25,13 +32,25 @@ Packages the catalog does not list can be updated and uninstalled, and the page 
   a start could take longer, and the tools npm installed were missing or had no source. When npm gives no list, the
   app now says that its packages may be missing.
 - The first scan after Windows starts no longer leaves out the version of a tool that was slow while npm started. The
-  scan asks that tool again once npm has answered.
-- Codiff is in the catalog: through its Homebrew cask on Macs with Apple silicon. On Linux and Windows the app points
-  to Codiff's own instructions.
-- A catalog tool installed from a Homebrew cask, such as Claude Code, shows Homebrew as its source and can be updated
-  and uninstalled through it. The scan did not know where such a command came from.
-- Go is in the catalog: through Homebrew on macOS and Linux. The scan finds a Go from go.dev's own package in
-  `/usr/local/go`, also when a window from the Dock does not have it on PATH.
+  scan asks that tool again once npm has answered, which can add up to 5 s.
+
+Packages:
+
+- macOS: one universal desktop app for Apple silicon and Intel, and the terminal app for each of them.
+- Linux: the desktop app and the terminal app for x86_64 and aarch64. The desktop app needs GTK 4.14 or newer:
+  Ubuntu 24.04, Debian 13, Fedora 40 or later. The terminal app comes as a build for glibc 2.17 or newer and as
+  the musl build.
+- Windows: the desktop app for x86_64, as a zip and as an installer that needs no administrator rights, and the
+  terminal app for x86_64, `toolup-tui-<version>-windows-x86_64.zip`.
+- `install.sh` and `install.ps1`, the install scripts.
+
+Linux and Windows are still previews: the desktop app has not run an install, an update or a removal on them. CI
+runs every catalog recipe there through the same planner and tasks.
+
+`SHA256SUMS` holds each file's SHA-256. `gh attestation verify <file> --repo fengmk2/toolup` checks that a file was
+built by this repository's Release workflow. `latest.json` and `latest.json.sig` are the signed manifest the desktop
+app updates from. The desktop app 0.3.0 and later offers this version on its own: 0.5.2 and later at the foot of the
+sidebar, 0.5.1 and earlier in an alert.
 
 ## 0.7.0 - 2026-12-21
 

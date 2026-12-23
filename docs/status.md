@@ -240,15 +240,21 @@ the runner's `yarn.cmd`. The logs give the time of the whole scan, not npm's sha
 A first scan on Windows could still miss a version. It showed the runner's npm without one in that run and the two
 before it that ran the recipe, and Node.js in that run; the next scan had both. The scan gave a tool 5 s to print its
 version, once, while npm started. It now asks a tool that did not answer once more, after npm has (2026-12-23). A tool
-that hangs holds each scan for up to 10 s, where it held it for 5 s. The limit as the cause comes from reading the code
-and the logs: a run on Windows has yet to show those versions in a first scan.
+that hangs holds each scan for up to 10 s, where it held it for 5 s.
+
+The run with that change passed all 84 recipes (run 51253795996, 2026-12-23), and its first scans on Windows show npm
+10.9.9 and Node.js 22.24.0. The nightly run a few hours before, on the old code, showed npm without a version again (run
+51236927623). The first scan got slower: 25.6 s in the median of 19, where the two runs on the old code took 19.9 and
+21.8 s. The second question can add up to 5 s, which fits. The logs do not split a scan's time, so the difference may
+also come from the runners: single scans took up to 35.7 s here and up to 38.6 s on the old code.
 
 Codiff is the first cask in the catalog (2026-12-23). Its recipe ran on an Apple silicon Mac against a separate
 Homebrew 7 in a temporary directory, with the app in a temporary directory too: install, update check, update and
 uninstall passed. There Toolup also offered 2.0.0 for an installed 1.25.0, and `brew upgrade --cask codiff`, the
-command of its plan, installed it. The scan of that Mac finds the Codiff its user had installed. No runner has run the
-recipe yet, and nobody has tried it on an Intel Mac, where the cask does not install: the app offers it there, and
-Homebrew's error is what the user sees. The recipe that installs a cask needs a Toolup newer than 0.7.0.
+command of its plan, installed it. The scan of that Mac finds the Codiff its user had installed. The recipe then passed
+on a macOS runner, with the app in `/Applications` (run 51253795996, the same day). Nobody has tried it on an Intel
+Mac, where the cask does not install: the app offers it there, and Homebrew's error is what the user sees. The recipe
+that installs a cask needs a Toolup newer than 0.7.0.
 
 The run after the four fixes of 2026-12-15 (run 49496183415, the same day) passed 77 of the 80. Three failed on macOS,
 and each now has a fix:
@@ -362,6 +368,12 @@ workflow did not press Restart to update. Its first run that day failed on all f
 ([run 50948078690](https://github.com/fengmk2/toolup/actions/runs/50948078690)): it waited for NSH's automatic
 updates, which the app stopped using in 0.5.2.
 
+0.8.0 brings updates and uninstalls for packages outside the catalog, Go and Codiff, and the Windows scan fixes
+(2026-12-23, not released). Before the version changed, its code passed CI, both Package workflows and all 84 recipes
+(commit 07d2491). An installed 0.7.0 may hold a catalog from npm, the newest from 2026-12-13. The catalog built into
+0.8.0 is newer, so 0.8.0 uses its own. The rehearsal from 0.7.0 to 0.8.0 will be the first update out of a build of
+NSH 0.10.1, and it can run once 0.8.0 is published.
+
 Toolup 0.5.0 came out on 2026-12-13. It installs Node.js, pnpm, npm, Yarn and Bun through Vite+, switches the
 language and the appearance in the settings, and adds the terminal app for Windows x86_64,
 `toolup-tui-0.5.0-windows-x86_64.zip`. The Release workflow started each terminal package once, the Windows one in a
@@ -433,7 +445,13 @@ changes to the catalog, and publishing does not look at its result.
 Outside catalog leaves out what Scoop and WinGet installed, Homebrew's casks, and the dependencies inside a project.
 It reads the global packages of one npm, the first on PATH. A Mac with nvm, Volta and Homebrew's prefix beside it has
 more: a command another npm linked into a directory on PATH shows under Unknown origin, with the package's directory as
-its link's target, and the rest does not show. No runner has updated or uninstalled a package outside the catalog.
+its link's target, and the rest does not show.
+
+The core has updated and uninstalled packages outside the catalog on one Apple silicon Mac (2026-12-23), each in a
+temporary Homebrew, Node.js, cargo or uv directory: tree 2.0.0 to 2.3.2 through Homebrew, semver 7.6.0 to 7.8.6 through
+npm, diffr 0.1.4 to 0.1.5 through cargo and pycowsay 0.0.0.1 to 0.0.0.2 through uv. The tree 2.0.0 was a renamed 2.3.2.
+A uv tool installed with an exact version gets no update, as designed. No runner has done this, nobody has pressed
+these buttons in the window for a real package, and Linux and Windows have no such run.
 
 Git needs a run on a Windows account without administrator rights. Its WinGet manifest
 (`Git.Git`) offers an install for the current user, and the Git for Windows installer asks for no elevation
