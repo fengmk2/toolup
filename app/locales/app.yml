@@ -86,6 +86,9 @@ view:
   outside:
     en: "Outside the catalog %{count}"
     zh: "目录外 %{count}"
+  list:
+    en: "List, %{count} missing"
+    zh: "清单，缺少 %{count}"
   tasks:
     en: "Tasks %{count}"
     zh: "任务 %{count}"
@@ -114,6 +117,9 @@ nav:
   outside:
     en: Outside catalog
     zh: 目录外
+  list:
+    en: List
+    zh: 清单
   tasks:
     en: Tasks
     zh: 任务
@@ -202,6 +208,12 @@ confirm:
   update_all:
     en: "Run %{count} updates?"
     zh: "执行 %{count} 个更新？"
+  install_missing:
+    en: "Install %{count} missing?"
+    zh: "安装缺少的 %{count} 个？"
+  waiting:
+    en: "Once these are installed, the list offers %{count} more."
+    zh: "装好这些以后，清单页会再给出另外 %{count} 个。"
   migrate:
     en: "Switch %{tool} to the recommended method?"
     zh: "把 %{tool} 改用推荐方式？"
@@ -378,6 +390,9 @@ column:
   finding:
     en: Finding
     zh: 问题
+  note:
+    en: Note
+    zh: 说明
 source:
   script:
     en: Official script
@@ -601,6 +616,151 @@ outside:
   commands_in:
     en: "%{count} commands"
     zh: "%{count} 个命令"
+list:
+  missing:
+    en: Missing
+    zh: 缺少
+  extra:
+    en: Not on the list
+    zh: 清单外
+  listed:
+    en: On the list
+    zh: 清单内
+  others:
+    en: Other
+    zh: 其他
+  none_missing:
+    en: Everything on the list is installed.
+    zh: 清单里的都装好了。
+  none_extra:
+    en: Everything you installed is on the list.
+    zh: 你装的都在清单里。
+  none_listed:
+    en: Nothing on the list is installed yet.
+    zh: 清单里的还一个都没装。
+  none_others:
+    en: Nothing here.
+    zh: 这里什么都没有。
+  install:
+    en: "Install %{count} missing"
+    zh: "安装缺少的 %{count} 个"
+  not_on_list:
+    en: Not on the list
+    zh: 清单外
+  mark:
+    en: (not on the list)
+    zh: （清单外）
+  needed_by:
+    en: "Needed by %{names}"
+    zh: "%{names} 需要它"
+  needed_by_more:
+    en: "Needed by %{names} and %{count} more"
+    zh: "%{names} 和另外 %{count} 个需要它"
+  after:
+    en: "After %{tools}"
+    zh: "等 %{tools} 装好"
+  added:
+    en: "Added to the list on %{date}"
+    zh: "%{date} 加入清单"
+  package_why:
+    en: Your list names this package.
+    zh: 你的清单里有这个包。
+  entry:
+    en: About this entry
+    zh: 关于这一项
+  by_hand:
+    en: Needs you
+    zh: 需要你动手
+  unknown:
+    en: Not known
+    zh: 不清楚
+  unknown_why:
+    en: "%{source} did not say what it installed, so Toolup cannot tell whether this package is here. Scan again."
+    zh: "%{source} 没有说明它装了什么，所以 Toolup 不知道这个包在不在。请重新扫描。"
+  not_here:
+    en: Not for this platform
+    zh: 不适用于这个平台
+  not_here_why:
+    en: This one does not run on this machine's system. On another machine the entry counts.
+    zh: 它不能在这台机器的系统上运行。换一台机器，这一项照样有效。
+  fault_bad_name:
+    en: Not a name
+    zh: 不是名字
+  fault_bad_name_why:
+    en: Toolup does not read this as a name of its package manager. Write the plain name, without a version, an address or a path.
+    zh: Toolup 认不出这是它那个包管理器里的名字。请只写名字，不带版本、地址或路径。
+  fault_unknown_source:
+    en: Unknown source
+    zh: 不认识的渠道
+  fault_unknown_source_why:
+    en: "[packages] takes homebrew, npm, cargo and uv."
+    zh: "[packages] 里可以写 homebrew、npm、cargo 和 uv。"
+  fault_unknown_tool:
+    en: Not in the catalog
+    zh: 目录里没有
+  fault_unknown_tool_why:
+    en: The catalog has no tool with this id. A package goes under [packages], by its package manager.
+    zh: 目录里没有这个 id 的工具。如果它是一个包，请写到 [packages] 下它的包管理器那一行。
+  fault_unknown_formula:
+    en: Not in Homebrew
+    zh: Homebrew 里没有
+  fault_unknown_formula_why:
+    en: Homebrew's own formulae have none of this name. A list takes no casks and no formulae of other taps.
+    zh: Homebrew 自己的 formula 里没有这个名字。清单不收 cask，也不收其他 tap 的 formula。
+  fault_unknown_key:
+    en: Unknown key
+    zh: 不认识的键
+  fault_unknown_key_why:
+    en: "This version of Toolup reads format, name, tools and [packages]."
+    zh: "这个版本的 Toolup 读取 format、name、tools 和 [packages]。"
+  fault_not_a_name:
+    en: Not text
+    zh: 不是文本
+  fault_not_a_name_why:
+    en: "A list has its names in quotes: tools = [\"ripgrep\", \"uv\"]."
+    zh: "清单里的名字要放在引号里：tools = [\"ripgrep\", \"uv\"]。"
+  problem:
+    en: "%{address} gives no list. %{why}"
+    zh: "%{address} 没有给出清单。%{why}"
+  kept:
+    en: "Toolup works with its copy of %{at}."
+    zh: "Toolup 先用 %{at} 的那一份。"
+  none_in_force:
+    en: Until it does, nothing is marked as missing or not on the list.
+    zh: 在读到清单之前，不会有东西标成缺少或清单外。
+  unreadable_no_answer:
+    en: "The answer: %{detail}."
+    zh: "得到的回答：%{detail}。"
+  unreadable_too_large:
+    en: It is larger than 256 KB.
+    zh: 它超过了 256 KB。
+  unreadable_too_many:
+    en: It names more than 500 tools.
+    zh: 它列了 500 个以上的工具。
+  unreadable_web_page:
+    en: "It is a web page. Use the address of the file itself: on GitHub, the one behind \"Raw\"."
+    zh: "它是一个网页。请用文件本身的地址：在 GitHub 上是 Raw 按钮后面的那个。"
+  unreadable_not_toml:
+    en: "It does not read as TOML: %{detail}."
+    zh: "它不是能读取的 TOML：%{detail}。"
+  unreadable_no_format:
+    en: "It has no line format = 1."
+    zh: "它没有 format = 1 这一行。"
+  unreadable_needs_newer_app:
+    en: It has a newer format than this version reads. Update Toolup.
+    zh: 它的格式比这个版本能读的新。请更新 Toolup。
+  refused_not_https:
+    en: "A link has to start with https:// and have no spaces."
+    zh: "链接要以 https:// 开头，不能有空格。"
+  refused_not_a_path:
+    en: "A path has to start with ~/ or at the root."
+    zh: "路径要从 ~/ 或根目录开始写。"
+  refused_exists:
+    en: There is a file at this path, and Toolup leaves it as it is. Pick another name.
+    zh: 这个路径上已经有文件，Toolup 不会覆盖它。请换个名字。
+  refused_not_written:
+    en: "The file was not written: %{detail}"
+    zh: "文件没有写成：%{detail}"
 settings:
   display:
     en: Language and appearance
@@ -707,6 +867,51 @@ settings:
   catalog_why_mirror:
     en: "Toolup takes a catalog only when it is newer than the one it has, and compares the download with the hash the registry gives. It asks %{address} which catalog is the newest and downloads it from %{mirror} first, through the proxy above. While %{address} gives no answer, the answer of %{mirror} counts."
     zh: "Toolup 只接受比当前更新的目录，并把下载的文件和源给出的哈希比对。最新的版本问 %{address}，文件先从 %{mirror} 下载，都经过上面的代理。%{address} 没有回答时，以 %{mirror} 的回答为准。"
+  list:
+    en: List
+    zh: 清单
+  list_address:
+    en: Your list
+    zh: 你的清单
+  list_placeholder:
+    en: "https://… or ~/tools.toml"
+    zh: "https://… 或 ~/tools.toml"
+  list_why:
+    en: "A file that names the tools you want on your machines, at a link or on this one. Use a link only you, or people you trust, can edit. Leave it empty for no list."
+    zh: "一个文件，写着你的机器上该有哪些工具，可以是链接，也可以在本机。链接请用只有你或你信任的人能改的。留空就是不用清单。"
+  list_is:
+    en: "%{name}: %{count} entries"
+    zh: "%{name}：%{count} 项"
+  list_file:
+    en: Toolup reads this file at each scan.
+    zh: 每次扫描都会读一遍这个文件。
+  list_checked:
+    en: "Last check %{at}."
+    zh: "上次检查 %{at}。"
+  list_auto:
+    en: Ask the link at start and once a day
+    zh: 启动时和每天读取一次链接
+  list_make:
+    en: Make a list from this machine
+    zh: 用这台机器生成一份清单
+  list_make_why:
+    en: It can name private packages of your company. Read it before you publish it.
+    zh: 里面可能有你公司的私有包。公开之前请先读一遍。
+  list_copy:
+    en: Copy
+    zh: 复制
+  list_to_file:
+    en: Save it as a new file
+    zh: 存成新文件
+  list_copied:
+    en: The list is on the clipboard.
+    zh: 清单已复制到剪贴板。
+  list_not_copied:
+    en: The list did not reach the clipboard. Save it as a file.
+    zh: 清单没能复制到剪贴板。请存成文件。
+  list_saved:
+    en: "Saved: %{file}"
+    zh: "已保存：%{file}"
   path:
     en: PATH
     zh: PATH

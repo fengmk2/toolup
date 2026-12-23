@@ -15,6 +15,8 @@ Feather icons that `check` and `download` come from.
 | diagnostics.svg    | `activity`           |
 | available.svg      | `download`           |
 | outside.svg        | `square-dashed`      |
+| list.svg           | `list-checks`        |
+| not-on-list.svg    | `list-x`             |
 | tasks.svg          | `square-terminal`    |
 | settings.svg       | `sliders-horizontal` |
 | ellipsis.svg       | `ellipsis`           |

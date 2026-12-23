@@ -30,6 +30,15 @@ The app runs on macOS as a window and in a terminal.
   Homebrew's prefix that PATH has, and in `~/.local/bin`, `~/bin`, `~/go/bin`, `~/.bun/bin`, `~/.deno/bin`, cargo's
   `bin` and `/usr/local/bin` when PATH does not have them. A directory with more than 100 is one line. Toolup reads
   their names and dates, and runs none of them.
+- It compares the machine with a list of the user's own ([list.md](list.md), RFC 0004): a TOML file at an `https://`
+  link or on disk that names catalog tools by id, and packages of Homebrew, npm, crates.io and PyPI. The List view has
+  what is missing, what is not on the list, what is on it, and the entries Toolup cannot use, with the reason. One
+  question installs what can install now, without the entries the user unticks. A tool that others need goes first,
+  and the list offers the others after the next scan. Homebrew says what an alias stands for. The Installed and
+  Outside catalog views mark what is not on the list. A link is asked at start, once a day and by a button, and the
+  last copy that read stands in while it does not answer. With neither, nothing is marked. The core installs a
+  package outside the catalog when the list in force names it, and refuses any other. The settings write a first list
+  from the machine, to the clipboard or a new file.
 - It switches an installation from another source to the catalog's install method, one tool at a time. The task
   installs first, checks that the new installation prints its version, and only then uninstalls the old one through
   the source it came from. When the install fails, the old installation stays. An installation of unknown origin
@@ -143,6 +152,14 @@ and Update, then the download's bar with Cancel, then Restart to update. A downl
 app quits. The settings show the same steps with the notes in full.
 
 ## What has been checked
+
+The list (2026-12-23, not released) ran with the real package managers on an Apple silicon Mac, in a temporary home with
+a Homebrew, an npm prefix and a uv of its own. Without a list the core refused to install `semver` from npm. With one it
+installed `tree`, `semver`, `diffr` and `pycowsay`, one from each source, found them all installed, wrote them into an
+export and uninstalled them. A window on that Mac showed the view, the question and the settings against its real tools,
+in English on dark and in Chinese on light, and nobody pressed "Run" there. Links were read from GitHub over HTTPS: a file
+that is no list, a page that does not exist, and the page of a repository. No list has come from a link in the app
+itself. Nobody has tried the list on Linux or Windows, outside of tests with fake package managers.
 
 The tests install official binaries from release files they make themselves, with a network that answers from a
 table. The core has also installed from GitHub once, through a small driver program in a Debian 12 container on

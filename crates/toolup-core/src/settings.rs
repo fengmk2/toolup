@@ -27,6 +27,7 @@ pub struct Settings {
     pub proxy: String,
     pub mirrors: Mirrors,
     pub catalog: CatalogUpdates,
+    pub list: OwnList,
     pub language: Language,
     pub appearance: Appearance,
 }
@@ -89,6 +90,25 @@ impl Default for CatalogUpdates {
         CatalogUpdates {
             auto: true,
             url: String::new(),
+        }
+    }
+}
+
+/// The user's own list of tools (`manifest`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OwnList {
+    /// An `https://` link, or the path of a file. Empty: the user has no list.
+    pub source: String,
+    /// Ask the link at start and once a day. Off: only when the user asks.
+    pub auto: bool,
+}
+
+impl Default for OwnList {
+    fn default() -> OwnList {
+        OwnList {
+            source: String::new(),
+            auto: true,
         }
     }
 }

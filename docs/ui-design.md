@@ -117,13 +117,18 @@ All in `app/src/ui`. Each file links the shadcn component it follows.
 
 ## Pages
 
-### Lists (Installed, Updates, Other source, Diagnostics, Not installed, Outside catalog)
+### Lists (Installed, Updates, Other source, Diagnostics, Not installed, Outside catalog, List)
 
 - A page title, then the stat cards on Installed, then tables in cards.
 - Installed groups by source by default; Other source is not grouped. The grouping is remembered per page.
 - Outside catalog has three stat cards that are tabs: Packages, Dependencies, Unknown origin. The selected one has a
   dark border, and the table under them is its list. Each list has a table of its own, because a DataTable keeps the
   columns it was built with.
+- List is there once the settings name a list. Its stat cards are tabs too: Missing, Not on the list, On the list, and
+  Other when an entry needs it. A card grows with its title, since four equal ones cut "Not on the list". That table has
+  no icons: its four columns need the room.
+- In Installed and Outside catalog, a tool that is not on the list has a small grey icon (`not-on-list.svg`) after its
+  name. Its details pane has a badge with the words.
 - Rows that open a tool end in a chevron. The selected row is shaded; there are no row lines.
 - Empty states sit inside the table's empty row, not as a paragraph above it.
 - Updates and Diagnostics have no description line under the title.
@@ -148,7 +153,7 @@ is a name, an optional short note under it, and its control on the right; rows a
 explanations live only in the terminal app.
 
 Sections: Display (language, appearance), Proxy, Mirrors (a switch for all, then one per source with its URL),
-Catalog, PATH, App.
+Catalog, List (the address, the state of the list, then the export), PATH, App.
 
 ### Tasks
 

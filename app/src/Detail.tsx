@@ -93,6 +93,8 @@ export function Detail(props: {
   tool: ToolReport | null;
   /** The package that stands behind `tool`, when the catalog does not list it. */
   outside?: OtherPackage | null;
+  /** What the user's list says about the tool: "Not on the list", or what needs it. Empty: nothing. */
+  mark: string;
   /** What the scan found wrong with the tool's installations. */
   finding: Finding | null;
   scanned: Scan;
@@ -107,6 +109,9 @@ export function Detail(props: {
 }) {
   const id = () => props.tool?.id ?? props.entry?.id ?? "";
   const name = () => props.tool?.name ?? props.entry?.name ?? "";
+  // A package the catalog does not have, `npm:serve`: the user's list names it. Its entry has no description.
+  const isPackage = () => id().includes(":");
+  const description = () => (props.entry ? local(props.entry.description) : "");
   const offers = resource(
     () => ({ scanned: props.scanned, id: id(), tool: props.tool }),
     (source) => offersFor(source.scanned, source.id, source.tool),
@@ -241,8 +246,8 @@ export function Detail(props: {
     </Section>
   );
   // The tool's homepage, or the package's page at its registry.
-  const page = () => props.entry?.homepage ?? props.outside?.page ?? null;
-  const pageLabel = () => t(props.outside ? "outside.page" : "detail.homepage");
+  const page = () => props.entry?.homepage || props.outside?.page || null;
+  const pageLabel = () => t(props.outside || isPackage() ? "outside.page" : "detail.homepage");
   const homepage = (href: string) =>
     terminal ? (
       <Link href={href}>
@@ -364,7 +369,8 @@ export function Detail(props: {
             <Text class="text-lg text-foreground" style={{ flex: 1, numberOfLines: 1 }}>{name()}</Text>
             {page() ? homepage(page()!) : null}
           </View>
-          {props.entry && <Text class="text-sm text-muted-foreground">{local(props.entry.description)}</Text>}
+          {description() ? <Text class="text-sm text-muted-foreground">{description()}</Text> : null}
+          {props.mark ? <Text class="text-sm text-foreground" testID="list-mark">{props.mark}</Text> : null}
           {props.busy && <Text class="text-sm text-foreground">{t("detail.busy")}</Text>}
         </View>
       ) : (
@@ -377,12 +383,19 @@ export function Detail(props: {
               middle column's buttons'. */}
           <View style={{ flex: 1 }}>
             <Text class="text-sm leading-[18px] text-foreground" style={{ numberOfLines: 1 }}>{name()}</Text>
-            {props.entry && <Text class="text-xs leading-[14px] font-light text-muted-foreground" style={{ numberOfLines: 1 }}>{local(props.entry.description)}</Text>}
+            {description() ? <Text class="text-xs leading-[14px] font-light text-muted-foreground" style={{ numberOfLines: 1 }}>{description()}</Text> : null}
             {props.busy && <Text class="text-xs leading-[14px] text-foreground">{t("detail.busy")}</Text>}
           </View>
           {page() ? homepage(page()!) : null}
         </View>
       )}
+
+      {props.mark && !terminal ? (
+        // Under the header, in line with the text of the cards below.
+        <View class="flex-row" style={{ marginTop: -8, paddingLeft: 16 }} testID="list-mark">
+          <Badge variant="secondary">{props.mark}</Badge>
+        </View>
+      ) : null}
 
       {props.tool && props.finding ? (
         <Alert testID="finding">
@@ -418,7 +431,7 @@ export function Detail(props: {
               {t("detail.pending", { tool: name(), version: pending()!.version, command: props.entry?.bins[0] ?? id() })}
             </Text>
           ) : null}
-          <RecipeNote recipe={recipe()} file={props.entry ? catalogFile(props.entry.id) : null} picked={choices() !== null} />
+          <RecipeNote recipe={recipe()} file={props.entry && !isPackage() ? catalogFile(props.entry.id) : null} picked={choices() !== null} />
           {install()?.offer && !switches() && (
             <View class="flex-row justify-end">
               {act("install", props.tool ? t("detail.install_recommended") : t("detail.install"), install()?.offer, "install", !props.tool)}
@@ -476,7 +489,7 @@ function RecipeNote(props: { recipe: Recipe | undefined; file: string | null; pi
   const reason = () => (props.recipe ? local(props.recipe.reason) : "");
   const docs = () => props.recipe?.docs ?? "";
   // A recipe this app cannot read has no instructions to point to, unless the catalog took it back.
-  const hasDocs = () => Boolean(props.recipe && (props.recipe.withdrawn || source() !== "needsnewerapp"));
+  const hasDocs = () => Boolean(props.recipe?.docs && (props.recipe.withdrawn || source() !== "needsnewerapp"));
   // What stands in the way of installing by the recipe, when something does.
   const status = (): { text: string; destructive?: boolean } | null => {
     if (!props.recipe || source() === "unsupported" || source() === "unavailable") return { text: t("detail.no_recipe") };

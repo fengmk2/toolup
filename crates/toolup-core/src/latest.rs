@@ -26,10 +26,10 @@ use crate::sources::{self, Layout};
 use crate::{process, rules, scoop, version, vite_plus, winget};
 
 /// How long Homebrew gets to answer. It may download its formula list first.
-const BREW_LIMIT: Duration = Duration::from_secs(120);
+pub(crate) const BREW_LIMIT: Duration = Duration::from_secs(120);
 
 /// How many `brew` commands the check runs at once. Each one loads Ruby and Homebrew's code.
-const BREW_AT_ONCE: usize = 4;
+pub(crate) const BREW_AT_ONCE: usize = 4;
 
 /// How many registries and pages the check reads at once. A machine may have a hundred packages
 /// the catalog does not list.
@@ -56,6 +56,10 @@ pub trait Web: Sync {
     /// What `url` holds, as it arrives: a release file may be large.
     fn open(&self, url: &str) -> Result<Box<dyn Read + Send>, String> {
         Ok(Box::new(std::io::Cursor::new(self.text(url)?.into_bytes())))
+    }
+    /// `open` for an address that has to be HTTPS, and after a redirect too.
+    fn open_https(&self, url: &str) -> Result<Box<dyn Read + Send>, String> {
+        self.open(url)
     }
 }
 
@@ -210,6 +214,13 @@ impl Web for Https {
             .timeout_recv_response(Some(Duration::from_secs(60)))
             .timeout_recv_body(Some(DOWNLOAD_LIMIT))
             .build();
+        let response = request.call().map_err(|error| error.to_string())?;
+        Ok(Box::new(response.into_body().into_reader()))
+    }
+
+    fn open_https(&self, url: &str) -> Result<Box<dyn Read + Send>, String> {
+        let request = self.signed(self.agent.get(url), url).config();
+        let request = request.https_only(true).build();
         let response = request.call().map_err(|error| error.to_string())?;
         Ok(Box::new(response.into_body().into_reader()))
     }

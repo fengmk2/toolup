@@ -42,6 +42,7 @@ use crate::direct::{self, Download, Stop, Unfit};
 use crate::history::{self, History, Record};
 use crate::latest::Web;
 use crate::machine::Machine;
+use crate::manifest;
 use crate::outside::OtherPackage;
 use crate::scan::{self, Instance, Place, Report, Standing, ToolReport};
 use crate::settings::{MIRRORS, Mirrors, Settings};
@@ -243,6 +244,8 @@ pub enum Refusal {
     KeptByVitePlus,
     /// These installed packages need it, so its source does not uninstall it.
     NeededBy { packages: Vec<String> },
+    /// The catalog does not have the package, and the user's list does not name it.
+    NotOnList,
 }
 
 /// The install methods Toolup offers for `tool` on `machine`, the recommended one first. A method
@@ -260,11 +263,47 @@ pub fn plan(
     request: &Request,
 ) -> Result<Plan, Refusal> {
     let other = report.other(&request.tool);
-    let outside = other.map(OtherPackage::as_tool);
+    // Toolup installs a package the catalog does not have when the user's list names it.
+    let outside = match request.action {
+        Action::Install if request.tool.contains(':') => {
+            let list = manifest::keep::current(machine).list;
+            Some(manifest::wanted(list.as_ref(), &request.tool).ok_or(Refusal::NotOnList)?)
+        }
+        _ => other.map(OtherPackage::as_tool),
+    };
     let tool = catalog
         .tool(&request.tool)
         .or(outside.as_ref())
         .ok_or(Refusal::UnknownTool)?;
+    plan_for(catalog, machine, report, request, tool)
+}
+
+/// The plan that installs `tool` by the method on offer. `tool` may be a package the catalog does
+/// not have.
+pub(crate) fn install(
+    catalog: &Catalog,
+    machine: &Machine,
+    report: &Report,
+    tool: &Tool,
+) -> Result<Plan, Refusal> {
+    let request = Request {
+        action: Action::Install,
+        tool: tool.id.clone(),
+        instance: None,
+        path: None,
+        recipe: None,
+    };
+    plan_for(catalog, machine, report, &request, tool)
+}
+
+fn plan_for(
+    catalog: &Catalog,
+    machine: &Machine,
+    report: &Report,
+    request: &Request,
+    tool: &Tool,
+) -> Result<Plan, Refusal> {
+    let other = report.other(&tool.id);
     let found = report.tools.iter().find(|found| found.id == tool.id);
     let settings = Settings::load(machine);
     let offered = methods(tool, machine, report);
@@ -465,8 +504,15 @@ impl<'a> Planner<'a> {
     /// `cargo install` also moves an installed crate to the newest version. It builds the crate
     /// with the features it was installed with.
     fn cargo_install(&self, name: &str) -> Step {
-        let locked = matches!(self.recipe_from(SourceKind::Cargo).map(|recipe| &recipe.method),
-            Some(Method::Cargo(package)) if package.package == name && package.locked);
+        let recipe = self
+            .recipe_from(SourceKind::Cargo)
+            .map(|recipe| &recipe.method);
+        let locked = match recipe {
+            Some(Method::Cargo(package)) if package.package == name => package.locked,
+            // Some crates refuse a build with other versions than their author released, such as
+            // cargo-nextest. cargo only warns about a crate that has no lock file.
+            _ => self.catalog.tool(&self.tool.id).is_none(),
+        };
         let mirror = self.mirrors.cargo_args();
         let features = sources::cargo_features(&sources::Layout::of(self.machine), name);
         let mut args = vec!["install"];
@@ -538,6 +584,7 @@ impl<'a> Planner<'a> {
         if self
             .found
             .is_some_and(|found| found.instances.iter().any(recommended))
+            || self.report.other(&self.tool.id).is_some()
         {
             return Err(Refusal::AlreadyInstalled);
         }

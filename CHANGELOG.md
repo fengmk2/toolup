@@ -3,6 +3,19 @@
 Toolup's releases, newest first. Versions follow [Semantic Versioning](https://semver.org): before 1.0, a minor
 version may change what the one before it did. The Release workflow takes a version's notes from its section here.
 
+## Unreleased
+
+- A list of your own: name the tools you want in a file, on disk or at an `https://` link, and give Toolup the address
+  in the settings. It takes ids of the catalog and packages from Homebrew, npm, crates.io and PyPI, and holds no
+  commands. [docs/list.md](https://github.com/fengmk2/toolup/blob/main/docs/list.md) has the format.
+- A new view, List, shows what is missing, what is not on the list, and what is on it. "Install missing" asks once for
+  all of it, with a box for each tool, and installs a missing package manager before the packages that need it.
+- Installed and Outside catalog mark what is not on the list, such as a package a coding agent installed. You
+  uninstall those one at a time.
+- "Make a list from this machine" writes a first list from what you have, to the clipboard or a new file.
+- An update of a crate outside the catalog passes `--locked` to cargo, so the crate builds with the versions of its
+  dependencies that its author released it with.
+
 ## 0.8.0 - 2026-12-23
 
 Packages the catalog does not list can be updated and uninstalled, Codiff and Go join the catalog, and the scan on

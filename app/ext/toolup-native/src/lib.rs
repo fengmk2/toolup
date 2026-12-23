@@ -1,8 +1,8 @@
 //! The Toolup core for the interface: the catalog and the look for a newer one, the scan, the
-//! update check, the tasks, their history, the user's rules about updates and the user's
-//! settings. Values cross as JSON. `src/core.ts` has their TypeScript types.
+//! update check, the tasks, their history, the user's rules about updates, the user's list of
+//! tools and the user's settings. Values cross as JSON. `src/core.ts` has their TypeScript types.
 
-use std::sync::{OnceLock, PoisonError, RwLock};
+use std::sync::{Mutex, OnceLock, PoisonError, RwLock};
 use std::time::Duration;
 
 use nsh_core::prelude::*;
@@ -11,6 +11,7 @@ use toolup_core::delivery::{self, Ask, Current, Outcome, Shipped};
 use toolup_core::history::History;
 use toolup_core::latest;
 use toolup_core::machine;
+use toolup_core::manifest::{self, Formulae, keep};
 use toolup_core::rules;
 use toolup_core::settings::{self, MIRRORS, PROXY_VARS};
 use toolup_core::shell;
@@ -48,12 +49,7 @@ impl Toolup {
     /// "preferences": Preferences }`. `updated`: the app works with another catalog now, and
     /// what `catalog` and `scan` gave before is out of date.
     pub async fn refresh(ask: String) -> Result<String, String> {
-        let ask = match ask.as_str() {
-            "start" => Ask::Start,
-            "daily" => Ask::Daily,
-            "manual" => Ask::Manual,
-            other => return Err(format!("`{other}` is no reason to ask for a catalog")),
-        };
+        let ask = reason(&ask)?;
         let looked = blocking(move || {
             let machine = Machine::current();
             let shipped = Shipped::builtin();
@@ -291,6 +287,82 @@ impl Toolup {
         }
     }
 
+    /// Asks the link of the user's list for it, off the interface's thread. `ask` as in
+    /// `refresh`. What came of it is in what `listing` gives next. Without a link this does
+    /// nothing.
+    pub async fn refresh_list(ask: String) -> Result<(), String> {
+        let ask = reason(&ask)?;
+        let looked = blocking(move || {
+            let machine = Machine::current();
+            let web = latest::web(&machine);
+            keep::refresh(&machine, &*web, ask, delivery::now());
+        });
+        looked
+            .await
+            .map_err(|error| format!("the look for the list stopped: {error}"))
+    }
+
+    /// The user's list beside what a scan found: `{ "status": ListStatus, "compared": Compared |
+    /// null }`. Takes the report as JSON, or an empty text for the status alone. `compared` is
+    /// `null` too when there is no list, or none that reads. May ask Homebrew what it calls a
+    /// formula the list names. Asks no link.
+    pub async fn listing(report: String) -> Result<String, String> {
+        let report: Option<Report> = match report.is_empty() {
+            true => None,
+            false => Some(serde_json::from_str(&report).map_err(|error| error.to_string())?),
+        };
+        let catalog = current().catalog;
+        let compared = blocking(move || {
+            let machine = Machine::current();
+            let current = keep::current(&machine);
+            let compared = current.list.as_ref().zip(report).map(|(list, report)| {
+                let mut formulae = formulae().lock().unwrap_or_else(PoisonError::into_inner);
+                formulae.ask(list, &report, &machine);
+                manifest::compare(list, &formulae, &current.added, &catalog, &machine, &report)
+            });
+            json!({ "status": current.status, "compared": compared }).to_string()
+        });
+        compared
+            .await
+            .map_err(|error| format!("reading the list stopped: {error}"))
+    }
+
+    /// Keeps where the user's list is (a link or a path, empty for no list) and whether the app
+    /// asks a link by itself. Returns `Preferences`, `{ "refused": Refused }` when the address is
+    /// of no use, or `{ "error": string }`.
+    pub fn set_list(source: String, auto: bool) -> String {
+        let machine = Machine::current();
+        let source = match keep::address(&source, &machine) {
+            Ok(source) => source,
+            Err(refused) => return json!({ "refused": refused }).to_string(),
+        };
+        let mut settings = Settings::load(&machine);
+        settings.list.source = source;
+        settings.list.auto = auto;
+        match settings.save(&machine) {
+            Ok(()) => preferences(&machine).to_string(),
+            Err(error) => {
+                json!({ "error": format!("the settings were not kept: {error}") }).to_string()
+            }
+        }
+    }
+
+    /// A list of what the user put on this machine, as the text of a file. Takes the report as
+    /// JSON.
+    pub fn export_list(report: String) -> Result<String, String> {
+        let report: Report = serde_json::from_str(&report).map_err(|error| error.to_string())?;
+        Ok(manifest::export(&report))
+    }
+
+    /// Writes `text` into a new file at the path the user typed. Returns `{ "file": string }`, or
+    /// `{ "refused": Refused }`. A file that is there stays as it is.
+    pub fn save_list(path: String, text: String) -> String {
+        match keep::write_new(&path, &text, &Machine::current()) {
+            Ok(file) => json!({ "file": file }).to_string(),
+            Err(refused) => json!({ "refused": refused }).to_string(),
+        }
+    }
+
     /// Adds the line that puts the bin directory on PATH to the configuration of the user's
     /// shell, or takes it out. Returns `Preferences`, or `{ "error": string }`.
     pub fn path(add: bool) -> String {
@@ -300,6 +372,22 @@ impl Toolup {
             Err(error) => json!({ "error": error }).to_string(),
         }
     }
+}
+
+/// Why the app asks for a newer catalog or for the user's list.
+fn reason(ask: &str) -> Result<Ask, String> {
+    match ask {
+        "start" => Ok(Ask::Start),
+        "daily" => Ok(Ask::Daily),
+        "manual" => Ok(Ask::Manual),
+        other => Err(format!("`{other}` is no reason to ask")),
+    }
+}
+
+/// What Homebrew said about the formulae the user's list names, for as long as the app runs.
+fn formulae() -> &'static Mutex<Formulae> {
+    static FORMULAE: OnceLock<Mutex<Formulae>> = OnceLock::new();
+    FORMULAE.get_or_init(Mutex::default)
 }
 
 /// The catalog the app works with: the built-in one, or a newer one the data directory has.

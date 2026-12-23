@@ -8,7 +8,7 @@
 import { expect, open, test } from "nsh/test";
 import { fitColumns } from "./src/Installed";
 import { updateCommand } from "./src/selfUpdate";
-import type { Appearance, CatalogStatus, Finding, Instance, Mirror, Mirrors, OtherPackage, Past, PathLine, PathState, Plan, Preferences, Recipe, Report, Language, Request, Rule, Settings, Source, Status, Step, TaskEvent, Tool } from "./src/core";
+import type { Appearance, CatalogStatus, Compared, Finding, Instance, ListStatus, Mirror, Mirrors, OtherPackage, Past, PathLine, PathState, Plan, Preferences, Recipe, Report, Language, Request, Rule, Settings, Source, Status, Step, TaskEvent, Tool } from "./src/core";
 
 const text = (en: string, zh: string) => ({ en, zh });
 
@@ -342,6 +342,9 @@ function plan(reportJson: string, requestJson: string, settings?: Settings, chos
   if (request.action === "install") {
     if (request.tool === "fd") return planned("homebrew", [run("brew", "install", "fd")]);
     if (request.tool === "bacon") return refused({ reason: "requires", tools: ["rustup"] });
+    // Packages the user's list names.
+    if (request.tool === "npm:serve") return planned("npm", [run("npm", "install", "-g", "serve")]);
+    if (request.tool === "cargo:cargo-nextest") return refused({ reason: "requires", tools: ["rustup"] });
     // Node.js of RFC 0003, by the method the request names. The machine of these tests has Homebrew.
     const method = chosen?.recipe.method;
     if (method?.source === "vite-plus" || method?.source === "homebrew") {
@@ -438,6 +441,10 @@ function minute(version: number): number {
 /** A catalog at the registry the app asks. `tools`: what it has, when that differs from the catalog in use. */
 type Newer = { version: number; tools?: Tool[]; unread?: string[] };
 
+const LIST = "https://github.com/dev/dotfiles/blob/main/tools.toml";
+const nothing: Compared = { rows: [], faults: [], extra: [], needed: [] };
+const noList: ListStatus = { source: "", shown: "", link: false, auto: true, name: null, in_force: false, entries: 0, checked: null, fetched: null, problem: null };
+
 /** The app over stand-ins for the core, and what the app asked the core to do. */
 /** The id of the view named `name` (its accessible name): what the selector `view:<id>` takes. */
 function viewNamed(app: App, name: string): number {
@@ -463,6 +470,8 @@ function launch(
     mirrors?: Partial<Mirrors>;
     shell?: Partial<PathState>;
     inheritedProxy?: string;
+    /** The user's list, and how it stands to a scan. Without it, the user has none. */
+    list?: { status?: Partial<ListStatus>; compared: Compared | null };
     /** The language and the appearance the settings file has at the start. */
     display?: { language: Language; appearance: Appearance };
     /** Stand-ins for NSH's updater (`packaged`): a packaged app. Without them, a development run. */
@@ -480,10 +489,15 @@ function launch(
     proxy: "",
     mirrors: { ...noMirrors, ...options.mirrors },
     catalog: { auto: options.delivery?.auto ?? true, url: "" },
+    list: { source: options.list ? (options.list.status?.source ?? LIST) : "", auto: true },
     language: options.display?.language ?? "system",
     appearance: options.display?.appearance ?? "system",
   };
   const displayed: string[] = [];
+  // The list as the core has it, what the app asked of its link, and what it wrote.
+  const list = { ...options.list };
+  const listLooks: string[] = [];
+  const written: { path: string; text: string }[] = [];
   // The catalog the app works with, what its registry has, and why the registry gives nothing.
   let tools = options.catalog ?? catalog;
   const address: { newer: Newer | null; error: string | null } = { newer: options.delivery?.newer ?? null, error: null };
@@ -665,6 +679,29 @@ function launch(
       settings.appearance = appearance;
       return preferences();
     },
+    "Toolup.refreshList": (ask: string) => {
+      if (settings.list.source.startsWith("https://") && (ask === "manual" || settings.list.auto)) listLooks.push(ask);
+    },
+    // Like the core: no list without an address, and no comparison without a scan.
+    "Toolup.listing": (reportJson: string) => {
+      const { source, auto } = settings.list;
+      if (source === "") return JSON.stringify({ status: { ...noList, auto }, compared: null });
+      const status: ListStatus = { ...noList, shown: source, link: source.startsWith("https://"), in_force: true, entries: 4, checked: NOW, fetched: NOW, ...list.status, source, auto };
+      return JSON.stringify({ status, compared: reportJson === "" || !status.in_force ? null : (list.compared ?? nothing) });
+    },
+    "Toolup.setList": (source: string, auto: boolean) => {
+      const typed = source.trim();
+      if (typed.startsWith("http://")) return JSON.stringify({ refused: { kind: "not-https" } });
+      if (typed !== "" && !typed.startsWith("https://") && !/^[~/]/.test(typed)) return JSON.stringify({ refused: { kind: "not-a-path" } });
+      settings.list = { source: typed, auto };
+      return preferences();
+    },
+    "Toolup.exportList": (reportJson: string) => `format = 1\ntools = [${(JSON.parse(reportJson) as Report).tools.map((tool) => `"${tool.id}"`).join(", ")}]\n`,
+    "Toolup.saveList": (path: string, text: string) => {
+      if (written.some((file) => file.path === path)) return JSON.stringify({ refused: { kind: "exists" } });
+      written.push({ path, text });
+      return JSON.stringify({ file: path.replace("~", "/Users/dev") });
+    },
     "Toolup.path": (add: boolean) => {
       pathSet.push(add);
       shell.added = add;
@@ -674,7 +711,7 @@ function launch(
     },
   };
   const app = open("./App.tsx", { locale: options.locale ?? "en-US", width: 1280, height: 720, modules: { "toolup-native": core, ...(options.updater ? { "nsh/updater": options.updater } : {}) }, ...(options.clock ? { clock: {} } : {}), storage: options.storage ?? { "group-by": "none" } });
-  return { app, started, cancelled, ruled, kept, pathSet, scans: () => scans, looks, autoSet, address, displayed };
+  return { app, started, cancelled, ruled, kept, pathSet, scans: () => scans, looks, autoSet, address, displayed, list, listLooks, written, settings };
 }
 
 type App = Awaited<ReturnType<typeof launch>["app"]>;
@@ -2483,4 +2520,217 @@ test("every page's first card starts at the same place under the title", async (
   }
   await app.press("id:view-settings");
   expect(top("id:display")).toBe(56);
+});
+
+/** A list that names ripgrep, fd, bacon, wget, serve and cargo-nextest, and an id the catalog lacks, on the machine of these tests. */
+const listed: Compared = {
+  rows: [
+    { id: "ripgrep", name: "ripgrep", source: null, page: null, added: null, state: "installed" },
+    { id: "fd", name: "fd", source: null, page: null, added: null, state: "missing", after: [] },
+    { id: "bacon", name: "bacon", source: null, page: null, added: null, state: "by-hand", why: { reason: "requires", tools: ["rustup"] } },
+    { id: "homebrew:wget", name: "wget", source: "homebrew", page: null, added: null, state: "installed" },
+    { id: "npm:serve", name: "serve", source: "npm", page: "https://www.npmjs.com/package/serve", added: NOW, state: "missing", after: [] },
+    { id: "cargo:cargo-nextest", name: "cargo-nextest", source: "cargo", page: "https://crates.io/crates/cargo-nextest", added: null, state: "missing", after: ["rustup"] },
+    { id: "uv:ruff", name: "ruff", source: "uv", page: "https://pypi.org/project/ruff/", added: null, state: "unknown" },
+  ],
+  faults: [{ entry: "ripgrpe", why: "unknown-tool" }],
+  extra: ["pnpm", "uv", "cargo:cargo-deny"],
+  needed: [
+    { id: "homebrew", name: "Homebrew", installed: false, installs: false, by: ["fd", "ripgrep", "tree", "wget", "wireguard-tools"] },
+    { id: "node", name: "Node.js", installed: true, installs: false, by: ["serve"] },
+  ],
+};
+
+/** The List view, once the update check ran. */
+async function openList(options: Parameters<typeof launch>[0] = {}) {
+  const launched = launch({ list: { compared: listed }, ...options });
+  const app = await launched.app;
+  await app.waitUntil(() => app.shows("Updates 3") && app.shows("id:view-list"));
+  await app.press("id:view-list");
+  return { ...launched, app };
+}
+
+test("without a list there is no view of one, and nothing is marked", async () => {
+  const { app: opening, listLooks } = launch();
+  const app = await opening;
+  await app.waitUntil(() => app.shows("Updates 3"));
+  expect(app.shows("id:view-list")).toBe(false);
+  expect(marked(app, "tools")).toEqual([]);
+  expect(app.shows("id:list-mark")).toBe(false);
+  expect(listLooks).toEqual([]);
+});
+
+test("the List view has what is missing, what is not on the list, what is on it, and the rest", async () => {
+  const { app, listLooks } = await openList();
+  // The app asks the link once at its start.
+  expect(listLooks).toEqual(["start"]);
+  expect(app.accessibility("id:view-list")!.name).toBe("List, 4 missing");
+  expect(["missing", "extra", "listed", "others"].map((part) => app.accessibility(`id:list-${part}`)!.name)).toEqual([
+    "Missing 4",
+    "Not on the list 3",
+    "On the list 3",
+    "Other 3",
+  ]);
+  const date = when(NOW).slice(0, 10);
+  expect(rows(app, "list")).toEqual(["Homebrew Needed by fd, ripgrep, tree and 2 more", "fd Homebrew", `serve npm Added to the list on ${date}`, "cargo-nextest cargo After rustup"]);
+
+  // A package the catalog does not have: its page at the registry, and its install.
+  await app.press("text:serve");
+  await app.waitUntil(() => app.shows("id:install"));
+  expect(app.accessibility("id:homepage")!.name).toBe("Package page");
+  expect(app.texts()).toContain("Your list names this package.");
+  expect(app.shows("id:catalog-file")).toBe(false);
+
+  // The newest install comes first, and a tool of the catalog has no date.
+  await app.press("id:list-extra");
+  expect(rows(app, "list").map((row) => row.split(" ")[0])).toEqual(["cargo-deny", "pnpm", "uv"]);
+  expect(app.accessibility("id:list-mark")!.name).toBe("Not on the list");
+  expect(await offers(app, 0, "uninstall-0", true)).toBe(true);
+
+  await app.press("id:list-listed");
+  expect(rows(app, "list")).toEqual(["ripgrep 15.1.0 → 16.0.0 Homebrew", "wget 1.25.0 → 1.26.0 Homebrew", "Node.js 26.15.0 vp, Needed by serve"]);
+  await app.press("text:Node.js");
+  expect(app.accessibility("id:list-mark")!.name).toBe("Needed by serve");
+
+  // The rest says why, and offers no install.
+  await app.press("id:list-others");
+  expect(rows(app, "list")).toEqual(["bacon Needs you", "ruff Not known", "ripgrpe Not in the catalog"]);
+  expect(app.texts()).toContain("Install first: rustup");
+  await app.press("text:ruff");
+  expect(app.texts()).toContain("uv did not say what it installed, so Toolup cannot tell whether this package is here. Scan again.");
+  expect(app.shows("id:install")).toBe(false);
+  await app.press("text:ripgrpe");
+  expect(app.texts()).toContain("The catalog has no tool with this id. A package goes under [packages], by its package manager.");
+});
+
+test("installs what is missing in one question, without what the user leaves out", async () => {
+  const { app, started } = await openList();
+  expect(app.accessibility("id:install-missing")!.name).toBe("Install 2 missing");
+  await app.press("id:install-missing");
+  await app.waitUntil(() => app.shows("id:confirm"));
+  const texts = app.texts();
+  expect(texts).toContain("Install 2 missing?");
+  expect(texts).toContain("Once these are installed, the list offers 1 more.");
+  expect(texts).toContain("$ brew install fd");
+  expect(texts).toContain("$ npm install -g serve");
+  expect(texts).toContain(`Added to the list on ${when(NOW).slice(0, 10)}`);
+
+  // With both left out there is nothing to run.
+  await app.press("id:confirm-pick-fd");
+  await app.press("id:confirm-pick-npm:serve");
+  expect(app.accessibility("id:confirm-run")!.disabled).toBe(true);
+  await app.press("id:confirm-pick-npm:serve");
+  await app.press("id:confirm-run");
+  await app.waitUntil(() => started.length > 0);
+  await app.wait(100);
+  expect(started).toEqual([{ action: "install", tool: "npm:serve" }]);
+
+  // The next question starts with all of them again.
+  await app.press("id:view-list");
+  await app.waitUntil(() => app.shows("id:install-missing") && !app.accessibility("id:install-missing")!.disabled);
+  await app.press("id:install-missing");
+  await app.waitUntil(() => app.shows("id:confirm"));
+  expect(app.accessibility("id:confirm-pick-fd")!.checked).toBe("true");
+});
+
+/** The names of the rows of a table that carry the sign "Not on the list". */
+function marked(app: App, table: string): string[] {
+  type Node = NonNullable<ReturnType<App["accessibility"]>>;
+  const signed = (node: Node): boolean => node.label === "Not on the list" || (node.children ?? []).some(signed);
+  const found = app.accessibility(`id:${table}`)!.children!.slice(0, -1).filter(signed);
+  return found.map((row) => (row.name ?? "").split(" ")[0]);
+}
+
+test("marks what is not on the list in the other views and on its page", async () => {
+  const { app } = await openList();
+  await app.press("Installed 4");
+  expect(marked(app, "tools")).toEqual(["pnpm", "uv"]);
+  await app.press("text:pnpm");
+  expect(app.accessibility("id:list-mark")!.name).toBe("Not on the list");
+  await app.press("text:ripgrep");
+  expect(app.shows("id:list-mark")).toBe(false);
+  await app.press("Outside the catalog 2");
+  expect(marked(app, "others")).toEqual(["cargo-deny"]);
+});
+
+test("a list that does not read marks nothing, and the page says why", async () => {
+  const broken = { in_force: false, fetched: null, problem: { kind: "web-page" as const } };
+  const { app } = await openList({ list: { status: broken, compared: null } });
+  expect(app.accessibility("id:list-problem")!.name).toBe(
+    `${LIST} gives no list. It is a web page. Use the address of the file itself: on GitHub, the one behind "Raw". Until it does, nothing is marked as missing or not on the list.`,
+  );
+  expect(app.shows("id:list-missing")).toBe(false);
+  expect(app.shows("id:install-missing")).toBe(false);
+  await app.press("Installed 4");
+  expect(marked(app, "tools")).toEqual([]);
+});
+
+test("a link that fails leaves the kept copy in force", async () => {
+  const { app } = await openList({ list: { status: { fetched: NOW, problem: { kind: "no-answer", detail: "404 Not Found" } }, compared: listed } });
+  expect(app.accessibility("id:list-problem")!.name).toBe(`${LIST} gives no list. The answer: 404 Not Found. Toolup works with its copy of ${when(NOW)}.`);
+  expect(app.accessibility("id:list-missing")!.name).toBe("Missing 4");
+});
+
+test("the settings keep where the list is, and refuse an address that is of no use", async () => {
+  const { app: opening, settings, listLooks, list } = launch();
+  const app = await opening;
+  list.compared = listed;
+  await app.press("Settings");
+  expect(app.shows("id:list-check")).toBe(false);
+  await app.type("id:list-source", "http://example.com/tools.toml");
+  await app.press("id:list-save");
+  expect(app.texts()).toContain("A link has to start with https:// and have no spaces.");
+  expect(settings.list.source).toBe("");
+
+  await app.clear("id:list-source");
+  await app.type("id:list-source", LIST);
+  await app.press("id:list-save");
+  await app.waitUntil(() => app.shows("id:list-check"));
+  expect(settings.list).toEqual({ source: LIST, auto: true });
+  // Another address is asked at once.
+  await app.waitUntil(() => listLooks.length === 1);
+  expect(listLooks).toEqual(["manual"]);
+  expect(app.texts()).toContain(`${LIST}: 4 entries`);
+  await app.waitUntil(() => app.shows(`Last check ${when(NOW)}.`));
+  expect(app.accessibility("id:view-list")!.name).toBe("List, 4 missing");
+
+  await app.press("id:list-auto");
+  await app.waitUntil(() => !settings.list.auto);
+  await app.press("id:list-check");
+  await app.waitUntil(() => listLooks.length === 2);
+
+  // An empty address: no list.
+  await app.clear("id:list-source");
+  await app.press("id:list-save");
+  await app.waitUntil(() => !app.shows("id:view-list"));
+  expect(settings.list.source).toBe("");
+});
+
+test("makes a list from this machine, and leaves a file that is there", async () => {
+  const { app: opening, written } = launch();
+  const app = await opening;
+  await app.waitUntil(() => app.shows("Updates 3"));
+  await app.press("Settings");
+  const made = 'format = 1\ntools = ["node", "pnpm", "ripgrep", "uv"]\n';
+  await app.press("id:list-copy");
+  await app.waitUntil(() => app.shows("id:list-made"));
+  expect(app.clipboard()).toBe(made);
+  expect(app.accessibility("id:list-made")!.name).toBe("The list is on the clipboard.");
+  await app.type("id:list-file", "~/tools.toml");
+  await app.press("id:list-write");
+  await app.waitUntil(() => app.shows("Saved: ~/tools.toml"));
+  expect(written).toEqual([{ path: "~/tools.toml", text: made }]);
+  await app.press("id:list-write");
+  await app.waitUntil(() => app.shows("There is a file at this path, and Toolup leaves it as it is. Pick another name."));
+});
+
+test("the list in Chinese", async () => {
+  const { app: opening } = launch({ locale: "zh-CN", list: { compared: listed } });
+  const app = await opening;
+  await app.waitUntil(() => app.shows("id:view-list"));
+  await app.press("id:view-list");
+  await app.waitUntil(() => app.accessibility("id:list-missing")?.name === "缺少 4");
+  expect(app.accessibility("id:view-list")!.name).toBe("清单，缺少 4");
+  expect(app.accessibility("id:list-extra")!.name).toBe("清单外 3");
+  expect(app.accessibility("id:install-missing")!.name).toBe("安装缺少的 2 个");
 });

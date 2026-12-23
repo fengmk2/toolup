@@ -28,6 +28,8 @@ install scripts yourself. It is built with [NSH](https://github.com/longbridge/n
   uninstalls the old one.
 - Lists what else Homebrew, npm, cargo and uv installed, the newest first, and updates or uninstalls it. It also shows
   the dependencies that came along and the commands on PATH that no package manager has a record of.
+- Compares the machine with a list of your own, a file on disk or at a link: it installs what is missing in one go, and
+  marks what is not on the list, such as a tool a coding agent installed. [docs/list.md](docs/list.md) has the format.
 - Finds tools installed more than once, and commands on PATH that run an older version than another installation.
 - Keeps a history of tasks, and lets you pin an installation or skip one version. A failed task copies a report
   to paste to a coding agent: the commands, the end of their output, the machine and the settings.
@@ -346,7 +348,7 @@ app, unsigned, and the Homebrew tap.
 | [app](app)                               | The NSH app (TSX), and `ext/toolup-native`, the Rust module that hands the core to it            |
 | [catalog](catalog)                       | The tools and their install methods, one TOML file per tool                                      |
 | [crates/toolup-core](crates/toolup-core) | The core: catalog, scan, update check, tasks, official binaries, history, update rules, settings |
-| [docs](docs)                             | [What works and what has been checked](docs/status.md)                                           |
+| [docs](docs)                             | [What works and what has been checked](docs/status.md), [your own list](docs/list.md)            |
 | [rfcs](rfcs)                             | Design proposals                                                                                 |
 | [Formula](Formula), [Casks](Casks)       | The Homebrew tap: After publishing writes both files for each release                           |
 | [prototypes](prototypes)                 | Direct install of official binaries, terminal app packaging, reading WinGet                      |

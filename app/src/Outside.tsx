@@ -7,6 +7,7 @@ import { DataTable, Tab, Tabs } from "nsh/base";
 import type { DataTableCell } from "nsh/base";
 import { t } from "nsh/i18n";
 import { packageAsTool, updatable } from "./core";
+import { NotOnList } from "./List";
 import type { OtherPackage, Report, Stray, ToolReport } from "./core";
 import { day, matches, mono, short, sourceName, when } from "./text";
 import { Badge } from "./ui/badge";
@@ -103,12 +104,13 @@ function strayName(stray: Stray): string {
   return stray.commands == null ? stray.name : t("outside.commands_in", { count: stray.commands });
 }
 
-type TableProps = { outside: Outside; home: string; chosen: string | null; onSelect: (id: string | null) => void };
+/** `extra`: whether the package is not on the user's list. */
+type TableProps = { outside: Outside; home: string; extra: (id: string) => boolean; chosen: string | null; onSelect: (id: string | null) => void };
 
 /** The table of the list the page shows. Each list has a table of its own: a table keeps the columns it started with. */
 export function OutsideTable(props: TableProps) {
   const table = (list: OutsideList) => (
-    <ListTable list={list} outside={props.outside} home={props.home} chosen={props.chosen} onSelect={props.onSelect} />
+    <ListTable list={list} outside={props.outside} home={props.home} extra={props.extra} chosen={props.chosen} onSelect={props.onSelect} />
   );
   return (
     <>{props.outside.list() === "packages" ? table("packages") : props.outside.list() === "dependencies" ? table("dependencies") : table("strays")}</>
@@ -154,6 +156,15 @@ function ListTable(props: TableProps & { list: OutsideList }) {
   const cell = (value: DataTableCell) => {
     if (value.key === "go") return <Chevron />;
     const instance = value.key === "version" ? props.outside.shownPackages()[value.row]?.instances[0] : undefined;
+    const named = value.key === "name" ? props.outside.shownPackages()[value.row] : undefined;
+    if (named && props.extra(named.id)) {
+      return (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Text class={cellText} style={{ numberOfLines: 1, flexShrink: 1 }}>{value.text}</Text>
+          <NotOnList />
+        </View>
+      );
+    }
     if (instance) {
       return (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>

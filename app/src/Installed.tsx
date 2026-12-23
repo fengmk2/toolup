@@ -1,5 +1,5 @@
 // The app's one page: what the scan found, what can be updated or installed, what is wrong with
-// the installations, the tasks, and the settings.
+// the installations, how they stand to the user's list, the tasks, and the settings.
 import { computed, platform, Scroll, signal, Storage, Text, View } from "nsh";
 import { windowState } from "nsh/desktop";
 import { DataTable, ResizablePanel, ResizablePanelGroup, Tab, Tabs, TitleBar } from "nsh/base";
@@ -22,6 +22,8 @@ import iconOutside from "./icons/outside.svg";
 import iconSettings from "./icons/settings.svg";
 import iconTasks from "./icons/tasks.svg";
 import iconUpdates from "./icons/updates.svg";
+import iconList from "./icons/list.svg";
+import { createList, ListFigures, listProblem, ListTable, NotOnList, OtherDetail } from "./List";
 import { MirrorQuestion } from "./MirrorQuestion";
 import { Settings } from "./Settings";
 import { TaskPanel } from "./TaskPanel";
@@ -87,7 +89,7 @@ const SEARCH_MOTION = 200;
 type Grouping = "none" | "status" | "source";
 
 type ToolView = "all" | "updates" | "other_source";
-type ViewName = ToolView | "diagnostics" | "available" | "outside" | "tasks" | "settings";
+type ViewName = ToolView | "diagnostics" | "available" | "outside" | "list" | "tasks" | "settings";
 
 const terminal = platform.idiom === "terminal";
 const icons = {
@@ -97,6 +99,7 @@ const icons = {
   diagnostics: iconDiagnostics,
   available: iconAvailable,
   outside: iconOutside,
+  list: iconList,
   tasks: iconTasks,
   settings: iconSettings,
 };
@@ -185,6 +188,7 @@ export function Installed() {
     if (mine !== latest) return;
     scanned.set(found);
     scanning.set(false);
+    void list.compare();
     checking.set(true);
     checkFailure.set(null);
     try {
@@ -196,6 +200,8 @@ export function Installed() {
       if (mine === latest) checking.set(false);
     }
   }
+  // The user's list of tools, beside the last scan.
+  const list = createList(scanned, query);
   void refresh();
   // A newer catalog changes what a scan looks for: the app scans again with it. A look that
   // fails changes nothing here, and the settings page says why it failed.
@@ -207,8 +213,12 @@ export function Installed() {
       () => {},
     );
   lookFor("start");
-  // The core asks the address when its last look is a day old.
-  setInterval(() => lookFor("daily"), HOUR);
+  void list.look("start");
+  // The core asks each address when its last look is a day old.
+  setInterval(() => {
+    lookFor("daily");
+    void list.look("daily");
+  }, HOUR);
   // A newer Toolup: the card at the foot of the sidebar shows it.
   const selfUpdate = createSelfUpdate();
   selfUpdate.checkDaily();
@@ -276,6 +286,7 @@ export function Installed() {
     if (view() === "available") return shownAvailable().map((entry) => entry.id);
     if (view() === "diagnostics") return shownFound().map((entry) => entry.tool.id);
     if (view() === "outside") return outside.ids();
+    if (view() === "list") return list.ids();
     return (groups()?.flatMap((group) => group.tools) ?? shown()).map((tool) => tool.id);
   };
   const chosen = computed(() => {
@@ -285,27 +296,36 @@ export function Installed() {
     return id !== null && ids.includes(id) ? id : (ids[0] ?? null);
   });
   // The package outside the catalog, or the command of unknown origin, that is selected.
-  const detailPackage = computed(() => (view() === "outside" ? outside.package(chosen()) : null));
+  const detailPackage = computed(() => {
+    if (view() === "list") return report()?.others.find((other) => other.id === chosen()) ?? null;
+    return view() === "outside" ? outside.package(chosen()) : null;
+  });
   const detailStray = computed(() => (view() === "outside" ? outside.stray(chosen()) : null));
   const detail = computed(
     () =>
       outside.tool(detailPackage()?.id ?? null) ??
+      (view() === "list" ? list.tool(chosen()) : null) ??
       [...shown(), ...shownFound().map((entry) => entry.tool)].find((tool) => tool.id === chosen()) ??
       null,
   );
   // The finding about the selected tool, in every view that shows the tool.
   const detailFinding = computed(() => found().find((entry) => entry.tool.id === detail()?.id)?.finding ?? null);
-  const detailEntry = computed(() => (view() === "available" ? shownAvailable().find((entry) => entry.id === chosen()) : undefined));
+  const detailEntry = computed(() => {
+    if (view() === "list") return list.entry(chosen());
+    return view() === "available" ? shownAvailable().find((entry) => entry.id === chosen()) : undefined;
+  });
+  // An entry of the list with nothing to install.
+  const detailOther = computed(() => (view() === "list" ? list.other(chosen()) : null));
 
   // The installation a row is about: in Updates the one to update, else the one PATH resolves to.
   const rowInstance = (tool: ToolReport): Instance => (view() === "updates" && tool.instances.find(updatable)) || leading(tool);
   // How many times the tool is installed, when more than once.
   const copies = (tool: ToolReport) => (tool.instances.length > 1 ? t("note.copies", { count: tool.instances.length }) : "");
-  const toolRows = (list: ToolReport[]) =>
-    list.map((tool) => {
+  const toolRows = (tools: ToolReport[]) =>
+    tools.map((tool) => {
       const instance = rowInstance(tool);
       return {
-        tool: [tool.name, copies(tool)].filter(Boolean).join(" "),
+        tool: [tool.name, copies(tool), list.isExtra(tool.id) ? t("list.mark") : ""].filter(Boolean).join(" "),
         version: versionText(instance),
         source: [sourceName(instance), note(tool, instance)].filter(Boolean).join(t("note.separator")),
       };
@@ -356,11 +376,11 @@ export function Installed() {
     </View>
   );
 
-  // Every update Toolup can run for `list`, in one question.
-  async function updateAll(list: ToolReport[]) {
+  // Every update Toolup can run for `tools`, in one question.
+  async function updateAll(tools: ToolReport[]) {
     const current = report();
     if (!current) return;
-    const requests = list.flatMap((tool) =>
+    const requests = tools.flatMap((tool) =>
       tool.instances.flatMap((instance, index) => (updatable(instance) ? [{ action: "update" as const, tool: tool.id, instance: index }] : [])),
     );
     const offers = (await Promise.all(requests.map((request) => offer(current, request)))).filter((offer): offer is Offer => offer !== null);
@@ -383,14 +403,13 @@ export function Installed() {
   }
 
   // `path`: the user's answer to the offer to put the bin directory on PATH, for the plans that made it.
-  function confirmed(path: boolean | null) {
-    const asked = ask();
+  function confirmed(agreed: Offer[], path: boolean | null) {
     const current = report();
     ask.set(null);
-    if (!asked || !current) return;
+    if (!current) return;
     view.set("tasks");
     const answered = (offer: Offer) => (offer.plan.path && path !== null ? { ...offer, request: { ...offer.request, path } } : offer);
-    void tasks.run(current, asked.offers.map(answered));
+    void tasks.run(current, agreed.map(answered));
   }
 
   // What a view is called with its count: a tab's text in a terminal, what a screen reader says
@@ -402,6 +421,7 @@ export function Installed() {
     diagnostics: () => t("view.diagnostics", { count: found().length }),
     available: () => t("view.available", { count: available().length }),
     outside: () => t("view.outside", { count: outside.count("packages") }),
+    list: () => t("view.list", { count: list.count("missing") }),
     tasks: () => (tasks.active().length > 0 ? t("view.tasks", { count: tasks.active().length }) : t("view.tasks_idle")),
     settings: () => t("view.settings"),
   };
@@ -413,6 +433,8 @@ export function Installed() {
     available: () => available().length,
     // What the user asked for. The dependencies and the commands of unknown origin have their counts on the page.
     outside: () => outside.count("packages"),
+    // What is missing, which one press installs.
+    list: () => list.count("missing"),
     tasks: () => (tasks.active().length > 0 ? tasks.active().length : null),
     settings: () => null,
   };
@@ -439,9 +461,9 @@ export function Installed() {
   );
   // The cells of the tools' table. The name leads, with the tool's mark in a window, the version is
   // figures, and the rest is quiet: the one color is on the part of a version that an update changes.
-  const toolCell = (list: () => ToolReport[]) => (value: DataTableCell) => {
+  const toolCell = (rows: () => ToolReport[]) => (value: DataTableCell) => {
     if (value.key === "go") return <Chevron />;
-    const tool = list()[value.row];
+    const tool = rows()[value.row];
     if (!tool) return <Text class={cellText}>{value.text}</Text>;
     const instance = rowInstance(tool);
     if (value.key === "tool") {
@@ -459,6 +481,7 @@ export function Installed() {
               </View>
             )
           ) : null}
+          {list.isExtra(tool.id) ? <NotOnList /> : null}
         </View>
       );
     }
@@ -614,9 +637,20 @@ export function Installed() {
       {t("updates.all")}
     </Button>
   );
+  // The list's button: one question about every missing entry that can be installed now.
+  const installMissing = () => (
+    <Button
+      onPress={() => void list.installMissing().then((asked) => asked && ask.set(asked))}
+      disabled={tasks.active().length > 0 || scanning()}
+      testID="install-missing"
+    >
+      {t("list.install", { count: list.round().length })}
+    </Button>
+  );
+  const canInstallMissing = () => view() === "list" && list.part() === "missing" && list.round().length > 0;
   // A scan gives the selected tool a new value. The inspector is built once per selected tool,
   // so that the end of a scan changes its texts and keeps where the user scrolled it to.
-  const picked = computed(() => detail()?.id ?? detailEntry()?.id ?? detailStray()?.path ?? null);
+  const picked = computed(() => detail()?.id ?? detailEntry()?.id ?? detailStray()?.path ?? detailOther()?.id ?? null);
   const inspector = () => (
     <View style={{ flex: 1 }}>
       {loading() ? (
@@ -625,12 +659,17 @@ export function Installed() {
         <Scroll style={{ flex: 1 }}>
           <StrayDetail stray={detailStray()!} home={home()} />
         </Scroll>
+      ) : detailOther() ? (
+        <Scroll style={{ flex: 1 }}>
+          <OtherDetail one={detailOther()!} />
+        </Scroll>
       ) : picked() !== null ? (
         <Scroll style={{ flex: 1 }}>
           <Detail
             entry={detailEntry() ?? scanned()?.catalog.get(detail()?.id ?? "")}
             tool={detail()}
             outside={detailPackage()}
+            mark={list.mark(picked() ?? "")}
             finding={detailFinding()}
             scanned={scanned()!}
             busy={tasks.active().some((task) => task.plan.tool === chosen())}
@@ -712,6 +751,7 @@ export function Installed() {
               <SidebarSeparator />
               {item("available")}
               {item("outside")}
+              {list.isSet() ? item("list") : null}
               <View style={{ flex: 1 }} />
               {selfUpdate.found() ? <UpdateCard update={selfUpdate} /> : null}
               {item("tasks")}
@@ -742,6 +782,7 @@ export function Installed() {
                 {lists() && (view() === "all" || view() === "other_source") ? grouper() : null}
                 {lists() ? rescan() : null}
                 {allUpdates().length > 0 ? <View style={{ marginLeft: 4 }}>{all()}</View> : null}
+                {canInstallMissing() ? <View style={{ marginLeft: 4 }}>{installMissing()}</View> : null}
               </TitleBar>
               {/* The figures of the scan are Installed's (its cards): other pages say only that it runs,
                   or why it failed. */}
@@ -765,6 +806,7 @@ export function Installed() {
                 {tab("diagnostics")}
                 {tab("available")}
                 {tab("outside")}
+                {list.isSet() ? tab("list") : null}
                 {tab("tasks")}
                 {tab("settings")}
               </Tabs>
@@ -772,12 +814,29 @@ export function Installed() {
             </View>
           ) : null}
 
-          {loading() && (view() === "all" || view() === "outside") ? <FiguresSkeleton /> : stats() ? figuresRow() : null}
+          {loading() && (view() === "all" || view() === "outside" || view() === "list") ? <FiguresSkeleton /> : stats() ? figuresRow() : null}
           {view() === "outside" && scanned() && !loading() && !failure() ? (
             <View style={terminal ? { flexDirection: "row", alignItems: "center", gap: 16 } : undefined}>
               <OutsideFigures outside={outside} />
               {terminal && allUpdates().length > 0 ? all() : null}
             </View>
+          ) : null}
+          {view() === "list" && scanned() && !loading() && !failure() ? (
+            <>
+              {list.status()?.in_force ? (
+                <View style={terminal ? { flexDirection: "row", alignItems: "center", gap: 16 } : undefined}>
+                  <ListFigures list={list} />
+                  {terminal && canInstallMissing() ? installMissing() : null}
+                </View>
+              ) : null}
+              {[list.status() ? listProblem(list.status()!, home()) : null, list.failure()].map((problem) =>
+                problem ? (
+                  <Text class={terminal ? "text-destructive" : "text-sm font-light text-destructive"} style={{ userSelect: "text", paddingLeft: notePadding }} testID="list-problem">
+                    {problem}
+                  </Text>
+                ) : null,
+              )}
+            </>
           ) : null}
           {/* Only when there is something to say: an empty line would push the table down. */}
           {view() === "updates" && (terminal || checking() || (report()?.problems ?? []).length > 0 || checkFailure()) && (
@@ -814,7 +873,7 @@ export function Installed() {
           {view() === "tasks" ? (
             <TaskPanel tasks={tasks} home={home()} report={report()} onAsk={(asked) => ask.set(asked)} />
           ) : view() === "settings" ? (
-            <Settings home={home()} update={selfUpdate} onChanged={() => void refresh()} />
+            <Settings home={home()} update={selfUpdate} list={list} report={report} onChanged={() => void refresh()} />
           ) : loading() ? (
             <View class="flex-1">
               <TableSkeleton rows={8} label={t("installed.scanning")} />
@@ -822,7 +881,20 @@ export function Installed() {
           ) : (
             <View class="flex-1">
               {view() === "outside" ? (
-                <OutsideTable outside={outside} home={home()} chosen={chosen()} onSelect={(id) => selected.set(id)} />
+                <OutsideTable outside={outside} home={home()} extra={list.isExtra} chosen={chosen()} onSelect={(id) => selected.set(id)} />
+              ) : view() === "list" ? (
+                list.status()?.in_force ? (
+                  <ListTable
+                    list={list}
+                    method={(id) => {
+                      const entry = scanned()?.catalog.get(id);
+                      return entry ? method(entry) : "";
+                    }}
+                    installedAt={(id) => report()?.others.find((other) => other.id === id)?.installed_at ?? null}
+                    chosen={chosen()}
+                    onSelect={(id) => selected.set(id)}
+                  />
+                ) : null
               ) : view() === "diagnostics" ? (
                 <TableCard>
                   <DataTable

@@ -1,6 +1,6 @@
 // What the core hands over as JSON (`crates/toolup-core`: `catalog.rs`, `delivery.rs`, `scan.rs`,
-// `outside.rs`, `tasks.rs`, `diagnose.rs`, `history.rs`, `rules.rs`, `settings.rs`, `shell.rs`), and the calls
-// into it.
+// `outside.rs`, `tasks.rs`, `diagnose.rs`, `history.rs`, `rules.rs`, `manifest.rs`, `settings.rs`,
+// `shell.rs`), and the calls into it.
 import { setColorScheme } from "nsh";
 import { setLocale } from "nsh/i18n";
 import { Toolup } from "toolup-native";
@@ -205,10 +205,11 @@ export type Plan = {
 /**
  * Why Toolup does not offer an action. `kept-by-vite-plus`: Vite+ keeps the installation, and Toolup
  * does not uninstall it. `not-offered`: the request's `recipe` is not among the methods offered now.
+ * `not-on-list`: the catalog does not have the package, and the user's list does not name it.
  */
 export type Refusal =
   | {
-      reason: "unknown-tool" | "no-recipe" | "needs-newer-app" | "already-installed" | "no-instance" | "read-only" | "held" | "same-place" | "by-rule" | "kept-by-vite-plus" | "not-offered";
+      reason: "unknown-tool" | "no-recipe" | "needs-newer-app" | "already-installed" | "no-instance" | "read-only" | "held" | "same-place" | "by-rule" | "kept-by-vite-plus" | "not-offered" | "not-on-list";
     }
   | { reason: "requires"; tools: string[] }
   | { reason: "withdrawn"; why: Text2 }
@@ -323,7 +324,11 @@ export type Language = "system" | "en" | "zh";
 /** The appearance the app shows. `system`: the system's, following a change there. */
 export type Appearance = "system" | "light" | "dark";
 
-/** `proxy`: `http://host:port`, or empty for none of Toolup's own. `catalog.auto`: the app looks for a newer catalog at start and once a day. */
+/**
+ * `proxy`: `http://host:port`, or empty for none of Toolup's own. `catalog.auto`: the app looks for a newer catalog
+ * at start and once a day. `list.source`: a link or a path, empty for no list; `list.auto`: the app asks a link at
+ * start and once a day.
+ */
 export type Settings = {
   path_declined: boolean;
   /** Toolup put the bin directory in the PATH of the user's account, on Windows. */
@@ -331,6 +336,7 @@ export type Settings = {
   proxy: string;
   mirrors: Mirrors;
   catalog: { auto: boolean; url: string };
+  list: { source: string; auto: boolean };
   language: Language;
   appearance: Appearance;
 };
@@ -418,6 +424,84 @@ export async function lookForCatalog(ask: "start" | "daily" | "manual"): Promise
   const looked = JSON.parse(await Toolup.refresh(ask));
   for (const fn of lookers) fn(looked.preferences);
   return looked;
+}
+
+/**
+ * Why a link or a file gives no list. `detail`: what the network, the system or the TOML parser said.
+ * `needs-newer-app`: the list has a higher `format` than this version reads.
+ */
+export type Unreadable = { kind: "no-answer" | "not-toml"; detail: string } | { kind: "too-large" | "too-many" | "web-page" | "no-format" | "needs-newer-app" };
+
+/**
+ * The user's list. `source`: the link or the path as the settings have it, empty for none; `shown`: the same without
+ * what may be secret in a link. `in_force`: there is a list to work with, which may be the copy kept from `fetched`
+ * while the last answer was a `problem`. `checked`: when the app asked the link last. Times are seconds since 1970.
+ */
+export type ListStatus = {
+  source: string;
+  shown: string;
+  link: boolean;
+  auto: boolean;
+  name: string | null;
+  in_force: boolean;
+  entries: number;
+  checked: number | null;
+  fetched: number | null;
+  problem: Unreadable | null;
+};
+
+/**
+ * An entry of the list on this machine. `id`: what a request and the report call it. `source` and `page` (at the
+ * registry): of a package, `null` for a tool of the catalog. `added`: when the entry came into the list after the user
+ * gave its link. `missing`: Toolup can install it, once the tools of `after` (ids) are there. `by-hand`: Toolup has no
+ * way to. `not-here`: not for this platform. `unknown`: its package manager did not say what it installed.
+ */
+export type ListRow = { id: string; name: string; source: Source | null; page: string | null; added: number | null } & (
+  | { state: "installed" | "not-here" | "unknown" }
+  | { state: "missing"; after: string[] }
+  | { state: "by-hand"; why: Refusal }
+);
+
+/** An entry this version of the app does not understand. */
+export type ListFault = { entry: string; why: "bad-name" | "unknown-source" | "unknown-tool" | "unknown-formula" | "unknown-key" | "not-a-name" };
+
+/** A tool the list does not name and something on it needs. `installs`: Toolup can install it now. `by`: names. */
+export type Needed = { id: string; name: string; installed: boolean; installs: boolean; by: string[] };
+
+/** `extra`: the ids of what the user installed and the list does not name. */
+export type Compared = { rows: ListRow[]; faults: ListFault[]; extra: string[]; needed: Needed[] };
+
+/** `compared`: `null` without a list, without one that reads, and before the first scan. */
+export type Listing = { status: ListStatus; compared: Compared | null };
+
+/** Why an address, or a path to write to, is of no use. `not-a-path`: not from the root or from `~`. */
+export type RefusedPath = { kind: "not-https" | "not-a-path" | "exists" } | { kind: "not-written"; detail: string };
+
+/** The user's list beside what `report` has. `null`: its status alone. */
+export async function listing(report: Report | null): Promise<Listing> {
+  return JSON.parse(await Toolup.listing(report ? json(report) : ""));
+}
+
+/** Asks the link of the list for it. What came of it is in the next `listing`. */
+export async function refreshList(ask: "start" | "daily" | "manual"): Promise<void> {
+  await Toolup.refreshList(ask);
+}
+
+/** Keeps where the list is, or says why the address is of no use. */
+export async function setList(source: string, auto: boolean): Promise<{ preferences: Preferences } | { refused: RefusedPath }> {
+  const text = await Toolup.setList(source, auto);
+  const refused: RefusedPath | undefined = JSON.parse(text).refused;
+  return refused ? { refused } : { preferences: preferencesOf(text) };
+}
+
+/** A list of what the user put on this machine, as the text of a file. */
+export async function exportList(report: Report): Promise<string> {
+  return await Toolup.exportList(json(report));
+}
+
+/** Writes `text` into a new file, and gives its path or why there is none. */
+export async function saveList(path: string, text: string): Promise<{ file: string } | { refused: RefusedPath }> {
+  return JSON.parse(await Toolup.saveList(path, text));
 }
 
 /** The locale tag the app shows for each language. */

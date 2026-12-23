@@ -941,7 +941,7 @@ impl NpmPackage {
 }
 
 /// The source the scan names for npm and Corepack's commands, which come with Node.js.
-const NODE: &str = "Node.js";
+pub(crate) const NODE: &str = "Node.js";
 
 /// The global npm package that owns `real_path`: `lib/node_modules/<package>` or a file under it
 /// (`node_modules/<package>` in npm's directory on Windows). npm and corepack come with Node.js,

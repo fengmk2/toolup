@@ -454,7 +454,7 @@ fn uv_version(environment: &Path, name: &str) -> Option<String> {
 }
 
 /// A Python package name as its files spell it: `pre-commit` and `Pre_Commit` are one package.
-fn normalized(name: &str) -> String {
+pub(crate) fn normalized(name: &str) -> String {
     name.to_ascii_lowercase().replace(['-', '.'], "_")
 }
 

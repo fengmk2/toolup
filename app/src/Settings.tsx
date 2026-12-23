@@ -1,10 +1,13 @@
 // The Settings view: the language and the appearance, the proxy, the mirrors of the package
-// registries, the catalog the app works with, and where the bin directory of official binaries
-// stands with PATH. A change is kept at once, in the file the view names at its end.
-import { cleanup, platform, Scroll, signal, Text, View } from "nsh";
+// registries, the catalog the app works with, the user's list of tools, and where the bin directory
+// of official binaries stands with PATH. A change is kept at once, in the file the view names at its
+// end.
+import { cleanup, Clipboard, platform, Scroll, signal, Text, View } from "nsh";
 import { t } from "nsh/i18n";
-import { configure, display, lookForCatalog, onLook, preferences, setPath } from "./core";
-import type { Appearance, CatalogStatus, Language, Mirror, Mirrors, Preferences } from "./core";
+import { configure, display, exportList, lookForCatalog, onLook, preferences, saveList, setPath } from "./core";
+import type { Appearance, CatalogStatus, Language, ListStatus, Mirror, Mirrors, Preferences, Report } from "./core";
+import { listProblem, refusedText } from "./List";
+import type { List } from "./List";
 import { appVersion, updateCommand, updatesItself } from "./selfUpdate";
 import type { SelfUpdate } from "./selfUpdate";
 import { Notes, UpdateSteps } from "./AppUpdate";
@@ -46,8 +49,8 @@ const APPEARANCES: Option<Appearance>[] = [
 export const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** `onChanged`: the update check asks other registries or goes another way from now on, or the app works with another catalog.
- * `update`: the app's own update. */
-export function Settings(props: { home: string; update: SelfUpdate; onChanged: () => void }) {
+ * `update`: the app's own update. `list`: the user's list of tools. `report`: the last scan, which a new list is made from. */
+export function Settings(props: { home: string; update: SelfUpdate; list: List; report: () => Report | undefined; onChanged: () => void }) {
   const { stage, found } = props.update;
   const prefs = signal<Preferences | null>(null);
   /** The command that updates an app that does not update itself; null for a copy from a release. */
@@ -58,12 +61,24 @@ export function Settings(props: { home: string; update: SelfUpdate; onChanged: (
   const looking = signal(false);
   const catalogFailure = signal<string | null>(null);
   const displayFailure = signal<string | null>(null);
+  // The address of the user's list as it is typed, and what is wrong with it.
+  const listSource = signal("");
+  const listFailure = signal<string | null>(null);
+  // Where a list made from this machine goes, and what became of the last one.
+  const listFile = signal("");
+  const exported = signal<{ text: string; failed: boolean } | null>(null);
 
   const took = (next: Preferences) => {
     prefs.set(next);
     proxy.set(next.settings.proxy);
   };
-  void preferences().then(took, (error) => failure.set(reason(error)));
+  void preferences().then(
+    (kept) => {
+      took(kept);
+      listSource.set(kept.settings.list.source);
+    },
+    (error) => failure.set(reason(error)),
+  );
   // Every look for a newer catalog ends with the preferences: the button's, and the app's own at
   // start and each day, which can end while the page is open. What the user is still typing into
   // the proxy box stays there.
@@ -115,6 +130,38 @@ export function Settings(props: { home: string; update: SelfUpdate; onChanged: (
       prefs.set(await display(change.language ?? now.language, change.appearance ?? now.appearance));
     } catch (error) {
       displayFailure.set(reason(error));
+    }
+  }
+  // What the user is still typing into the proxy box stays there.
+  async function keepList(source: string, auto: boolean) {
+    listFailure.set(null);
+    try {
+      const kept = await props.list.keep(source, auto);
+      if ("refused" in kept) {
+        listFailure.set(refusedText(kept.refused));
+        return;
+      }
+      prefs.set(kept.preferences);
+      listSource.set(kept.preferences.settings.list.source);
+    } catch (error) {
+      listFailure.set(reason(error));
+    }
+  }
+  // A list of what is on this machine, to the clipboard or into a new file.
+  async function makeList(to: "clipboard" | "file") {
+    const report = props.report();
+    if (!report) return;
+    try {
+      const text = await exportList(report);
+      if (to === "clipboard") {
+        const written = await Clipboard.writeText(text);
+        exported.set(written === "written" || written === "requested" ? { text: t("settings.list_copied"), failed: false } : { text: t("settings.list_not_copied"), failed: true });
+        return;
+      }
+      const saved = await saveList(listFile(), text);
+      exported.set("file" in saved ? { text: t("settings.list_saved", { file: short(saved.file, props.home) }), failed: false } : { text: refusedText(saved.refused), failed: true });
+    } catch (error) {
+      exported.set({ text: reason(error), failed: true });
     }
   }
   async function path(add: boolean) {
@@ -200,6 +247,17 @@ export function Settings(props: { home: string; update: SelfUpdate; onChanged: (
     if (checked.at === null) return t("settings.catalog_never");
     return checked.error === null ? t("settings.catalog_checked", { at: when(checked.at) }) : null;
   };
+  // The list in force: its name, or where it is, and how much it names.
+  const listName = (status: ListStatus) => {
+    const name = status.name ?? short(status.shown, props.home);
+    return status.in_force ? t("settings.list_is", { name, count: status.entries }) : name;
+  };
+  const listLook = (status: ListStatus) => {
+    if (props.list.looking()) return t("settings.catalog_checking");
+    if (!status.link) return t("settings.list_file");
+    return status.checked === null ? t("settings.catalog_never") : t("settings.list_checked", { at: when(status.checked) });
+  };
+  const listTrouble = (status: ListStatus) => (props.list.looking() ? null : (listProblem(status, props.home) ?? props.list.failure()));
   const pathStatus = (state: Preferences["path"]) => {
     const dir = short(state.dir, props.home);
     if (state.on_path) return t("settings.path_on", { dir });
@@ -379,6 +437,79 @@ export function Settings(props: { home: string; update: SelfUpdate; onChanged: (
         ],
         "catalog",
       )}
+      {part(
+        t("settings.list"),
+        [
+          card([
+            row(
+              t("settings.list_address"),
+              <>
+                <Text class={ROW_NOTE}>{t("settings.list_why")}</Text>
+                {problem(listFailure())}
+              </>,
+              <View class="flex-row items-center gap-2">
+                <Input
+                  value={listSource()}
+                  onChange={(event) => listSource.set(event.value)}
+                  placeholder={t("settings.list_placeholder")}
+                  class="h-8 rounded-full bg-card dark:bg-card border-[0.5px] border-border shadow-none text-[13px]"
+                  style={{ ...mono, width: 220 }}
+                  testID="list-source"
+                />
+                <Button variant="outline" size="sm" onPress={() => void keepList(listSource(), now.settings.list.auto)} disabled={listSource().trim() === now.settings.list.source} testID="list-save">
+                  {t("settings.save")}
+                </Button>
+              </View>,
+            ),
+            now.settings.list.source !== "" && props.list.status() ? (
+              row(
+                listName(props.list.status()!),
+                <>
+                  <Text class={ROW_NOTE}>{listLook(props.list.status()!)}</Text>
+                  {problem(listTrouble(props.list.status()!))}
+                </>,
+                <Button variant="outline" size="sm" onPress={() => void props.list.look("manual")} disabled={props.list.looking()} testID="list-check">
+                  {t("settings.catalog_check")}
+                </Button>,
+                "list-status",
+              )
+            ) : null,
+            now.settings.list.source !== "" && props.list.status()?.link ? (
+              row(t("settings.list_auto"), null, <Switch checked={now.settings.list.auto} onChange={(event) => void keepList(now.settings.list.source, event.checked)} accessibilityLabel={t("settings.list_auto")} testID="list-auto" />)
+            ) : null,
+          ]),
+          card([
+            row(
+              t("settings.list_make"),
+              <>
+                <Text class={ROW_NOTE}>{t("settings.list_make_why")}</Text>
+                {exported() ? <Text class={exported()!.failed ? `${ROW_NOTE} text-destructive` : `${ROW_NOTE} text-foreground`} style={{ userSelect: "text" }} testID="list-made">{exported()!.text}</Text> : null}
+              </>,
+              <Button variant="outline" size="sm" onPress={() => void makeList("clipboard")} disabled={!props.report()} testID="list-copy">
+                {t("settings.list_copy")}
+              </Button>,
+            ),
+            row(
+              t("settings.list_to_file"),
+              null,
+              <View class="flex-row items-center gap-2">
+                <Input
+                  value={listFile()}
+                  onChange={(event) => listFile.set(event.value)}
+                  placeholder="~/tools.toml"
+                  class="h-8 rounded-full bg-card dark:bg-card border-[0.5px] border-border shadow-none text-[13px]"
+                  style={{ ...mono, width: 220 }}
+                  testID="list-file"
+                />
+                <Button variant="outline" size="sm" onPress={() => void makeList("file")} disabled={!props.report() || listFile().trim() === ""} testID="list-write">
+                  {t("settings.save")}
+                </Button>
+              </View>,
+            ),
+          ]),
+        ],
+        "list-settings",
+      )}
       {part(t("settings.path"), [
         card([
           row(
@@ -525,6 +656,67 @@ export function Settings(props: { home: string; update: SelfUpdate; onChanged: (
             )}
             {catalogFailure() ? <Text class="text-destructive" style={{ userSelect: "text" }}>{catalogFailure()!}</Text> : null}
           </>, "catalog")}
+
+          {section(
+            t("settings.list"),
+            <>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
+              <Input
+                value={listSource()}
+                onChange={(event) => listSource.set(event.value)}
+                placeholder={t("settings.list_placeholder")}
+                style={{ ...mono, flex: 1, maxWidth: 480 }}
+                testID="list-source"
+              />
+              <Button
+                variant="outline"
+                onPress={() => void keepList(listSource(), prefs()!.settings.list.auto)}
+                disabled={listSource().trim() === prefs()!.settings.list.source}
+                testID="list-save"
+              >
+                {t("settings.save")}
+              </Button>
+            </View>
+            {listFailure() ? <Text class="text-destructive" style={{ userSelect: "text" }}>{listFailure()!}</Text> : null}
+            {muted(t("settings.list_why"))}
+            {prefs()!.settings.list.source !== "" && props.list.status() ? (
+              <View style={{ gap: 0 }} testID="list-status">
+                <Text class="text-foreground">{listName(props.list.status()!)}</Text>
+                {props.list.status()!.link ? (
+                  <Checkbox checked={prefs()!.settings.list.auto} onChange={(event) => void keepList(prefs()!.settings.list.source, event.checked)} testID="list-auto">
+                    {t("settings.list_auto")}
+                  </Checkbox>
+                ) : null}
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
+                  <Button variant="outline" onPress={() => void props.list.look("manual")} disabled={props.list.looking()} testID="list-check">
+                    {t("settings.catalog_check")}
+                  </Button>
+                  {muted(listLook(props.list.status()!))}
+                </View>
+                {listTrouble(props.list.status()!) ? (
+                  <Text class="text-destructive" style={{ userSelect: "text" }}>{listTrouble(props.list.status()!)!}</Text>
+                ) : null}
+              </View>
+            ) : null}
+            <Text class="text-foreground">{t("settings.list_make")}</Text>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
+              <Button variant="outline" onPress={() => void makeList("clipboard")} disabled={!props.report()} testID="list-copy">
+                {t("settings.list_copy")}
+              </Button>
+              <Input
+                value={listFile()}
+                onChange={(event) => listFile.set(event.value)}
+                placeholder="~/tools.toml"
+                style={{ ...mono, flex: 1, maxWidth: 320 }}
+                testID="list-file"
+              />
+              <Button variant="outline" onPress={() => void makeList("file")} disabled={!props.report() || listFile().trim() === ""} testID="list-write">
+                {t("settings.save")}
+              </Button>
+            </View>
+            {exported() ? <Text class={exported()!.failed ? "text-destructive" : "text-foreground"} style={{ userSelect: "text" }} testID="list-made">{exported()!.text}</Text> : null}
+            {muted(t("settings.list_make_why"))}
+          </>, "list-settings")}
 
           {section(
             t("settings.path"),

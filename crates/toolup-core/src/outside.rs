@@ -76,17 +76,21 @@ impl OtherPackage {
     /// The package as a tool of the catalog's shape, without an install method: an update and an
     /// uninstall go through the source an installation came from, and need none.
     pub fn as_tool(&self) -> Tool {
-        let nothing = Text {
-            en: String::new(),
-            zh: String::new(),
-        };
         Tool {
-            id: self.id.clone(),
-            name: self.name.clone(),
-            description: nothing,
+            bins: self.bins.clone(),
+            ..OtherPackage::bare(self.id.clone(), self.name.clone())
+        }
+    }
+
+    /// A tool of which only the id and the name are known.
+    pub(crate) fn bare(id: String, name: String) -> Tool {
+        Tool {
+            id,
+            name,
+            description: Text::default(),
             homepage: String::new(),
             category: Category::Build,
-            bins: self.bins.clone(),
+            bins: Vec::new(),
             version_args: Vec::new(),
             latest: None,
             recipes: Vec::new(),
@@ -224,16 +228,25 @@ pub(crate) fn packages(
 /// The page of `package` at its registry. A formula of a third-party tap, a crate from a Git
 /// repository and a linked npm package have none.
 fn page(package: &Package, layout: &Layout) -> Option<String> {
-    let name = &package.name;
-    match package.source {
+    let registry = match package.source {
         SourceKind::Homebrew => {
             let tap = sources::homebrew_tap(layout, package.location.as_deref()?)?;
-            let core = tap.eq_ignore_ascii_case("homebrew/core");
-            core.then(|| format!("https://formulae.brew.sh/formula/{name}"))
+            tap.eq_ignore_ascii_case("homebrew/core")
         }
-        SourceKind::Npm if !package.held => Some(format!("https://www.npmjs.com/package/{name}")),
-        SourceKind::Cargo if !package.held => Some(format!("https://crates.io/crates/{name}")),
-        SourceKind::Uv if !package.held => Some(format!("https://pypi.org/project/{name}/")),
+        _ => !package.held,
+    };
+    registry
+        .then(|| registry_page(package.source, &package.name))
+        .flatten()
+}
+
+/// The page of the package `name` at the registry of `source`.
+pub(crate) fn registry_page(source: SourceKind, name: &str) -> Option<String> {
+    match source {
+        SourceKind::Homebrew => Some(format!("https://formulae.brew.sh/formula/{name}")),
+        SourceKind::Npm => Some(format!("https://www.npmjs.com/package/{name}")),
+        SourceKind::Cargo => Some(format!("https://crates.io/crates/{name}")),
+        SourceKind::Uv => Some(format!("https://pypi.org/project/{name}/")),
         _ => None,
     }
 }

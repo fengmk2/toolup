@@ -281,10 +281,11 @@ fn a_package_changes_through_the_source_it_came_from() {
         run(Uninstall, "npm:typescript"),
         [format!("npm uninstall -g --prefix {prefix} typescript")]
     );
-    // cargo would build the crate with its default features again.
+    // cargo would build the crate with its default features again, and with the newest versions of
+    // what it needs, which cargo-nextest for one refuses.
     assert_eq!(
         run(Update, "cargo:sqlx-cli"),
-        ["cargo install --no-default-features --features postgres,rustls sqlx-cli"]
+        ["cargo install --locked --no-default-features --features postgres,rustls sqlx-cli"]
     );
     assert_eq!(
         run(Uninstall, "cargo:sqlx-cli"),
@@ -329,12 +330,15 @@ fn a_package_that_another_one_needs_stays() {
 fn a_package_has_no_install_method() {
     let fixture = fixture();
     let report = fixture.scan();
-    for action in [Action::Install, Action::Migrate] {
-        assert_eq!(
-            planned(&fixture, &report, action, "homebrew:wget"),
-            Err(Refusal::NoRecipe)
-        );
-    }
+    // The user has no list that names it (`tests/manifest.rs`).
+    assert_eq!(
+        planned(&fixture, &report, Action::Install, "homebrew:wget"),
+        Err(Refusal::NotOnList)
+    );
+    assert_eq!(
+        planned(&fixture, &report, Action::Migrate, "homebrew:wget"),
+        Err(Refusal::NoRecipe)
+    );
     assert_eq!(
         planned(&fixture, &report, Action::Uninstall, "homebrew:nothing"),
         Err(Refusal::UnknownTool)
