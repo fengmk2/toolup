@@ -3,7 +3,10 @@
 Toolup's releases, newest first. Versions follow [Semantic Versioning](https://semver.org): before 1.0, a minor
 version may change what the one before it did. The Release workflow takes a version's notes from its section here.
 
-## Unreleased
+## 0.9.0 - 2026-12-23
+
+A list of the tools you want, at a link or in a file: Toolup shows what is missing on this machine and what you did not
+ask for, and installs the missing ones.
 
 - A list of your own: name the tools you want in a file, on disk or at an `https://` link, and give Toolup the address
   in the settings. It takes ids of the catalog and packages from Homebrew, npm, crates.io and PyPI, and holds no
@@ -15,6 +18,24 @@ version may change what the one before it did. The Release workflow takes a vers
 - "Make a list from this machine" writes a first list from what you have, to the clipboard or a new file.
 - An update of a crate outside the catalog passes `--locked` to cargo, so the crate builds with the versions of its
   dependencies that its author released it with.
+
+Packages:
+
+- macOS: one universal desktop app for Apple silicon and Intel, and the terminal app for each of them.
+- Linux: the desktop app and the terminal app for x86_64 and aarch64. The desktop app needs GTK 4.14 or newer:
+  Ubuntu 24.04, Debian 13, Fedora 40 or later. The terminal app comes as a build for glibc 2.17 or newer and as
+  the musl build.
+- Windows: the desktop app for x86_64, as a zip and as an installer that needs no administrator rights, and the
+  terminal app for x86_64, `toolup-tui-<version>-windows-x86_64.zip`.
+- `install.sh` and `install.ps1`, the install scripts.
+
+Linux and Windows are still previews: the desktop app has not run an install, an update or a removal on them. CI
+runs every catalog recipe there through the same planner and tasks.
+
+`SHA256SUMS` holds each file's SHA-256. `gh attestation verify <file> --repo fengmk2/toolup` checks that a file was
+built by this repository's Release workflow. `latest.json` and `latest.json.sig` are the signed manifest the desktop
+app updates from. The desktop app 0.3.0 and later offers this version on its own: 0.5.2 and later at the foot of the
+sidebar, 0.5.1 and earlier in an alert.
 
 ## 0.8.0 - 2026-12-23
 

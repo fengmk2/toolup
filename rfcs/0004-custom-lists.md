@@ -1,6 +1,6 @@
 # RFC 0004: A list of your own tools, from a link or a file
 
-- Status: accepted (2026-12-23)
+- Status: accepted (2026-12-23), implemented for 0.9.0
 - Date: 2026-12-23
 - Related: [product-design.md](../product-design.md) section 4 (user C), section 5 (needs N8 and N10), section 10 (v1 leaves lists out, v1.2 has them); [catalog/README.md](../catalog/README.md); [RFC 0001](0001-catalog-publish-to-npm.md) for how the app fetches the catalog
 

@@ -153,13 +153,15 @@ app quits. The settings show the same steps with the notes in full.
 
 ## What has been checked
 
-The list (2026-12-23, not released) ran with the real package managers on an Apple silicon Mac, in a temporary home with
-a Homebrew, an npm prefix and a uv of its own. Without a list the core refused to install `semver` from npm. With one it
-installed `tree`, `semver`, `diffr` and `pycowsay`, one from each source, found them all installed, wrote them into an
-export and uninstalled them. A window on that Mac showed the view, the question and the settings against its real tools,
-in English on dark and in Chinese on light, and nobody pressed "Run" there. Links were read from GitHub over HTTPS: a file
-that is no list, a page that does not exist, and the page of a repository. No list has come from a link in the app
-itself. Nobody has tried the list on Linux or Windows, outside of tests with fake package managers.
+The list (2026-12-23) ran with the real package managers on an Apple silicon Mac, in a temporary home with a Homebrew,
+an npm prefix and a uv of its own. Without a list the core refused to install `semver` from npm. With one it installed
+`tree`, `semver`, `diffr` and `pycowsay`, one from each source, found them all installed, wrote them into an export and
+uninstalled them. A test then drove a window with the real core there: it typed an `https://` link into the settings,
+which gave a list of six entries, pressed "Install missing", unticked ripgrep and pressed "Run". The four packages
+installed in 4 s and moved to "On the list", ripgrep stayed under "Missing", and `semver` went back there after its
+uninstall from the same page. The link was one at httpbin.org that answers with the text in its address. From GitHub,
+Toolup read a file that is no list, a page that does not exist, and the page of a repository, and no valid list.
+Nobody has tried the list on Linux or Windows, outside of tests with fake package managers.
 
 The tests install official binaries from release files they make themselves, with a network that answers from a
 table. The core has also installed from GitHub once, through a small driver program in a Debian 12 container on
@@ -399,6 +401,9 @@ accepted. `gh release edit` published the draft after these checks, with no clic
 installed 0.8.0 through Homebrew on four runners and through Scoop on Windows, and committed the tap and
 `bucket/` to `main` ([run 51268900214](https://github.com/fengmk2/toolup/actions/runs/51268900214)). The Update
 rehearsal from 0.7.0 to 0.8.0 has not run, so no running 0.7.0 has updated itself on any system.
+
+0.9.0 brings the list of your own (2026-12-23, not released). Before the version changed, its code passed CI, both
+Package workflows and all 84 recipes (commit ab66dfe, run 51316758149). The catalog is the one of 0.8.0.
 
 Toolup 0.5.0 came out on 2026-12-13. It installs Node.js, pnpm, npm, Yarn and Bun through Vite+, switches the
 language and the appearance in the settings, and adds the terminal app for Windows x86_64,
