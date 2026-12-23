@@ -6,8 +6,9 @@ name: Release
 # `gh workflow run release.yml -f version=0.1.0`, builds the draft again after a failed run.
 # It checks the version, packages the windowed app with the Package workflow and the terminal
 # app with Package the terminal app, installs the terminal app from those files with the install
-# scripts on each system, and puts the files, their SHA-256 sums, the update manifest, the
-# install scripts and the CHANGELOG section on a draft release.
+# scripts on each system, installs and uninstalls tools in both apps with Tasks in the app, and
+# puts the files, their SHA-256 sums, the update manifest, the install scripts and the CHANGELOG
+# section on a draft release.
 # Nobody else sees the draft. A maintainer reads it and publishes it by hand, and that creates
 # the tag.
 #
@@ -341,9 +342,19 @@ jobs:
           if ($toolup -ne "$env:LOCALAPPDATA\toolup\self\toolup.exe") { throw "PATH finds $toolup" }
           .github/scripts/tui-first-screen.ps1 $toolup
 
+  # Installs, updates and uninstalls tools for real in the gathered apps, in the window and in a
+  # terminal, on Linux and Windows. A failure here leaves no draft either.
+  tasks:
+    name: Tasks in the app
+    needs: [check, files]
+    uses: ./.github/workflows/app-tasks.yml
+    with:
+      version: ${{ needs.check.outputs.version }}
+      artifact: release
+
   draft:
     name: Draft the release
-    needs: [check, smoke]
+    needs: [check, smoke, tasks]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

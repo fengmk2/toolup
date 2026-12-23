@@ -1,0 +1,159 @@
+name: Tasks in the app
+
+# Installs, updates and uninstalls tools for real in the packaged app, in its window and in a
+# terminal, on Linux and Windows. .github/app-tasks/run.py presses what a user presses and checks
+# on disk what came of it. Recipes runs every recipe through the core alone; this runs one tool
+# of the catalog and two npm packages through the app.
+#
+# The Release workflow runs it on a release's files before it drafts the release. A person runs it
+# on a published release, the latest one or another:
+#
+#   gh workflow run app-tasks.yml -f version=0.9.0
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/app-tasks.yml"
+      - ".github/app-tasks/**"
+  pull_request:
+    paths:
+      - ".github/workflows/app-tasks.yml"
+      - ".github/app-tasks/**"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: A published version, such as 0.9.0. Empty takes the latest.
+        required: false
+        type: string
+  workflow_call:
+    inputs:
+      version:
+        description: The version of the files
+        required: true
+        type: string
+      artifact:
+        description: The artifact of this run that holds the release's files
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  tasks:
+    name: ${{ matrix.platform.name }}, ${{ matrix.kind }}
+    runs-on: ${{ matrix.platform.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [window, terminal]
+        platform:
+          - { name: Linux (x86_64), os: ubuntu-24.04, file: linux-x86_64.tar.gz }
+          - { name: Linux (aarch64), os: ubuntu-24.04-arm, file: linux-aarch64.tar.gz }
+          - { name: Windows (x86_64), os: windows-latest, file: windows-x86_64.zip }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Which files
+        id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          KIND: ${{ matrix.kind }}
+          FILE: ${{ matrix.platform.file }}
+        run: |
+          version=${VERSION:-$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq '.tagName | ltrimstr("v")')}
+          name=Toolup
+          if [ "$KIND" = terminal ]; then name=toolup-tui; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "name=$name-$version-$FILE" >> "$GITHUB_OUTPUT"
+
+      - name: The files of this run
+        if: inputs.artifact != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.artifact }}
+          path: ${{ runner.temp }}/download
+
+      - name: Download ${{ steps.files.outputs.version }}
+        if: inputs.artifact == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.files.outputs.version }}
+          NAME: ${{ steps.files.outputs.name }}
+        run: gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern "$NAME" --dir "$RUNNER_TEMP/download"
+
+      - name: Unpack ${{ steps.files.outputs.name }}
+        env:
+          NAME: ${{ steps.files.outputs.name }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/apps"
+          # The artifact keeps the files in a directory, dist.
+          file=$(find "$RUNNER_TEMP/download" -name "$NAME")
+          if [ "$RUNNER_OS" = Windows ]; then
+            python -m zipfile -e "$file" "$RUNNER_TEMP/apps"
+          else
+            tar -xzf "$file" -C "$RUNNER_TEMP/apps"
+          fi
+          ls -l "$RUNNER_TEMP/apps/Toolup"
+
+      - name: Install GTK, a virtual display and the accessibility bus
+        if: runner.os == 'Linux' && matrix.kind == 'window'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-1 xvfb dbus at-spi2-core python3-gi gir1.2-atspi-2.0 xdotool imagemagick
+          Xvfb :99 -screen 0 1280x800x24 &
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
+
+      - name: Install tmux
+        if: runner.os == 'Linux' && matrix.kind == 'terminal'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends tmux
+
+      - name: Install comtypes, for UI Automation
+        if: runner.os == 'Windows' && matrix.kind == 'window'
+        run: python -m pip install --quiet --disable-pip-version-check comtypes==1.5.1
+
+      # App Installer brings `winget`, and Windows registers it for each user, at times late.
+      - name: Register WinGet for the runner's user
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: Add-AppxPackage -RegisterByFamilyName -MainPackage Microsoft.DesktopAppInstaller_8wekyb3d8bbwe
+
+      # Toolup asks GitHub for a download's SHA-256 with this token. Without one, GitHub counts
+      # the requests of every runner behind an address together.
+      - name: Install, update and uninstall (Linux)
+        if: runner.os == 'Linux'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          KIND: ${{ matrix.kind }}
+        # The runner's own python3 has no gi: apt puts it in the system's. It has no session bus
+        # either, which the accessibility bus starts from.
+        run: |
+          exe=Toolup bus=(dbus-run-session --)
+          if [ "$KIND" = terminal ]; then exe=toolup bus=(); fi
+          "${bus[@]}" /usr/bin/python3 -u .github/app-tasks/run.py "$KIND" "$RUNNER_TEMP/apps/Toolup/$exe" "$RUNNER_TEMP/logs"
+
+      - name: Install, update and uninstall (Windows)
+        if: runner.os == 'Windows'
+        env:
+          KIND: ${{ matrix.kind }}
+        # Toolup.exe or toolup.exe: Windows takes either.
+        run: python -u .github/app-tasks/run.py "$KIND" "$RUNNER_TEMP/apps/Toolup/Toolup.exe" "$RUNNER_TEMP/logs"
+
+      - name: Keep the logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: app-tasks-${{ matrix.kind }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/logs
+          retention-days: 7
+          if-no-files-found: ignore

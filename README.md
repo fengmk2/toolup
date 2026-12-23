@@ -11,8 +11,9 @@ install scripts yourself. It is built with [NSH](https://github.com/longbridge/n
 > [!NOTE]
 > Toolup is in development. [0.9.0](https://github.com/fengmk2/toolup/releases/tag/v0.9.0), the latest release, has
 > the desktop app and the terminal app, unsigned, and the desktop app updates itself from signed releases. It runs on
-> macOS as a window and in a terminal. On Linux and Windows the app has not run an install task yet, and Linux and
-> Windows are previews. [docs/status.md](docs/status.md) lists what has been checked and where.
+> macOS as a window and in a terminal. On Linux the app has installed, updated and uninstalled tools in one test
+> container. On Windows it has not run an install task yet. Linux and Windows are previews.
+> [docs/status.md](docs/status.md) lists what has been checked and where.
 
 ## Features
 
@@ -305,6 +306,9 @@ icons alike when changing either.
   glibc 2.17) and Windows (x86_64). Each job starts the package and waits for the first tab: in a pseudo-terminal on
   macOS and Linux, then quits it with SIGTERM, and in a console of its own on Windows, whose screen the check reads
   before it presses Ctrl+C. Windows gets a zip in place of NSH's tar.gz.
+- [app-tasks.yml](.github/workflows/app-tasks.yml) installs, updates and uninstalls tools for real in the packaged
+  app, in its window and in a terminal, on Linux and Windows. A script presses what a user presses and checks on disk
+  what came of it. It runs on a release's files before their draft, and on a published version when a person starts it.
 - [release.yml](.github/workflows/release.yml) builds a release as a draft when a push to `main` changes the
   version: see Releasing below.
 - [release-published.yml](.github/workflows/release-published.yml) runs when a release is published: see

@@ -161,14 +161,15 @@ which gave a list of six entries, pressed "Install missing", unticked ripgrep an
 installed in 4 s and moved to "On the list", ripgrep stayed under "Missing", and `semver` went back there after its
 uninstall from the same page. The link was one at httpbin.org that answers with the text in its address. From GitHub,
 Toolup read a file that is no list, a page that does not exist, and the page of a repository, and no valid list.
-Nobody has tried the list on Linux or Windows, outside of tests with fake package managers.
+The list ran on Linux in a container on 2026-12-24 (see 0.9.0 below), and nobody has tried it on Windows, outside of
+tests with fake package managers.
 
 The tests install official binaries from release files they make themselves, with a network that answers from a
 table. The core has also installed from GitHub once, through a small driver program in a Debian 12 container on
 arm64 (2026-12-10): ripgrep 16.0.0, jq 1.8.2 and fd 10.5.2, with the PATH line in `.bashrc`, then one update and
-the three uninstalls. The app itself has not started such a task on Linux, and no install from GitHub has run on
-x64. The recipes of bat and the GitHub CLI match what GitHub publishes (tags, file names, sums), and neither was
-installed.
+the three uninstalls. The app itself installed bat from GitHub on arm64 on 2026-12-24 (see 0.9.0 below). It has not
+installed from GitHub on x64. The recipe of the GitHub CLI matches what GitHub publishes (tags, file names, sums), and
+the app has not installed it.
 
 The tests of the settings run `brew`, `npm`, `cargo` and `uv` as shell scripts, and the proxy is a listener on the
 test's machine. Two mirror arguments met the real tools, with nothing installed (2026-12-10): cargo resolved a
@@ -413,6 +414,12 @@ installed 0.9.0 through Homebrew on four runners and through Scoop on Windows, a
 `main` ([run 51324817928](https://github.com/fengmk2/toolup/actions/runs/51324817928)). The Update rehearsal from 0.8.0
 to 0.9.0 has not run.
 
+The released 0.9.0 ran its first tasks on Linux on 2026-12-24, in an Ubuntu 24.04 container on arm64. A script pressed
+what a user presses, in the window and in a terminal of 140 by 45 and of 120 by 42 (`.github/app-tasks`). Toolup installed
+bat from its release and json5, the npm package a list was missing, updated semver 7.6.0 to 7.8.6, and uninstalled all
+three. The script checked each step on disk. app-tasks.yml runs the same steps on GitHub's Linux and Windows runners.
+It has not run yet, so the Windows half is untested.
+
 Toolup 0.5.0 came out on 2026-12-13. It installs Node.js, pnpm, npm, Yarn and Bun through Vite+, switches the
 language and the appearance in the settings, and adds the terminal app for Windows x86_64,
 `toolup-tui-0.5.0-windows-x86_64.zip`. The Release workflow started each terminal package once, the Windows one in a
@@ -489,8 +496,9 @@ its link's target, and the rest does not show.
 The core has updated and uninstalled packages outside the catalog on one Apple silicon Mac (2026-12-23), each in a
 temporary Homebrew, Node.js, cargo or uv directory: tree 2.0.0 to 2.3.2 through Homebrew, semver 7.6.0 to 7.8.6 through
 npm, diffr 0.1.4 to 0.1.5 through cargo and pycowsay 0.0.0.1 to 0.0.0.2 through uv. The tree 2.0.0 was a renamed 2.3.2.
-A uv tool installed with an exact version gets no update, as designed. No runner has done this, nobody has pressed
-these buttons in the window for a real package, and Linux and Windows have no such run.
+A uv tool installed with an exact version gets no update, as designed. The app
+did this in its window and in a terminal on Linux on 2026-12-24, for two npm packages in a container. No runner has done
+it, and Windows has no such run.
 
 Git needs a run on a Windows account without administrator rights. Its WinGet manifest
 (`Git.Git`) offers an install for the current user, and the Git for Windows installer asks for no elevation
