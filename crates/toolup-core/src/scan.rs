@@ -18,7 +18,7 @@ use crate::{direct, process, scoop, version, vite_plus, winget};
 
 /// How many version checks run at once.
 const PROBES: usize = 8;
-/// How long a tool gets to print its version.
+/// How long a tool gets to print its version, each time the scan asks.
 const PROBE_LIMIT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -171,25 +171,39 @@ impl Report {
 
 /// Scans `machine` for the tools of `catalog`. An installation the user pinned has its rule.
 pub fn scan(catalog: &Catalog, machine: &Machine) -> Report {
-    scan_within(catalog, machine, sources::NPM_LIMIT)
+    let limits = Limits {
+        npm: sources::NPM_LIMIT,
+        version: PROBE_LIMIT,
+    };
+    scan_within(catalog, machine, limits)
 }
 
-/// `scan`, with the time npm has to answer.
-fn scan_within(catalog: &Catalog, machine: &Machine, npm_limit: Duration) -> Report {
+/// How long the programs a scan runs have to answer.
+#[derive(Clone, Copy)]
+struct Limits {
+    /// npm, to list its packages.
+    npm: Duration,
+    /// A tool, to print its version.
+    version: Duration,
+}
+
+/// `scan`, with other limits.
+fn scan_within(catalog: &Catalog, machine: &Machine, limits: Limits) -> Report {
     let started = Instant::now();
     let layout = Layout::of(machine);
     std::thread::scope(|scope| {
         // Asking npm starts Node.js, which takes longer than reading the other sources' records,
         // and WinGet may open its source's index first. Only the last steps need their answers,
         // so they run beside them. The update check says what WinGet could not answer.
-        let npm = scope.spawn(|| sources::npm(machine, &layout, npm_limit));
+        let npm = scope.spawn(|| sources::npm(machine, &layout, limits.npm));
         let winget = scope.spawn(|| {
             let installed = winget::installed(machine).unwrap_or_default();
             winget::packages(catalog, &installed)
         });
         let packages = sources::records(&layout, machine);
         let mut unanswered = Vec::new();
-        let (tools, packages, pending) = find(catalog, machine, &layout, packages, || {
+        let version = limits.version;
+        let (tools, packages, pending) = find(catalog, machine, &layout, packages, version, || {
             // An npm thread that panicked gave no answer either.
             let npm = npm.join().unwrap_or(sources::Npm {
                 packages: Vec::new(),
@@ -212,12 +226,14 @@ fn scan_within(catalog: &Catalog, machine: &Machine, npm_limit: Duration) -> Rep
 }
 
 /// Finds the catalog's tools. `late` yields the packages of sources that answer slowly: it is
-/// called once the executables on PATH have been placed.
+/// called once the executables on PATH have been placed. `limit` is the time a tool has to print
+/// its version: one that does not answer in it is asked once more, after `late`.
 fn find(
     catalog: &Catalog,
     machine: &Machine,
     layout: &Layout,
     mut packages: Vec<Package>,
+    limit: Duration,
     late: impl FnOnce() -> Vec<Package>,
 ) -> (Vec<ToolReport>, Vec<Package>, Vec<Pending>) {
     let mut found_tools: Vec<(&Tool, Vec<Instance>)> = Vec::new();
@@ -350,10 +366,11 @@ fn find(
             }
         }
     }
-    for (tool, instance, found) in probe_versions(&probes) {
-        found_tools[tool].1[instance].version = found;
-    }
+    let unanswered = probe_versions(&mut found_tools, &probes, limit);
     packages.extend(late());
+    // Just after Windows starts, every program is slow while npm starts for the first time. npm
+    // has finished now, so a tool that ran past the limit can answer.
+    probe_versions(&mut found_tools, &unanswered, limit);
 
     let mut tools = Vec::new();
     for (tool, mut instances) in found_tools {
@@ -926,29 +943,38 @@ pub(crate) fn slashes(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-/// Runs each tool with its version arguments, a few at a time, and reads the version it prints.
+/// A tool to ask for its version: its index, the index of its installation, the executable and
+/// the version arguments.
+type Probe = (usize, usize, PathBuf, Vec<String>);
+
+/// Runs each tool with its version arguments, a few at a time, and sets the version it prints.
+/// Returns the probes that got no answer within `limit`. A tool that ended without printing a
+/// version did answer.
 fn probe_versions(
-    probes: &[(usize, usize, PathBuf, Vec<String>)],
-) -> Vec<(usize, usize, Option<String>)> {
+    found_tools: &mut [(&Tool, Vec<Instance>)],
+    probes: &[Probe],
+    limit: Duration,
+) -> Vec<Probe> {
     let next = AtomicUsize::new(0);
-    let found = Mutex::new(Vec::with_capacity(probes.len()));
+    let found_tools = Mutex::new(found_tools);
+    let unanswered = Mutex::new(Vec::new());
     std::thread::scope(|scope| {
         for _ in 0..PROBES.min(probes.len()) {
             scope.spawn(|| {
-                while let Some((tool, instance, path, args)) =
-                    probes.get(next.fetch_add(1, Ordering::Relaxed))
-                {
-                    let output = process::run(path, args, PROBE_LIMIT);
-                    let version = output.and_then(|output| {
-                        version::extract(&output.stdout)
-                            .or_else(|| version::extract(&output.stderr))
-                    });
-                    found.lock().unwrap().push((*tool, *instance, version));
+                while let Some(probe) = probes.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let (tool, instance, path, args) = probe;
+                    let Some(output) = process::run(path, args, limit) else {
+                        unanswered.lock().unwrap().push(probe.clone());
+                        continue;
+                    };
+                    let version = version::extract(&output.stdout)
+                        .or_else(|| version::extract(&output.stderr));
+                    found_tools.lock().unwrap()[*tool].1[*instance].version = version;
                 }
             });
         }
     });
-    found.into_inner().unwrap()
+    unanswered.into_inner().unwrap()
 }
 
 #[cfg(test)]
@@ -1017,7 +1043,14 @@ mod tests {
         late: Vec<Package>,
     ) -> Vec<Found> {
         let layout = Layout::of(machine);
-        let (tools, _, _) = find(Catalog::builtin(), machine, &layout, records, || late);
+        let (tools, _, _) = find(
+            Catalog::builtin(),
+            machine,
+            &layout,
+            records,
+            PROBE_LIMIT,
+            || late,
+        );
         let tool = tools.iter().find(|tool| tool.id == id).unwrap();
         let instances = tool.instances.iter();
         instances
@@ -1079,7 +1112,9 @@ mod tests {
         let machine = windows(root.path().join("home"), vec![prefix]);
         let layout = Layout::of(&machine);
         let catalog = Catalog::builtin();
-        let (tools, _, _) = find(catalog, &machine, &layout, Vec::new(), || vec![linked]);
+        let (tools, _, _) = find(catalog, &machine, &layout, Vec::new(), PROBE_LIMIT, || {
+            vec![linked]
+        });
         let gemini = tools.iter().find(|tool| tool.id == "gemini-cli").unwrap();
         let found: Vec<_> = gemini
             .instances
@@ -1175,12 +1210,63 @@ mod tests {
             ..windows(root.path().join("home"), vec![bin])
         };
         let catalog = Catalog::builtin();
-        let report = scan_within(catalog, &machine, Duration::from_millis(100));
+        let scan = |npm: Duration| {
+            let version = PROBE_LIMIT;
+            scan_within(catalog, &machine, Limits { npm, version })
+        };
+        let report = scan(Duration::from_millis(100));
         assert_eq!(report.unanswered, [SourceKind::Npm]);
         // The rest of the scan stands.
         assert!(report.tools.iter().any(|tool| tool.id == "ripgrep"));
-        let report = scan_within(catalog, &machine, Duration::from_secs(60));
+        let report = scan(Duration::from_secs(60));
         assert_eq!(report.unanswered, []);
+    }
+
+    /// What a scan reads as the version of the `rg` that runs `sh`, beside an npm that runs `npm`.
+    /// A tool has 2 s to print its version. Also gives how many times the scan ran `rg`.
+    #[cfg(unix)]
+    fn version_of(sh: &str, npm: &str) -> (Option<String>, usize) {
+        let root = tempfile::tempdir().unwrap();
+        let bin = root.path().join("bin");
+        script(&bin.join("npm"), npm, "");
+        let asked = format!("echo asked >> \"$0.asked\"\n{sh}");
+        script(&bin.join("rg"), &asked, "");
+        let machine = Machine {
+            platform: Platform::Linux,
+            pathext: Vec::new(),
+            env: BTreeMap::from([(
+                "HOMEBREW_PREFIX".to_string(),
+                root.path().join("brew").display().to_string(),
+            )]),
+            ..windows(root.path().join("home"), vec![bin.clone()])
+        };
+        let limits = Limits {
+            npm: Duration::from_secs(60),
+            version: Duration::from_secs(2),
+        };
+        let report = scan_within(Catalog::builtin(), &machine, limits);
+        let ripgrep = report.tools.iter().find(|tool| tool.id == "ripgrep");
+        let version = ripgrep.unwrap().instances[0].version.clone();
+        let asked = std::fs::read_to_string(bin.join("rg.asked")).unwrap();
+        (version, asked.lines().count())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_tool_too_slow_while_npm_starts_still_has_a_version() {
+        // The first scan after Windows starts: each program takes long until npm has started.
+        let npm = "sleep 3; : > \"$0.started\"; echo '{}'";
+        let rg = "[ -e \"$(dirname \"$0\")/npm.started\" ] || exec sleep 60\necho ripgrep 15.1.0";
+        assert_eq!(version_of(rg, npm), (Some("15.1.0".to_string()), 2));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_tool_that_hangs_holds_the_scan_twice_and_one_without_a_version_once() {
+        let started = Instant::now();
+        assert_eq!(version_of("exec sleep 60", "echo '{}'"), (None, 2));
+        assert!(started.elapsed() < Duration::from_secs(30));
+        assert_eq!(version_of("echo ripgrep", "echo '{}'"), (None, 1));
     }
 
     #[cfg(unix)]
@@ -1209,6 +1295,7 @@ mod tests {
             &machine,
             &Layout::of(&machine),
             Vec::new(),
+            PROBE_LIMIT,
             Vec::new,
         );
         let ripgrep = tools.iter().find(|tool| tool.id == "ripgrep").unwrap();
@@ -1271,9 +1358,14 @@ mod tests {
             reported("BurntSushi.ripgrep.MSVC", None),
         ];
         let catalog = Catalog::builtin();
-        let (tools, _, _) = find(catalog, &machine, &Layout::of(&machine), Vec::new(), || {
-            winget::packages(catalog, &installed)
-        });
+        let (tools, _, _) = find(
+            catalog,
+            &machine,
+            &Layout::of(&machine),
+            Vec::new(),
+            PROBE_LIMIT,
+            || winget::packages(catalog, &installed),
+        );
         let found = |id: &str| -> Vec<(SourceKind, Option<String>, Option<PathBuf>)> {
             let tool = tools.iter().find(|tool| tool.id == id).unwrap();
             let instances = tool.instances.iter();

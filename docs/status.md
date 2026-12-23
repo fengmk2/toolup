@@ -231,11 +231,20 @@ That run shows one more thing. The first scan on the Windows runner took 15 s, t
 went on without npm's packages, said nothing about it, and named no source for the runner's `yarn.cmd`. The next scan
 had them. The scan now gives npm 60 s (2026-12-23). When npm still gives no list, because it hangs, fails or prints
 something else, the report says so, and each list of tools shows a line that npm's packages may be missing. A switch to
-npm that cannot confirm the new installation for that reason says that too, where it said the tool was not there. A
-recipe run on Windows has yet to show how long that first npm takes.
+npm that cannot confirm the new installation for that reason says that too, where it said the tool was not there.
 
-The run after those fixes (run 49496183415, 2026-12-15) passed 77 of the 80. Three failed on macOS, and each now has
-a fix:
+The run with that fix passed all 83 recipes (run 51221550264, 2026-12-23). Its 19 first scans on Windows took 16.5 to
+25.8 s, 20 s in the median, and npm answered in each of them: the scan before the Yarn recipe names npm as the source of
+the runner's `yarn.cmd`. The logs give the time of the whole scan, not npm's share.
+
+A first scan on Windows could still miss a version. It showed the runner's npm without one in that run and the two
+before it that ran the recipe, and Node.js in that run; the next scan had both. The scan gave a tool 5 s to print its
+version, once, while npm started. It now asks a tool that did not answer once more, after npm has (2026-12-23). A tool
+that hangs holds each scan for up to 10 s, where it held it for 5 s. The limit as the cause comes from reading the code
+and the logs: a run on Windows has yet to show those versions in a first scan.
+
+The run after the four fixes of 2026-12-15 (run 49496183415, the same day) passed 77 of the 80. Three failed on macOS,
+and each now has a fix:
 
 - gemini-cli ran `/opt/homebrew/bin/npm`, whose first line is `#!/usr/bin/env node`, and PATH had no `node`. A step
   that runs a package manager found off PATH now gets that command's directory first in its PATH.
