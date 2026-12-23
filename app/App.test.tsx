@@ -480,6 +480,8 @@ function launch(
     installedBy?: Source;
     /** What the app kept from an earlier launch: by default, the tools in one table, not grouped. */
     storage?: Record<string, string>;
+    /** The app as it is in a terminal on Linux. Without it, in a window. */
+    terminal?: boolean;
   } = {},
 ) {
   // The settings, and what the app asked to keep.
@@ -710,7 +712,7 @@ function launch(
       return preferences();
     },
   };
-  const app = open("./App.tsx", { locale: options.locale ?? "en-US", width: 1280, height: 720, modules: { "toolup-native": core, ...(options.updater ? { "nsh/updater": options.updater } : {}) }, ...(options.clock ? { clock: {} } : {}), storage: options.storage ?? { "group-by": "none" } });
+  const app = open("./App.tsx", { locale: options.locale ?? "en-US", width: 1280, height: 720, modules: { "toolup-native": core, ...(options.updater ? { "nsh/updater": options.updater } : {}), ...(options.terminal ? { nsh: { platform: { os: "linux", idiom: "terminal" } } } : {}) }, ...(options.terminal ? { platform: "linux" } : {}), ...(options.clock ? { clock: {} } : {}), storage: options.storage ?? { "group-by": "none" } });
   return { app, started, cancelled, ruled, kept, pathSet, scans: () => scans, looks, autoSet, address, displayed, list, listLooks, written, settings };
 }
 
@@ -2733,4 +2735,41 @@ test("the list in Chinese", async () => {
   expect(app.accessibility("id:view-list")!.name).toBe("清单，缺少 4");
   expect(app.accessibility("id:list-extra")!.name).toBe("清单外 3");
   expect(app.accessibility("id:install-missing")!.name).toBe("安装缺少的 2 个");
+});
+
+// machine.test.tsx has the same on a real terminal host, where Ctrl+C with no table focused quits without the app's help.
+test("in a terminal Ctrl+C quits, whatever has the keyboard", async () => {
+  // A table: the press gives it the keyboard, and its own Ctrl+C copies the row.
+  const table = await launch({ terminal: true }).app;
+  await table.waitUntil(() => table.shows("Updates 3"));
+  await table.press("text:ripgrep");
+  await table.keyboard.press("ctrl+c");
+  expect([table.quit(), table.clipboard()]).toEqual([true, null]);
+
+  // A question over the page, asked after a press on a row.
+  const asked = await launch({ terminal: true }).app;
+  await asked.waitUntil(() => asked.shows("Updates 3"));
+  await asked.press("Updates 3");
+  await asked.press("text:ripgrep");
+  await asked.press("id:update-all");
+  expect(asked.shows("id:confirm-run")).toBe(true);
+  await asked.keyboard.press("ctrl+c");
+  expect(asked.quit()).toBe(true);
+
+  // The search field, with text in it.
+  const searched = await launch({ terminal: true }).app;
+  await searched.waitUntil(() => searched.shows("Updates 3"));
+  await searched.type("text:Search by name", "rip");
+  await searched.keyboard.press("ctrl+c");
+  expect(searched.quit()).toBe(true);
+});
+
+test("in a window the copy keys copy the selected row, and Ctrl+C does not quit", async () => {
+  const app = await launch().app;
+  await app.waitUntil(() => app.shows("Updates 3"));
+  await app.press("text:ripgrep");
+  await app.keyboard.press("ctrl+c");
+  await app.keyboard.press("cmd+c");
+  expect(app.clipboard()).toContain("ripgrep");
+  expect(app.quit()).toBe(false);
 });

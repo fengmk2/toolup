@@ -59,3 +59,20 @@ test("shows what the scan found wrong with the installations of this machine", a
   const findings = app.accessibility("id:findings")!.children.length;
   expect(app.shows(none) || findings > 1).toBe(true);
 });
+
+test("in a terminal, Ctrl+C quits after a row is selected", async () => {
+  const app = await open("./App.tsx", { locale: "en-US", width: 1100, height: 640 });
+  await app.waitUntil(() => scanned(app), { timeout: 30000 });
+  // In a window the keys that copy stay the table's: App.test.tsx.
+  if (app.shows("id:stat-installations")) return;
+  await app.press("text:rustup");
+  // The app takes its host with it: the press or the next look at the screen fails.
+  const running = async () => {
+    await app.keyboard.press("ctrl+c");
+    for (let looks = 0; looks < 20; looks++) {
+      await app.wait(100);
+      app.texts();
+    }
+  };
+  await expect(running()).rejects.toThrow(/host/);
+});
