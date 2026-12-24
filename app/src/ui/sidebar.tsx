@@ -1,6 +1,6 @@
 // shadcn/ui's Sidebar, the parts the app has: https://ui.shadcn.com/docs/components/sidebar
 import type { JSX } from "nsh/jsx-runtime";
-import { Image, Text, token, View } from "nsh";
+import { computed, Image, Text, token, View } from "nsh";
 import { Tab, TitleBar } from "nsh/base";
 import { cn } from "./utils";
 
@@ -35,6 +35,8 @@ export function SidebarMenuButton(props: {
   highlight?: boolean;
   testID?: string;
 }) {
+  // Another count changes the text of the badge, and builds none again.
+  const counted = computed(() => props.badge != null);
   return (
     <Tab
       selected={props.selected}
@@ -43,7 +45,7 @@ export function SidebarMenuButton(props: {
       // The count sits in the round end as far from its edge as from the top and bottom: 6 points.
       // The icon starts 16 points from the window's edge (8 here, 8 around the menu): its middle is
       // under the traffic lights' first light, 17 in and 14 wide.
-      class={cn("h-8 flex-row items-center gap-2 rounded-full pl-2 hover:bg-sidebar-accent/50 selected:bg-sidebar-accent", props.badge == null ? "pr-3" : "pr-1.5")}
+      class={cn("h-8 flex-row items-center gap-2 rounded-full pl-2 hover:bg-sidebar-accent/50 selected:bg-sidebar-accent", counted() ? "pr-1.5" : "pr-3")}
       testID={props.testID}
     >
       <Image src={props.icon} style={{ width: 16, height: 16, tintColor: token("sidebar-foreground") }} />
@@ -53,7 +55,7 @@ export function SidebarMenuButton(props: {
       >
         {props.label}
       </Text>
-      {props.badge == null ? null : (
+      {counted() ? (
         <View
           class={cn("h-5 min-w-5 items-center justify-center rounded-full px-1.5", props.highlight && "bg-sidebar-primary")}
           testID={props.testID && `${props.testID}-count`}
@@ -65,7 +67,7 @@ export function SidebarMenuButton(props: {
             {props.badge}
           </Text>
         </View>
-      )}
+      ) : null}
     </Tab>
   );
 }

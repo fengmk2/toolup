@@ -1,7 +1,7 @@
 // shadcn/ui's Button: https://ui.shadcn.com/docs/components/button
 // Toolup's own look over it: fully round, and no shadow.
 import type { JSX } from "nsh/jsx-runtime";
-import { Text } from "nsh";
+import { computed, Text } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import type { ButtonProps as BaseButtonProps } from "nsh/base";
 import { cn, terminal } from "./utils";
@@ -78,6 +78,10 @@ export type ButtonProps = Omit<BaseButtonProps, "children" | "class"> & {
 // reading a prop early would keep its first value.
 export function Button(props: ButtonProps) {
   const look = () => buttonVariants({ variant: props.variant, size: props.size, disabled: props.disabled, class: props.class });
+  // The label is one Text for the button's life, and a new label changes what it says. A terminal
+  // follows a press on the text under the mouse: a new Text in its place would lose the press.
+  const content = computed(() => props.children);
+  const labelled = computed(() => typeof content() === "string");
   return (
     <BaseButton
       onPress={props.onPress}
@@ -94,11 +98,7 @@ export function Button(props: ButtonProps) {
       style={props.style}
       class={look().box}
     >
-      {typeof props.children === "string" ? (
-        <Text class={look().text} style={{ numberOfLines: 1 }}>{props.children}</Text>
-      ) : (
-        props.children
-      )}
+      {labelled() ? <Text class={look().text} style={{ numberOfLines: 1 }}>{content() as string}</Text> : content()}
     </BaseButton>
   );
 }

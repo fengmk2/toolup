@@ -79,7 +79,8 @@ export function createList(scanned: () => Scan | null, query: () => string) {
   const looking = signal(false);
   const part = signal<Part>("missing");
 
-  const status = () => answer()?.status ?? null;
+  // Each comparison answers with the status too. The same one again changes nothing on the page.
+  const status = computed(() => answer()?.status ?? null, { equals: (one, other) => JSON.stringify(one) === JSON.stringify(other) });
   const compared = () => answer()?.compared ?? null;
 
   // Reads the list and compares it with the last scan. A comparison that starts later takes over.
@@ -256,7 +257,8 @@ export function ListFigures(props: { list: List }) {
   const label = (name: Part) => t(`list.${name}`);
   const selected = (name: Part) => props.list.part() === name;
   // The others are none on most machines, and then have no card.
-  const parts = () => PARTS.filter((name) => name !== "others" || props.list.count(name) > 0 || selected(name));
+  const others = computed(() => props.list.count("others") > 0 || selected("others"));
+  const parts = () => PARTS.filter((name) => name !== "others" || others());
   return (
     <Tabs
       orientation="horizontal"

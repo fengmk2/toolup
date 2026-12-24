@@ -118,20 +118,29 @@ export function Detail(props: {
   );
   // The offers belong to the report they were planned from.
   const current = () => (offers.loading() ? undefined : offers());
+  // What the page shows meanwhile: the last offers, unless the tool came or went since. A button
+  // pressed then plans its request for the new report first (`propose`).
+  const known = () => {
+    const last = offers();
+    return last && last.instances.length === (props.tool?.instances.length ?? 0) ? last : undefined;
+  };
   // The method the user checked, by its place in `methods`, with the offers it was checked among.
   // Other offers (another tool, a new report) start from the recommended method.
   const checked = signal<{ among: Offers; at: number } | null>(null);
   const at = () => {
     const choice = checked();
-    return choice && choice.among === current() ? choice.at : 0;
+    return choice && choice.among === known() ? choice.at : 0;
   };
-  const methods = () => current()?.methods ?? null;
+  const methods = () => known()?.methods ?? null;
   // The methods to pick from: two or more, and a plain install on offer. A switch goes by the recommended one.
-  const choices = () => {
-    const offered = methods();
-    return offered && offered.length > 1 && !switches() ? offered : null;
-  };
-  const install = () => current()?.installs[at()];
+  const choices = computed(
+    () => {
+      const offered = methods();
+      return offered && offered.length > 1 && !switches() ? offered : null;
+    },
+    { equals: (one, other) => String(one) === String(other) },
+  );
+  const install = () => known()?.installs[at()];
   // The checked method's recipe. Until the core says which methods it offers, the first recipe for the platform.
   const recipe = (): Recipe | undefined => {
     const offered = methods();
@@ -173,30 +182,41 @@ export function Detail(props: {
   const rules = (instance: Instance) => instance.standing !== "read-only" && !instance.held;
   // A switch installs the catalog's way and takes the old installation away. Where one is offered,
   // a plain install beside the old installation is not.
-  const switches = () => current()?.instances.some((offered) => offered.migrate) ?? false;
-  // `primary`: what the inspector is for, on the accent. One per installation at most.
+  const switches = computed(() => known()?.instances.some((offered) => offered.migrate) ?? false);
+  // Asks the question of `offered`, planned for the report on screen.
+  const propose = async (key: "install" | "update" | "uninstall" | "migrate", offered: Offer | null | undefined) => {
+    const now = offered && !current() ? await offer(props.scanned.report, offered.request) : offered;
+    if (now) props.onAsk({ title: t(`confirm.${key}`, { tool: name() }), offers: [now] });
+  };
+  // The button of an offer: it shows while there is one. `primary`: what the inspector is for, on
+  // the accent. One per installation at most.
   const act = (
-    key: "install" | "update" | "uninstall" | "migrate",
-    label: string,
-    offered: Offer | null | undefined,
+    key: "install" | "update" | "migrate",
+    label: () => string,
+    offered: () => Offer | null | undefined,
     testID: string,
-    primary = false,
+    primary: () => boolean = () => false,
     // What a screen reader says when the label is short: `Update to 16.0.0` for `Update`.
-    accessibilityLabel?: string,
-  ) =>
-    offered && (
-      <Button
-        variant={primary ? "default" : "outline"}
-        size="sm"
-        onPress={() => props.onAsk({ title: t(`confirm.${key}`, { tool: name() }), offers: [offered] })}
-        disabled={props.busy}
-        accessibilityLabel={accessibilityLabel}
-        testID={testID}
-      >
-        {label}
-      </Button>
+    accessibilityLabel?: () => string,
+  ) => {
+    const shows = computed(() => Boolean(offered()));
+    return (
+      <>
+        {shows() ? (
+          <Button
+            variant={primary() ? "default" : "outline"}
+            size="sm"
+            onPress={() => void propose(key, offered())}
+            disabled={props.busy}
+            accessibilityLabel={accessibilityLabel?.()}
+            testID={testID}
+          >
+            {label()}
+          </Button>
+        ) : null}
+      </>
     );
-  const ask = (key: "uninstall", offered: Offer) => props.onAsk({ title: t(`confirm.${key}`, { tool: name() }), offers: [offered] });
+  };
   // How the installation stands, each fact on its own: its source, then where PATH has it, then the rest.
   const facts = (instance: Instance, index: number) =>
     [
@@ -208,14 +228,8 @@ export function Detail(props: {
     ].filter(Boolean);
   // The same as one line, in a terminal: `Homebrew, on PATH, pinned`.
   const standing = (instance: Instance, index: number) => [sourceName(instance), ...facts(instance, index)].join(t("note.separator"));
-  // What the installation's ⋯ menu has: its rules and its uninstall. The uninstall keeps its place
-  // while the core plans the offers of a new report, and one chosen then is planned at once.
-  const uninstalls = (index: number) => Boolean(offers()?.instances[index]?.uninstall);
-  const uninstall = async (index: number) => {
-    const request: Request = { action: "uninstall", tool: id(), instance: index };
-    const offered = current()?.instances[index]?.uninstall ?? (await offer(props.scanned.report, request));
-    if (offered) ask("uninstall", offered);
-  };
+  // What the installation's ⋯ menu has: its rules and its uninstall.
+  const uninstalls = (index: number) => Boolean(known()?.instances[index]?.uninstall);
   const ruling = (instance: Instance) => rules(instance) && (Boolean(instance.rule) || updatable(instance) || Boolean(instance.version));
   const moreButton = buttonVariants({ variant: "ghost", size: "icon-sm" });
   // The menu is built once per installation: a scan or an update check that ends changes its items,
@@ -249,7 +263,7 @@ export function Detail(props: {
         ) : null}
         {parted() ? <DropdownMenuSeparator /> : null}
         {removes() ? (
-          <DropdownMenuItem onSelect={() => void uninstall(index)} disabled={props.busy} destructive testID={`uninstall-${index}`}>
+          <DropdownMenuItem onSelect={() => void propose("uninstall", known()?.instances[index]?.uninstall)} disabled={props.busy} destructive testID={`uninstall-${index}`}>
             {t("detail.uninstall")}
           </DropdownMenuItem>
         ) : null}
@@ -262,11 +276,11 @@ export function Detail(props: {
     </Section>
   );
   // The tool's homepage, or the package's page at its registry.
-  const page = () => props.entry?.homepage || props.outside?.page || null;
+  const page = computed(() => props.entry?.homepage || props.outside?.page || null);
   const pageLabel = () => t(props.outside || isPackage() ? "outside.page" : "detail.homepage");
   const homepage = (href: string) =>
     terminal ? (
-      <Link href={href}>
+      <Link href={href} testID="homepage">
         <Text class={linkClass}>{pageLabel()}</Text>
       </Link>
     ) : (
@@ -283,9 +297,11 @@ export function Detail(props: {
   // It is built once per place in the report, and a scan gives it a new value (see `menu`).
   const installation = (index: number) => {
     const instance = computed<Instance>((before) => props.tool?.instances[index] ?? before!);
-    const offered = () => current()?.instances[index];
+    const update = () => (updatable(instance()) ? known()?.instances[index]?.update : null);
+    const migrate = () => known()?.instances[index]?.migrate;
     const hasMenu = computed(() => ruling(instance()) || uninstalls(index));
-    const acts = computed(() => Boolean(offered()?.update || offered()?.migrate) || hasMenu());
+    const offered = computed(() => Boolean(update() || migrate()));
+    const acts = computed(() => offered() || hasMenu());
     // In a window: the version is the card's title, the ⋯ menu at its end; how the installation
     // stands is a row of round tags under it; at the foot, where it is and, at the end, its update.
     if (!terminal)
@@ -320,16 +336,16 @@ export function Detail(props: {
             >
               {location(instance())}
             </Text>
-            {offered()?.update || offered()?.migrate ? (
+            {offered() ? (
               <View class="flex-row items-center gap-2">
-                {act("migrate", t("detail.migrate"), offered()?.migrate, `migrate-${index}`)}
+                {act("migrate", () => t("detail.migrate"), migrate, `migrate-${index}`)}
                 {act(
                   "update",
-                  t("action.update"),
-                  offered()?.update,
+                  () => t("action.update"),
+                  update,
                   `update-${index}`,
-                  true,
-                  t("detail.update", { version: instance().latest ?? "" }),
+                  () => true,
+                  () => t("detail.update", { version: instance().latest ?? "" }),
                 )}
               </View>
             ) : null}
@@ -370,8 +386,8 @@ export function Detail(props: {
         ) : null}
         {acts() ? (
           <View class="flex-row flex-wrap items-center gap-2">
-            {act("update", t("detail.update", { version: instance().latest ?? "" }), offered()?.update, `update-${index}`, true)}
-            {act("migrate", t("detail.migrate"), offered()?.migrate, `migrate-${index}`)}
+            {act("update", () => t("detail.update", { version: instance().latest ?? "" }), update, `update-${index}`, () => true)}
+            {act("migrate", () => t("detail.migrate"), migrate, `migrate-${index}`)}
             <View style={{ flex: 1 }} />
             {hasMenu() ? menu(instance, index) : null}
           </View>
@@ -381,6 +397,7 @@ export function Detail(props: {
   };
 
   const count = computed(() => props.tool?.instances.length ?? 0);
+  const installs = computed(() => Boolean(install()?.offer) && !switches());
   return (
     <View style={{ gap: SECTION_GAP }}>
       {terminal ? (
@@ -441,7 +458,7 @@ export function Detail(props: {
               {choices()!.map((index, place) => (
                 <RadioGroupItem
                   checked={at() === place}
-                  onChange={() => checked.set({ among: current()!, at: place })}
+                  onChange={() => checked.set({ among: known()!, at: place })}
                   textClass={terminal ? undefined : `${small} text-foreground`}
                   testID={`method-${place}`}
                 >
@@ -456,11 +473,11 @@ export function Detail(props: {
             </Text>
           ) : null}
           <RecipeNote recipe={recipe()} file={props.entry && !isPackage() ? catalogFile(props.entry.id) : null} picked={choices() !== null} />
-          {install()?.offer && !switches() && (
+          {installs() ? (
             <View class="flex-row justify-end">
-              {act("install", props.tool ? t("detail.install_recommended") : t("detail.install"), install()?.offer, "install", !props.tool)}
+              {act("install", () => t(props.tool ? "detail.install_recommended" : "detail.install"), () => install()?.offer, "install", () => !props.tool)}
             </View>
-          )}
+          ) : null}
           {refused() ? <Text class={`${small} text-foreground`}>{refused()}</Text> : null}
         </View>,
       )}
@@ -513,7 +530,9 @@ function RecipeNote(props: { recipe: Recipe | undefined; file: string | null; pi
   const reason = () => (props.recipe ? local(props.recipe.reason) : "");
   const docs = () => props.recipe?.docs ?? "";
   // A recipe this app cannot read has no instructions to point to, unless the catalog took it back.
-  const hasDocs = () => Boolean(props.recipe?.docs && (props.recipe.withdrawn || source() !== "needsnewerapp"));
+  const hasDocs = computed(() => Boolean(props.recipe?.docs && (props.recipe.withdrawn || source() !== "needsnewerapp")));
+  const file = computed(() => props.file);
+  const links = computed(() => hasDocs() || Boolean(file()));
   // What stands in the way of installing by the recipe, when something does.
   const status = (): { text: string; destructive?: boolean } | null => {
     if (!props.recipe || source() === "unsupported" || source() === "unavailable") return { text: t("detail.no_recipe") };
@@ -523,10 +542,11 @@ function RecipeNote(props: { recipe: Recipe | undefined; file: string | null; pi
     return null;
   };
   // The reason the catalog gives, or why it took the recipe back.
-  const why = () => {
+  const why = computed(() => {
     if (!props.recipe || source() === "needsnewerapp") return "";
     return props.recipe.withdrawn ? local(props.recipe.withdrawn) : reason();
-  };
+  });
+  const explains = computed(() => why() !== "" || links());
   const method = () => (status() || props.picked ? "" : t(`source.${source() as Source}`));
   const row = (label: string, value: JSX.Element) => (
     <Row label={label} width={52}>
@@ -538,15 +558,15 @@ function RecipeNote(props: { recipe: Recipe | undefined; file: string | null; pi
     <View style={{ gap: terminal ? 0 : 8 }}>
       {status() ? <Text class={status()!.destructive ? `${small} text-destructive` : `${small} text-foreground`}>{status()!.text}</Text> : null}
       {method() ? row(t("detail.method_label"), <Text class={`${small} text-foreground`}>{method()}</Text>) : null}
-      {why() || hasDocs() || props.file
+      {explains()
         ? row(
             t("detail.why"),
             <>
               {why() ? <Text class={`${small} text-foreground`}>{why()}</Text> : null}
-              {(hasDocs() || props.file) && (
+              {links() && (
                 <View class="flex-row flex-wrap" style={{ gap: terminal ? 2 : 16 }}>
                   {hasDocs() && <External href={docs()} label={t("detail.docs")} />}
-                  {props.file && <External href={props.file} label={t("detail.catalog_file")} testID="catalog-file" />}
+                  {file() && <External href={file()!} label={t("detail.catalog_file")} testID="catalog-file" />}
                 </View>
               )}
             </>,

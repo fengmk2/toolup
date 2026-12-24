@@ -262,7 +262,8 @@ export function Installed() {
   });
   // The tools shown, in groups, when the window groups them: those with an update first, or each
   // source by name. Null when the view is one table.
-  const groups = computed((): { title: string; tools: ToolReport[] }[] | null => {
+  type Group = { title: string; tools: ToolReport[] };
+  const groups = computed((): Group[] | null => {
     const by = grouping();
     if (terminal || by === "none" || (view() !== "all" && view() !== "other_source") || shown().length === 0) return null;
     if (by === "status") {
@@ -279,6 +280,9 @@ export function Installed() {
     }
     return [...sources].sort(([a], [b]) => a.localeCompare(b)).map(([title, tools]) => ({ title, tools }));
   });
+  // Each group's table is built once per place, and a scan gives it new rows.
+  const groupCount = computed(() => groups()?.length ?? 0);
+  const groupAt = (index: number) => computed<Group>((before) => groups()?.[index] ?? before!);
   const shownAvailable = computed(() => available().filter((entry) => matches(entry.name, query())));
   const shownFound = computed(() => (view() === "diagnostics" ? found().filter((entry) => matches(entry.tool.name, query())) : []));
   // The ids down the table of the view: in a window, a list opens with its first row selected.
@@ -348,10 +352,13 @@ export function Installed() {
 
   // Installed's figures, each on a card of its own right under the title, in place of the line.
   const stats = () => view() === "all" && !terminal && scanned() && !failure();
-  // While a scan runs, at launch or again, a window draws the shapes of what it will show. A value
-  // of its own: read in place, the scan's result would build the page again when the update check
-  // ends, and close a menu that is open there.
+  // A condition of the layout that depends on the scan is a value of its own, here and in the
+  // details. Read in place, each result of a scan, a check or a comparison would build the views
+  // under it again: that closes an open menu, scrolls back to the top, and loses a press whose
+  // button is down.
+  // While a scan runs, at launch or again, a window draws the shapes of what it will show.
   const loading = computed(() => !terminal && !failure() && (!scanned() || scanning()));
+  const settled = computed(() => Boolean(scanned()) && !loading() && !failure());
   const summary = () => {
     const found = scanned();
     if (failure()) return t("installed.failed", { error: failure()! });
@@ -634,6 +641,7 @@ export function Installed() {
     if (view() === "updates") return views().updates;
     return view() === "outside" && outside.list() === "packages" ? outside.updates() : [];
   };
+  const canUpdateAll = computed(() => allUpdates().length > 0);
   const all = () => (
     <Button onPress={() => void updateAll(allUpdates())} disabled={tasks.active().length > 0} testID="update-all">
       {t("updates.all")}
@@ -649,7 +657,7 @@ export function Installed() {
       {t("list.install", { count: list.round().length })}
     </Button>
   );
-  const canInstallMissing = () => view() === "list" && list.part() === "missing" && list.round().length > 0;
+  const canInstallMissing = computed(() => view() === "list" && list.part() === "missing" && list.round().length > 0);
   // A scan gives the selected tool a new value. The inspector is built once per selected tool,
   // so that the end of a scan changes its texts and keeps where the user scrolled it to.
   const picked = computed(() => detail()?.id ?? detailEntry()?.id ?? detailStray()?.path ?? detailOther()?.id ?? null);
@@ -783,7 +791,7 @@ export function Installed() {
                 {lists() ? search() : null}
                 {lists() && (view() === "all" || view() === "other_source") ? grouper() : null}
                 {lists() ? rescan() : null}
-                {allUpdates().length > 0 ? <View style={{ marginLeft: 4 }}>{all()}</View> : null}
+                {canUpdateAll() ? <View style={{ marginLeft: 4 }}>{all()}</View> : null}
                 {canInstallMissing() ? <View style={{ marginLeft: 4 }}>{installMissing()}</View> : null}
               </TitleBar>
               {/* The figures of the scan are Installed's (its cards): other pages say only that it runs,
@@ -817,13 +825,13 @@ export function Installed() {
           ) : null}
 
           {loading() && (view() === "all" || view() === "outside" || view() === "list") ? <FiguresSkeleton /> : stats() ? figuresRow() : null}
-          {view() === "outside" && scanned() && !loading() && !failure() ? (
+          {view() === "outside" && settled() ? (
             <View style={terminal ? { flexDirection: "row", alignItems: "center", gap: 16 } : undefined}>
               <OutsideFigures outside={outside} />
-              {terminal && allUpdates().length > 0 ? all() : null}
+              {terminal && canUpdateAll() ? all() : null}
             </View>
           ) : null}
-          {view() === "list" && scanned() && !loading() && !failure() ? (
+          {view() === "list" && settled() ? (
             <>
               {list.status()?.in_force ? (
                 <View style={terminal ? { flexDirection: "row", alignItems: "center", gap: 16 } : undefined}>
@@ -850,7 +858,7 @@ export function Installed() {
                     {checking() ? t("installed.checking") : report()?.checked ? t("updates.hint") : ""}
                   </Text>
                 ) : null}
-                {terminal && views().updates.length > 0 && all()}
+                {terminal && canUpdateAll() && all()}
               </View>
               {[...(report()?.problems ?? []), ...(checkFailure() ? [checkFailure()!] : [])].map((problem) => (
                 <Text class={terminal ? "text-destructive" : "text-sm font-light text-destructive"} style={{ userSelect: "text", paddingLeft: notePadding }}>
@@ -945,32 +953,32 @@ export function Installed() {
                     style={fitTable(shownAvailable().length)}
                   />
                 </TableCard>
-              ) : groups() ? (
+              ) : groupCount() > 0 ? (
                 <Scroll style={{ flex: 1 }} testID="groups">
                   <View style={{ gap: 20 }}>
-                    {groups()!.map((group, index) => (
+                    {Array.from({ length: groupCount() }, (_, index) => groupAt(index)).map((group, index) => (
                       <View style={{ gap: 8 }}>
-                        <SectionTitle>{group.title}</SectionTitle>
+                        <SectionTitle>{group().title}</SectionTitle>
                         <TableCard>
                           <DataTable
                             columns={toolColumns()}
-                            data={toolRows(group.tools)}
+                            data={toolRows(group().tools)}
                             classes={tableClasses}
                             renderHeaderCell={headerTitle}
                             rowHeight={TABLE_ROW}
                             headerHeight={TABLE_HEADER}
-                            renderCell={toolCell(() => group.tools)}
+                            renderCell={toolCell(() => group().tools)}
                             columnSelectable={false}
                             // A group without the selected tool says so, `row: null`: a table given null keeps its own.
-                            selection={{ row: detail() && group.tools.includes(detail()!) ? group.tools.indexOf(detail()!) : null }}
+                            selection={{ row: detail() && group().tools.includes(detail()!) ? group().tools.indexOf(detail()!) : null }}
                             onSelectionChange={(event) => {
                               // Only a row chosen here: the other groups' tables let theirs go.
                               const row = event.selection?.row;
-                              if (row != null && group.tools[row]) selected.set(group.tools[row].id);
+                              if (row != null && group().tools[row]) selected.set(group().tools[row].id);
                             }}
                             testID={`tools-${index}`}
-                            accessibilityLabel={group.title}
-                            style={fitTable(group.tools.length)}
+                            accessibilityLabel={group().title}
+                            style={fitTable(group().tools.length)}
                           />
                         </TableCard>
                       </View>

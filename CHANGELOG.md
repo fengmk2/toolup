@@ -10,6 +10,7 @@ In the terminal app, Ctrl+C quits after you select a tool.
 - Ctrl+C quits the terminal app whatever row is selected. In 0.9.0 a selected row kept the app open: Ctrl+C copied the
   row. With text selected by the mouse, Ctrl+C still copies the text.
 - The ⋯ menu of an installation stays open when a scan or an update check ends. In 0.9.0 it closed by itself.
+- A button you press at the moment an update check ends does what it says. 0.9.0 could lose that press.
 - Both apps are built with NSH 0.11.0. A menu opened with the mouse no longer highlights its first item.
 
 Packages:

@@ -1931,6 +1931,83 @@ test("in a window the menu the user opened stays open when the update check ends
   await app.waitUntil(() => app.shows("Uninstall ripgrep?"));
 });
 
+// A press is a button that goes down and up again. Views built anew in between would lose it.
+/** Presses controls while an update check ends, and gives those that lost their press. */
+async function pressAsChecksEnd(terminal: boolean) {
+  let checking: (() => void) | null = null;
+  let hold = false;
+  const { app: opening } = launch({
+    terminal,
+    clock: true,
+    list: { compared: listed },
+    check: (json: string) => {
+      const answer = JSON.stringify(checked(JSON.parse(json)));
+      return hold ? new Promise<string>((resolve) => (checking = () => resolve(answer))) : answer;
+    },
+  });
+  const app = await opening;
+  await app.waitUntil(() => app.shows("Updates 3") && app.shows("id:view-list"));
+  // The views of a control. A terminal's press belongs to the innermost one under the mouse, a
+  // headless one to the control: here a press would work with a new text in a button.
+  const viewsOf = (control: string) => {
+    const frame = app.layout(control)!;
+    const views: string[] = [];
+    // No list of the ids: they grow as the app builds views, with gaps where it built some again.
+    for (let id = 1, end = 3000; id < end; id += 1) {
+      const at = app.layout(`view:${id}`);
+      if (!at) continue;
+      end = Math.max(end, id + 3000);
+      if (at.x >= frame.x && at.y >= frame.y && at.x + at.width <= frame.x + frame.width && at.y + at.height <= frame.y + frame.height) views.push(`view:${id}`);
+    }
+    return views;
+  };
+  const lost: string[] = [];
+  // `works`: what shows that the press on `control` in `view` arrived. There are no updates to
+  // press while the check for them runs.
+  const press = async (view: string, control: string, works: () => boolean, row?: string) => {
+    await app.press(`id:view-${view}`);
+    if (row) await app.press(row);
+    hold = true;
+    await app.press("id:rescan");
+    await app.waitUntil(() => checking !== null && app.shows(`id:${control}`));
+    const views = viewsOf(`id:${control}`);
+    expect(views.length).toBeGreaterThan(1);
+    await app.dragAndHold(`id:${control}`, { x: 0, y: 0 });
+    checking!();
+    checking = null;
+    hold = false;
+    await app.wait(100);
+    if (!views.every((one) => app.layout(one))) lost.push(`${control} in ${view}, built again`);
+    await app.drop();
+    await app.wait(50);
+    if (!works()) lost.push(`${control} in ${view}`);
+    if (app.shows("id:confirm")) await app.press("Cancel");
+  };
+  return { app, press, lost };
+}
+
+for (const terminal of [false, true]) {
+  const where = terminal ? "in a terminal" : "in a window";
+
+  test(`${where} a press on the page works while an update check ends`, async () => {
+    const { app, press, lost } = await pressAsChecksEnd(terminal);
+    const selected = (id: string) => () => app.accessibility(id)!.selected;
+    await press("all", "view-list", () => app.shows("id:list-missing"));
+    await press("list", "install-missing", () => app.shows("id:confirm"));
+    await press("list", "list-listed", selected("id:list-listed"));
+    await press("outside", "outside-strays", selected("id:outside-strays"));
+    expect(lost).toEqual([]);
+  }, 60000);
+
+  test(`${where} a press in the details works while an update check ends`, async () => {
+    const { app, press, lost } = await pressAsChecksEnd(terminal);
+    await press("available", "install", () => app.shows("id:confirm"), "text:fd");
+    await press("all", "homepage", () => app.openedUrls().length === 1, "text:ripgrep");
+    await press("all", "catalog-file", () => app.openedUrls().length === 2, "text:ripgrep");
+    expect(lost).toEqual([]);
+  }, 60000);
+}
+
 test("the Diagnostics view lists a tool installed more than once, and says which installation runs", async () => {
   const { app: opening, started } = launch();
   const app = await opening;

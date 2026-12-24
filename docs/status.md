@@ -444,6 +444,14 @@ terminal the script pressed the ⋯ menu of a package and found no Uninstall. On
 open menu when a scan ended: the app built the details again. They now keep their views, and two tests in `App.test.tsx`
 hold a menu open while a scan and an update check end.
 
+The second run drafted nothing either (commit de75686,
+[run 51572945945](https://github.com/fengmk2/toolup/actions/runs/51572945945)). The Windows terminal passed. In the
+terminal on Linux x86_64 the script pressed Install 1 missing, and no question came. Each result of an update check
+built the text in that button again, and other controls with it. A terminal follows a press on the text under the mouse,
+so a press whose button was down at that moment did nothing: a Mac showed the same with 0.9.0. The layout's conditions
+now change with their answer alone, a button keeps its text, and four tests in `App.test.tsx` hold seven controls down
+while a check ends and look that each view in them stays.
+
 Toolup 0.5.0 came out on 2026-12-13. It installs Node.js, pnpm, npm, Yarn and Bun through Vite+, switches the
 language and the appearance in the settings, and adds the terminal app for Windows x86_64,
 `toolup-tui-0.5.0-windows-x86_64.zip`. The Release workflow started each terminal package once, the Windows one in a
