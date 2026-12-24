@@ -422,12 +422,21 @@ window and in a terminal on Linux x86_64, Linux aarch64 and Windows x86_64, and 
 runner has Windows Server and an administrator's account, so Windows 11 and an account without those rights remain
 unchecked. The first release after 0.9.0 is the first one the Release workflow runs these steps on.
 
-The next release is the first one built with NSH 0.11.0 (since 2026-12-24). On an Apple silicon Mac the app's tests
-passed with it, in the headless runner and in a terminal, and fifteen pictures of the window, light and dark, showed the
-pages 0.10.1 draws. One thing differs: a menu opened with the mouse no longer highlights its first item. An installed
-0.9.0 updates itself with NSH 0.10.1's updater. The crate `nsh-updater` 0.10.1, run on a copy of the released 0.9.0 app,
-took a manifest NSH 0.11.0 wrote for a package of its own, signed with a throwaway key, and installed that package.
-`codesign` accepted the updated app. Linux and Windows packages of NSH 0.11.0 have not gone through an update.
+0.9.1 quits the terminal app on Ctrl+C after a row is selected (2026-12-24, not released), and is the first version
+built with NSH 0.11.0. The catalog is the one of 0.8.0. On an Apple silicon Mac the app's tests passed with NSH 0.11.0,
+in the headless runner and in a terminal, and fifteen pictures of the window, light and dark, showed the pages 0.10.1
+draws. One thing differs: a menu opened with the mouse no longer highlights its first item. An installed 0.9.0 updates
+itself with NSH 0.10.1's updater. The crate `nsh-updater` 0.10.1, run on a copy of the released 0.9.0 app, took a
+manifest NSH 0.11.0 wrote for a package of its own, signed with a throwaway key, and installed that package. `codesign`
+accepted the updated app. Linux and Windows packages of NSH 0.11.0 have not gone through an update. The packaged
+terminal app of 0.9.1, in tmux on that Mac, ended with exit code 0 on Ctrl+C with a row selected, where the released
+0.9.0 still ran six seconds later. With a path selected by the mouse, both copied the path and ran on.
+
+GitHub's runners built commit e180e15 with NSH 0.11.0 the same day. The 91 headless tests and the 4 terminal tests
+passed on Ubuntu and on Windows Server ([run 51544909594](https://github.com/fengmk2/toolup/actions/runs/51544909594)).
+Both Package workflows built and started the apps for macOS, Linux and Windows, and TUI on Linux passed with its
+glibc 2.17 and musl builds. No runner has installed a tool with an app built with 0.11.0 yet: the `tasks` job of 0.9.1's
+Release run does.
 
 Toolup 0.5.0 came out on 2026-12-13. It installs Node.js, pnpm, npm, Yarn and Bun through Vite+, switches the
 language and the appearance in the settings, and adds the terminal app for Windows x86_64,
