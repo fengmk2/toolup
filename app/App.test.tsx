@@ -2437,9 +2437,10 @@ test("the sidebar and the tool's details keep the widths the user drags them to"
   await app.drag(edge(1), { x: 40 });
   expect(width()).toBe(at + 40);
   expect(app.storage()).toEqual({ "group-by": "none", "sidebar-width": "232", "details-width": "480" });
-  // The middle column keeps its least width: a drag past it stops there.
+  // The middle column keeps its least width: a drag past it stops there. The card's edges of half a
+  // point take a whole pixel each on this screen, which has one pixel per point.
   await app.drag(edge(1), { x: -300 });
-  expect(app.layout("id:tools")!.width).toBe(480 - 2 * 12 - 1 - 16);
+  expect(app.layout("id:tools")!.width).toBe(480 - 2 * 12 - 2 * 1 - 16);
 });
 
 test("the tools group by update status or by source, and the window keeps the choice", async () => {

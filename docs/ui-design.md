@@ -208,3 +208,10 @@ Things about NSH 0.10.1 that shaped the code:
 - A new theme token in `nsh.json` needs a restart of `nsh run`; hot reload does not pick it up.
 - `DataTable` cannot show content under a row, so the Tasks list draws its own rows with the table's classes
   and sizes.
+
+And about NSH 0.11.0:
+
+- A border takes whole pixels. `border-[0.5px]` is one pixel on a Retina screen as before, and one pixel, a whole
+  point, on a screen with one pixel per point.
+- Text fields correct spelling on Windows by default. `app/src/ui/input.tsx` turns that off for every field, since
+  they take tool names, paths and addresses.

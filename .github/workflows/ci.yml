@@ -39,7 +39,7 @@ env:
   # with the runner's own Rust, a commit that passed can fail a month later. Raise it by hand.
   RUST_TOOLCHAIN: "1.100.1"
   # NSH's installer reads this.
-  NSH_VERSION: v0.10.1
+  NSH_VERSION: v0.11.0
   # Less build output to cache.
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: "0"

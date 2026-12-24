@@ -422,6 +422,13 @@ window and in a terminal on Linux x86_64, Linux aarch64 and Windows x86_64, and 
 runner has Windows Server and an administrator's account, so Windows 11 and an account without those rights remain
 unchecked. The first release after 0.9.0 is the first one the Release workflow runs these steps on.
 
+The next release is the first one built with NSH 0.11.0 (since 2026-12-24). On an Apple silicon Mac the app's tests
+passed with it, in the headless runner and in a terminal, and fifteen pictures of the window, light and dark, showed the
+pages 0.10.1 draws. One thing differs: a menu opened with the mouse no longer highlights its first item. An installed
+0.9.0 updates itself with NSH 0.10.1's updater. The crate `nsh-updater` 0.10.1, run on a copy of the released 0.9.0 app,
+took a manifest NSH 0.11.0 wrote for a package of its own, signed with a throwaway key, and installed that package.
+`codesign` accepted the updated app. Linux and Windows packages of NSH 0.11.0 have not gone through an update.
+
 Toolup 0.5.0 came out on 2026-12-13. It installs Node.js, pnpm, npm, Yarn and Bun through Vite+, switches the
 language and the appearance in the settings, and adds the terminal app for Windows x86_64,
 `toolup-tui-0.5.0-windows-x86_64.zip`. The Release workflow started each terminal package once, the Windows one in a

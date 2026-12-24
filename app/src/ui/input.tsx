@@ -22,6 +22,8 @@ export function Input(props: InputProps) {
       placeholder={props.placeholder}
       disabled={props.disabled}
       autoFocus={props.autoFocus}
+      // The fields take tool names, paths and addresses. Windows would correct their spelling.
+      autoCorrect={false}
       testID={props.testID}
       style={props.style}
       class={cn(terminal ? terminalLook : props.bare ? bareLook : look, props.class)}

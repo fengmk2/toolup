@@ -9,6 +9,6 @@ publish = false
 [workspace]
 
 [dependencies]
-nsh-core = "0.10.1"
+nsh-core = "0.11.0"
 serde_json = "1.0.157"
 toolup-core = { path = "../../../crates/toolup-core" }
