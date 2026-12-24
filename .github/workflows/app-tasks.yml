@@ -8,7 +8,7 @@ name: Tasks in the app
 # The Release workflow runs it on a release's files before it drafts the release. A person runs it
 # on a published release, the latest one or another:
 #
-#   gh workflow run app-tasks.yml -f version=0.9.0
+#   gh workflow run app-tasks.yml -f version=0.9.1
 
 on:
   push:
@@ -23,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: A published version, such as 0.9.0. Empty takes the latest.
+        description: A published version, such as 0.9.1. Empty takes the latest.
         required: false
         type: string
   workflow_call:

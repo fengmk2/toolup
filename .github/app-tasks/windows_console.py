@@ -21,7 +21,7 @@ KEY_EVENT, MOUSE_EVENT = 1, 2
 LEFT_BUTTON = 1
 LEFT_CTRL_PRESSED = 8
 # A key's virtual key code, its character and the modifiers held with it.
-KEYS = {"Tab": (0x09, "\t", 0), "BSpace": (0x08, "\b", 0), "End": (0x23, "\0", 0), "C-c": (0x43, "\x03", LEFT_CTRL_PRESSED)}
+KEYS = {"BSpace": (0x08, "\b", 0), "End": (0x23, "\0", 0), "C-c": (0x43, "\x03", LEFT_CTRL_PRESSED)}
 
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 user32 = ctypes.WinDLL("user32", use_last_error=True)

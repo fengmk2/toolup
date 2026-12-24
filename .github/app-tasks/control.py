@@ -124,5 +124,4 @@ class Screen(App):
         self.until(f"{text} in the search field", 10, lambda: self.at(rf"(?<=\s){re.escape(text)}\s*$"))
 
     def end(self):
-        # Ctrl+C copies while a table with a selected row has the keyboard: Tab leaves the table.
-        self.keys("Tab", "C-c")
+        self.keys("C-c")
