@@ -463,6 +463,8 @@ function launch(
     locale?: string;
     scan?: Stub;
     check?: Stub;
+    /** Gives the app each plan the core made, at once or later. Without it, at once. */
+    planned?: (answer: string) => string | Promise<string>;
     slow?: boolean;
     lines?: number;
     history?: Past[];
@@ -603,7 +605,7 @@ function launch(
         return JSON.stringify(withRules(report));
       }),
     "Toolup.check": options.check ?? ((json: string) => JSON.stringify(withRules(checked(JSON.parse(json))))),
-    "Toolup.plan": planNow,
+    "Toolup.plan": (reportJson: string, requestJson: string) => (options.planned ?? ((answer: string) => answer))(planNow(reportJson, requestJson)),
     "Toolup.history": JSON.stringify(options.history ?? []),
     // The request of a plan: the stand-in's plans work on the first installation from their source.
     "Toolup.again": (reportJson: string, planJson: string) => {
@@ -1867,6 +1869,66 @@ test("a scan that ends keeps the tabs, so a press on its way to one lands", asyn
   expect(app.shows("Diagnostics 0")).toBe(true);
   await app.press(`view:${tab}`);
   expect(app.texts()).toContain("No finding: no tool is installed more than once.");
+});
+
+/** The app with ripgrep's details open, and the core's answers of a kind in `held`: they wait for `release`. */
+async function holding(terminal: boolean) {
+  type Kind = "scan" | "check" | "plan";
+  const held = new Set<Kind>();
+  const waiting: { kind: Kind; go: () => void }[] = [];
+  const answer = (kind: Kind, text: string) => (held.has(kind) ? new Promise<string>((resolve) => waiting.push({ kind, go: () => resolve(text) })) : text);
+  const release = () => {
+    held.clear();
+    waiting.splice(0).forEach(({ go }) => go());
+  };
+  let checks = 0;
+  const { app: opening } = launch({
+    terminal,
+    scan: () => answer("scan", JSON.stringify(report)),
+    check: (json: string) => {
+      checks += 1;
+      return answer("check", JSON.stringify(checked(JSON.parse(json))));
+    },
+    planned: (text: string) => answer("plan", text),
+  });
+  const app = await opening;
+  await app.waitUntil(() => app.shows("Updates 3"));
+  await app.press("text:ripgrep");
+  await app.waitUntil(() => app.shows("id:more-0"));
+  return { app, held, waiting, release, checks: () => checks };
+}
+
+test("in a terminal the menu the user opened stays open when a scan ends", async () => {
+  const { app, held, waiting, release, checks } = await holding(true);
+  held.add("scan");
+  await app.press("id:rescan");
+  await app.press("id:more-0");
+  expect(waiting.length).toBe(1);
+  expect(app.shows("id:uninstall-0")).toBe(true);
+  release();
+  await app.waitUntil(() => checks() === 2);
+  await app.wait(50);
+  expect(app.shows("Updates 3")).toBe(true);
+  expect(app.shows("id:uninstall-0")).toBe(true);
+});
+
+test("in a window the menu the user opened stays open when the update check ends, and its uninstall works at once", async () => {
+  // A window shows no details while it scans, and shows them again while it checks.
+  const { app, held, waiting, release } = await holding(false);
+  held.add("check");
+  await app.press("id:rescan");
+  await app.press("id:more-0");
+  expect(waiting.length).toBe(1);
+  expect(app.shows("id:uninstall-0")).toBe(true);
+  // The check ends, and the core has not planned the offers of its report yet.
+  release();
+  held.add("plan");
+  await app.waitUntil(() => waiting.length > 0);
+  expect(app.shows("id:uninstall-0")).toBe(true);
+  await app.press("id:uninstall-0");
+  expect(app.shows("Uninstall ripgrep?")).toBe(false);
+  release();
+  await app.waitUntil(() => app.shows("Uninstall ripgrep?"));
 });
 
 test("the Diagnostics view lists a tool installed more than once, and says which installation runs", async () => {

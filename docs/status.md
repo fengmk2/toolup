@@ -435,8 +435,14 @@ terminal app of 0.9.1, in tmux on that Mac, ended with exit code 0 on Ctrl+C wit
 GitHub's runners built commit e180e15 with NSH 0.11.0 the same day. The 91 headless tests and the 4 terminal tests
 passed on Ubuntu and on Windows Server ([run 51544909594](https://github.com/fengmk2/toolup/actions/runs/51544909594)).
 Both Package workflows built and started the apps for macOS, Linux and Windows, and TUI on Linux passed with its
-glibc 2.17 and musl builds. No runner has installed a tool with an app built with 0.11.0 yet: the `tasks` job of 0.9.1's
-Release run does.
+glibc 2.17 and musl builds.
+
+The first Release run for 0.9.1 drafted nothing (commit 33ab8ad,
+[run 51564066344](https://github.com/fengmk2/toolup/actions/runs/51564066344)). Its `tasks` job, there for the first
+time, installed, updated and uninstalled the tools in both apps on Linux and in the window on Windows. In the Windows
+terminal the script pressed the ⋯ menu of a package and found no Uninstall. On a Mac, 0.9.0 and 0.9.1 both closed an
+open menu when a scan ended: the app built the details again. They now keep their views, and two tests in `App.test.tsx`
+hold a menu open while a scan and an update check end.
 
 Toolup 0.5.0 came out on 2026-12-13. It installs Node.js, pnpm, npm, Yarn and Bun through Vite+, switches the
 language and the appearance in the settings, and adds the terminal app for Windows x86_64,

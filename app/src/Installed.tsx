@@ -348,8 +348,10 @@ export function Installed() {
 
   // Installed's figures, each on a card of its own right under the title, in place of the line.
   const stats = () => view() === "all" && !terminal && scanned() && !failure();
-  // While a scan runs, at launch or again, a window draws the shapes of what it will show.
-  const loading = () => !terminal && !failure() && (!scanned() || scanning());
+  // While a scan runs, at launch or again, a window draws the shapes of what it will show. A value
+  // of its own: read in place, the scan's result would build the page again when the update check
+  // ends, and close a menu that is open there.
+  const loading = computed(() => !terminal && !failure() && (!scanned() || scanning()));
   const summary = () => {
     const found = scanned();
     if (failure()) return t("installed.failed", { error: failure()! });

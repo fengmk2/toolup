@@ -2,7 +2,7 @@
 // and what Toolup can do with it, what the scan found wrong with them, how Toolup installs the
 // tool here (the user picks the method where the core offers several), and the tool's latest
 // tasks. Beside the table in a window, under it in a terminal.
-import { platform, resource, signal, Text, View } from "nsh";
+import { computed, platform, resource, signal, Text, View } from "nsh";
 import type { JSX } from "nsh/jsx-runtime";
 import { Link } from "nsh/base";
 import { t } from "nsh/i18n";
@@ -208,38 +208,54 @@ export function Detail(props: {
     ].filter(Boolean);
   // The same as one line, in a terminal: `Homebrew, on PATH, pinned`.
   const standing = (instance: Instance, index: number) => [sourceName(instance), ...facts(instance, index)].join(t("note.separator"));
-  // The installation's rules and its uninstall, in the ⋯ menu.
-  const more = (instance: Instance, index: number) => {
-    const items: JSX.Element[] = [];
-    const rule = (choice: Choice, label: string, testID: string) =>
-      items.push(<DropdownMenuItem onSelect={() => props.onRule(index, choice)} testID={testID}>{label}</DropdownMenuItem>);
-    if (rules(instance) && instance.rule?.kind === "pin") rule("clear", t("detail.unpin"), `unpin-${index}`);
-    if (rules(instance) && instance.rule?.kind === "skip") rule("clear", t("detail.unskip", { version: instance.rule.version }), `unskip-${index}`);
-    if (rules(instance) && !instance.rule && updatable(instance)) rule("skip", t("detail.skip", { version: instance.latest ?? "" }), `skip-${index}`);
-    if (rules(instance) && !instance.rule && instance.version) rule("pin", t("detail.pin", { version: instance.version }), `pin-${index}`);
-    const uninstall = current()?.instances[index]?.uninstall;
-    if (uninstall) {
-      if (items.length > 0) items.push(<DropdownMenuSeparator />);
-      items.push(
-        <DropdownMenuItem onSelect={() => ask("uninstall", uninstall)} disabled={props.busy} destructive testID={`uninstall-${index}`}>
-          {t("detail.uninstall")}
-        </DropdownMenuItem>,
-      );
-    }
-    return items;
+  // What the installation's ⋯ menu has: its rules and its uninstall. The uninstall keeps its place
+  // while the core plans the offers of a new report, and one chosen then is planned at once.
+  const uninstalls = (index: number) => Boolean(offers()?.instances[index]?.uninstall);
+  const uninstall = async (index: number) => {
+    const request: Request = { action: "uninstall", tool: id(), instance: index };
+    const offered = current()?.instances[index]?.uninstall ?? (await offer(props.scanned.report, request));
+    if (offered) ask("uninstall", offered);
   };
+  const ruling = (instance: Instance) => rules(instance) && (Boolean(instance.rule) || updatable(instance) || Boolean(instance.version));
   const moreButton = buttonVariants({ variant: "ghost", size: "icon-sm" });
-  const menu = (items: JSX.Element[], index: number) => (
-    <DropdownMenu
-      trigger={
-        <View role="button" accessibilityLabel={t("detail.more")} class={moreButton.box} testID={`more-${index}`}>
-          {terminal ? <Text class={moreButton.text}>⋯</Text> : <Icon src={ellipsis} />}
-        </View>
-      }
-    >
-      {items}
-    </DropdownMenu>
-  );
+  // The menu is built once per installation: a scan or an update check that ends changes its items,
+  // and leaves it open where the user opened it. So each condition is a value of its own, which
+  // changes with its answer and not with every scan.
+  const menu = (instance: () => Instance, index: number) => {
+    const pinned = computed(() => rules(instance()) && instance().rule?.kind === "pin");
+    const skipped = computed(() => rules(instance()) && instance().rule?.kind === "skip");
+    const skips = computed(() => rules(instance()) && !instance().rule && updatable(instance()));
+    const pins = computed(() => rules(instance()) && !instance().rule && Boolean(instance().version));
+    const removes = computed(() => uninstalls(index));
+    const parted = computed(() => ruling(instance()) && uninstalls(index));
+    const rule = (choice: Choice) => () => props.onRule(index, choice);
+    return (
+      <DropdownMenu
+        trigger={
+          <View role="button" accessibilityLabel={t("detail.more")} class={moreButton.box} testID={`more-${index}`}>
+            {terminal ? <Text class={moreButton.text}>⋯</Text> : <Icon src={ellipsis} />}
+          </View>
+        }
+      >
+        {pinned() ? <DropdownMenuItem onSelect={rule("clear")} testID={`unpin-${index}`}>{t("detail.unpin")}</DropdownMenuItem> : null}
+        {skipped() ? (
+          <DropdownMenuItem onSelect={rule("clear")} testID={`unskip-${index}`}>{t("detail.unskip", { version: instance().rule?.version ?? "" })}</DropdownMenuItem>
+        ) : null}
+        {skips() ? (
+          <DropdownMenuItem onSelect={rule("skip")} testID={`skip-${index}`}>{t("detail.skip", { version: instance().latest ?? "" })}</DropdownMenuItem>
+        ) : null}
+        {pins() ? (
+          <DropdownMenuItem onSelect={rule("pin")} testID={`pin-${index}`}>{t("detail.pin", { version: instance().version ?? "" })}</DropdownMenuItem>
+        ) : null}
+        {parted() ? <DropdownMenuSeparator /> : null}
+        {removes() ? (
+          <DropdownMenuItem onSelect={() => void uninstall(index)} disabled={props.busy} destructive testID={`uninstall-${index}`}>
+            {t("detail.uninstall")}
+          </DropdownMenuItem>
+        ) : null}
+      </DropdownMenu>
+    );
+  };
   const section = (title: string, content: JSX.Element, cards = false) => (
     <Section title={title} cards={cards}>
       {content}
@@ -264,9 +280,12 @@ export function Detail(props: {
     return path ? short(path, props.scanned.report.home) : (instance.package ?? "");
   };
   // One installation: its version and how it stands, where it is, and what Toolup can do with it.
-  const installation = (instance: Instance, index: number) => {
+  // It is built once per place in the report, and a scan gives it a new value (see `menu`).
+  const installation = (index: number) => {
+    const instance = computed<Instance>((before) => props.tool?.instances[index] ?? before!);
     const offered = () => current()?.instances[index];
-    const items = () => more(instance, index);
+    const hasMenu = computed(() => ruling(instance()) || uninstalls(index));
+    const acts = computed(() => Boolean(offered()?.update || offered()?.migrate) || hasMenu());
     // In a window: the version is the card's title, the ⋯ menu at its end; how the installation
     // stands is a row of round tags under it; at the foot, where it is and, at the end, its update.
     if (!terminal)
@@ -274,23 +293,23 @@ export function Detail(props: {
         <View class="bg-card rounded-[14px] border-[0.5px] border-border p-4" style={{ gap: 12 }}>
           <View class="flex-row items-center gap-2">
             <View style={{ flex: 1 }}>
-              <Lane from={instance.version ?? "?"} to={target(instance)} marked={instance.standing !== "read-only"} size={20} />
+              <Lane from={instance().version ?? "?"} to={target(instance())} marked={instance().standing !== "read-only"} size={20} />
             </View>
-            {items().length > 0 ? menu(items(), index) : null}
+            {hasMenu() ? menu(instance, index) : null}
           </View>
           {/* A screen reader reads the tags as one line: `Homebrew, on PATH, pinned`. */}
-          <View class="flex-row flex-wrap gap-1.5" accessibilityLabel={standing(instance, index)} testID={`standing-${index}`}>
-            <Badge variant="secondary">{sourceName(instance)}</Badge>
-            {facts(instance, index).map((fact) => (
+          <View class="flex-row flex-wrap gap-1.5" accessibilityLabel={standing(instance(), index)} testID={`standing-${index}`}>
+            <Badge variant="secondary">{sourceName(instance())}</Badge>
+            {facts(instance(), index).map((fact) => (
               <Badge variant="secondary">{fact}</Badge>
             ))}
           </View>
           {/* Vite+ downloads a version again on the next run, so Toolup does not uninstall one: the ways out are Vite+'s. */}
-          {instance.source === "vite-plus" ? (
+          {instance().source === "vite-plus" ? (
             <Text class={terminal ? "text-sm text-muted-foreground" : `${small} text-muted-foreground`}>{t("detail.vite_plus", { tool: name(), component: component() })}</Text>
           ) : null}
           {/* npm and Corepack's shims come with a Node.js: removing one would take Node.js along. */}
-          {instance.source === "manager" && instance.manager === "Node.js" ? (
+          {instance().source === "manager" && instance().manager === "Node.js" ? (
             <Text class={terminal ? "text-sm text-muted-foreground" : `${small} text-muted-foreground`}>{t("detail.with_node", { tool: name() })}</Text>
           ) : null}
           {/* The path keeps 120 points: buttons that leave it less go to a line of their own, at the end. */}
@@ -299,7 +318,7 @@ export function Detail(props: {
               class="text-xs text-muted-foreground"
               style={{ ...mono, flexGrow: 1, flexShrink: 1, flexBasis: 120, minWidth: 120, numberOfLines: 1, textOverflow: "ellipsis-middle", userSelect: "text" }}
             >
-              {location(instance)}
+              {location(instance())}
             </Text>
             {offered()?.update || offered()?.migrate ? (
               <View class="flex-row items-center gap-2">
@@ -310,7 +329,7 @@ export function Detail(props: {
                   offered()?.update,
                   `update-${index}`,
                   true,
-                  t("detail.update", { version: instance.latest ?? "" }),
+                  t("detail.update", { version: instance().latest ?? "" }),
                 )}
               </View>
             ) : null}
@@ -320,16 +339,16 @@ export function Detail(props: {
     return (
       <View>
         <View style={{ gap: terminal ? 0 : 8 }}>
-          <Lane from={instance.version ?? "?"} to={target(instance)} marked={instance.standing !== "read-only"} size={16} />
+          <Lane from={instance().version ?? "?"} to={target(instance())} marked={instance().standing !== "read-only"} size={16} />
           {/* A screen reader reads the badges as one line: `Homebrew, on PATH, pinned`. */}
           {terminal ? (
-            <Text class="text-foreground" accessibilityLabel={standing(instance, index)} testID={`standing-${index}`}>
-              {standing(instance, index)}
+            <Text class="text-foreground" accessibilityLabel={standing(instance(), index)} testID={`standing-${index}`}>
+              {standing(instance(), index)}
             </Text>
           ) : (
-            <View class="flex-row flex-wrap gap-1.5" accessibilityLabel={standing(instance, index)} testID={`standing-${index}`}>
-              <Badge variant="secondary">{sourceName(instance)}</Badge>
-              {facts(instance, index).map((fact) => (
+            <View class="flex-row flex-wrap gap-1.5" accessibilityLabel={standing(instance(), index)} testID={`standing-${index}`}>
+              <Badge variant="secondary">{sourceName(instance())}</Badge>
+              {facts(instance(), index).map((fact) => (
                 <Badge variant="secondary">{fact}</Badge>
               ))}
             </View>
@@ -338,29 +357,30 @@ export function Detail(props: {
             class="text-xs text-muted-foreground"
             style={{ ...mono, numberOfLines: 1, textOverflow: "ellipsis-middle", userSelect: "text" }}
           >
-            {location(instance)}
+            {location(instance())}
           </Text>
         </View>
         {/* Vite+ downloads a version again on the next run, so Toolup does not uninstall one: the ways out are Vite+'s. */}
-        {instance.source === "vite-plus" ? (
+        {instance().source === "vite-plus" ? (
           <Text class={terminal ? "text-sm text-muted-foreground" : `${small} text-muted-foreground`}>{t("detail.vite_plus", { tool: name(), component: component() })}</Text>
         ) : null}
         {/* npm and Corepack's shims come with a Node.js: removing one would take Node.js along. */}
-        {instance.source === "manager" && instance.manager === "Node.js" ? (
+        {instance().source === "manager" && instance().manager === "Node.js" ? (
           <Text class={terminal ? "text-sm text-muted-foreground" : `${small} text-muted-foreground`}>{t("detail.with_node", { tool: name() })}</Text>
         ) : null}
-        {offered()?.update || offered()?.migrate || items().length > 0 ? (
+        {acts() ? (
           <View class="flex-row flex-wrap items-center gap-2">
-            {act("update", t("detail.update", { version: instance.latest ?? "" }), offered()?.update, `update-${index}`, true)}
+            {act("update", t("detail.update", { version: instance().latest ?? "" }), offered()?.update, `update-${index}`, true)}
             {act("migrate", t("detail.migrate"), offered()?.migrate, `migrate-${index}`)}
             <View style={{ flex: 1 }} />
-            {items().length > 0 ? menu(items(), index) : null}
+            {hasMenu() ? menu(instance, index) : null}
           </View>
         ) : null}
       </View>
     );
   };
 
+  const count = computed(() => props.tool?.instances.length ?? 0);
   return (
     <View style={{ gap: SECTION_GAP }}>
       {terminal ? (
@@ -405,8 +425,12 @@ export function Detail(props: {
         </Alert>
       ) : null}
 
-      {props.tool && props.tool.instances.length > 0
-        ? section(t("detail.installations"), <View style={{ gap: terminal ? 0 : 12 }}>{props.tool.instances.map(installation)}</View>, true)
+      {count() > 0
+        ? section(
+            t("detail.installations"),
+            <View style={{ gap: terminal ? 0 : 12 }}>{Array.from({ length: count() }, (_, index) => installation(index))}</View>,
+            true,
+          )
         : null}
 
       {props.outside ? <AboutPackage other={props.outside} /> : section(
