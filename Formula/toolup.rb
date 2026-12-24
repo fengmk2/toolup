@@ -1,31 +1,31 @@
-# .github/scripts/homebrew.sh wrote this file for Toolup 0.9.0. Each release replaces it.
+# .github/scripts/homebrew.sh wrote this file for Toolup 0.9.1. Each release replaces it.
 class Toolup < Formula
   desc "Install, update and remove developer command-line tools"
   homepage "https://github.com/fengmk2/toolup"
-  version "0.9.0"
+  version "0.9.1"
   license "MIT"
 
   on_macos do
     depends_on macos: :sonoma
 
     on_arm do
-      url "https://github.com/fengmk2/toolup/releases/download/v0.9.0/toolup-tui-0.9.0-macos-aarch64.tar.gz"
-      sha256 "e109d7026d5aa4e841fe5ba1eed2aade82f57c95ebfce024574d93f87130dbc7"
+      url "https://github.com/fengmk2/toolup/releases/download/v0.9.1/toolup-tui-0.9.1-macos-aarch64.tar.gz"
+      sha256 "e3755879727ec829062a616cb76d6df048150144c68a8bfcd075b3f433b8656c"
     end
     on_intel do
-      url "https://github.com/fengmk2/toolup/releases/download/v0.9.0/toolup-tui-0.9.0-macos-x86_64.tar.gz"
-      sha256 "52176e00ead664dc75059b9414e5f9f02b4c1508f6e50407502add1ed1145a31"
+      url "https://github.com/fengmk2/toolup/releases/download/v0.9.1/toolup-tui-0.9.1-macos-x86_64.tar.gz"
+      sha256 "2f1748255f55606651de3ce92cca0bc419653ed37859d9deb17aa4b8df9bbcb8"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/fengmk2/toolup/releases/download/v0.9.0/toolup-tui-0.9.0-linux-aarch64.tar.gz"
-      sha256 "349489c25e93afd84cd332a75b51be3a587cb10cb7c237184274b6729d419249"
+      url "https://github.com/fengmk2/toolup/releases/download/v0.9.1/toolup-tui-0.9.1-linux-aarch64.tar.gz"
+      sha256 "555745e74994fa023c4c050f6da216dae9ae815f9ef0972ddac44b836d423349"
     end
     on_intel do
-      url "https://github.com/fengmk2/toolup/releases/download/v0.9.0/toolup-tui-0.9.0-linux-x86_64.tar.gz"
-      sha256 "6053c3537669f3ae62652a90fa619ecb0464883c7637179c5b0adb6730a23216"
+      url "https://github.com/fengmk2/toolup/releases/download/v0.9.1/toolup-tui-0.9.1-linux-x86_64.tar.gz"
+      sha256 "6f8a40f6f302424db8e5eb5b504c2d82adbe97c8cfd90c9fa62cfc7e52feb3df"
     end
   end
 
