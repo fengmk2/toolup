@@ -147,7 +147,8 @@ the icon staying at its right end. A second press closes it. The pill grows by a
 - Sections are titled with `SectionTitle` and sit on cards. Card text is 13 pt.
 - Version tags are grey badges. The Install button sits on the right.
 - An installation that opens has an outline button at its foot, before the others: Open for an app, Open in terminal
-  for a command that is a session. Why it did not open shows in red under it.
+  for any other command. A session runs there; the rest waits at the prompt for its arguments. Why it did not open
+  shows in red under it.
 
 ### Settings
 

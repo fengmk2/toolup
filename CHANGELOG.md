@@ -3,6 +3,14 @@
 Toolup's releases, newest first. Versions follow [Semantic Versioning](https://semver.org): before 1.0, a minor
 version may change what the one before it did. The Release workflow takes a version's notes from its section here.
 
+## Unreleased
+
+- On macOS the desktop app opens every installed command in a terminal, uv and jq too. Claude Code and Gemini CLI run
+  at once, as before. Any other command waits at the prompt, not run, so you add what it should do and press Return.
+  An installation your PATH does not lead to is there by its full path.
+- This works with zsh, bash and fish 4. fish 3 starts with an empty prompt, and any other shell starts under the
+  command.
+
 ## 0.10.1 - 2026-12-27
 
 In the desktop app, Installed scrolls with the pointer over a tool.
