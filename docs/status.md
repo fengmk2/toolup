@@ -482,6 +482,13 @@ committed the tap and `bucket/` to `main`
 ([run 52085147223](https://github.com/fengmk2/toolup/actions/runs/52085147223)). The Update rehearsal from 0.9.1 to
 0.10.0 has not run.
 
+0.10.1 (2026-12-27) scrolls Installed with the pointer over a row of a group. NSH 0.11.0's table takes the wheel there and
+has nothing to scroll itself, so the page stood still since 0.7.0 ([ui-design.md](ui-design.md) has the way around it). A
+test in `App.test.tsx` turns the wheel over the rows as on a Mac, and the interface tests passed on GitHub's runners for
+macOS, Linux and Windows (pull request 10). In a window on Linux, on a virtual display, the same clicks of the wheel left
+the page of 0.10.0 where it was and scrolled the new one. Nobody has turned a wheel in the new version on a Mac or on
+Windows yet.
+
 Toolup 0.5.0 came out on 2026-12-13. It installs Node.js, pnpm, npm, Yarn and Bun through Vite+, switches the
 language and the appearance in the settings, and adds the terminal app for Windows x86_64,
 `toolup-tui-0.5.0-windows-x86_64.zip`. The Release workflow started each terminal package once, the Windows one in a
