@@ -498,6 +498,13 @@ it through Homebrew on four runners and through Scoop on Windows, and committed 
 ([run 52107142651](https://github.com/fengmk2/toolup/actions/runs/52107142651)). The Update rehearsal from 0.10.0 to
 0.10.1 has not run.
 
+0.11.0 (2026-12-27) opens any installed command in a terminal on macOS: a session runs, and any other command waits at
+the prompt, not run. A test of the core starts the shells of the machine on a pseudo terminal, with files of the user's
+that set the prompt, finds the command at the prompt, and runs it with arguments typed after it. It passed with macOS's
+zsh and bash on GitHub's runner (pull request 13), and with zsh 5.9, bash 5.2 and fish 4.2.1 on Linux. MK pressed the
+button in the pull request's package on a Mac, and it worked. fish on a Mac and other terminals than the one used
+there are unchecked.
+
 Toolup 0.5.0 came out on 2026-12-13. It installs Node.js, pnpm, npm, Yarn and Bun through Vite+, switches the
 language and the appearance in the settings, and adds the terminal app for Windows x86_64,
 `toolup-tui-0.5.0-windows-x86_64.zip`. The Release workflow started each terminal package once, the Windows one in a

@@ -3,13 +3,33 @@
 Toolup's releases, newest first. Versions follow [Semantic Versioning](https://semver.org): before 1.0, a minor
 version may change what the one before it did. The Release workflow takes a version's notes from its section here.
 
-## Unreleased
+## 0.11.0 - 2026-12-27
 
-- On macOS the desktop app opens every installed command in a terminal, uv and jq too. Claude Code and Gemini CLI run
-  at once, as before. Any other command waits at the prompt, not run, so you add what it should do and press Return.
-  An installation your PATH does not lead to is there by its full path.
+On macOS, open any installed command in a terminal, typed at the prompt and not run.
+
+- On macOS the desktop app opens an installed command in a terminal, uv and jq too, unless it opens as an app. Claude
+  Code and Gemini CLI run at once, as before. Any other command waits at the prompt, not run, so you add what it should
+  do and press Return. An installation your PATH does not lead to is there by its full path.
 - This works with zsh, bash and fish 4. fish 3 starts with an empty prompt, and any other shell starts under the
   command.
+
+Packages:
+
+- macOS: one universal desktop app for Apple silicon and Intel, and the terminal app for each of them.
+- Linux: the desktop app and the terminal app for x86_64 and aarch64. The desktop app needs GTK 4.14 or newer:
+  Ubuntu 24.04, Debian 13, Fedora 40 or later. The terminal app comes as a build for glibc 2.17 or newer and as
+  the musl build.
+- Windows: the desktop app for x86_64, as a zip and as an installer that needs no administrator rights, and the
+  terminal app for x86_64, `toolup-tui-<version>-windows-x86_64.zip`.
+- `install.sh` and `install.ps1`, the install scripts.
+
+Linux and Windows are still previews. Before this release a script installed, updated and uninstalled tools in both
+apps on GitHub's runners for them. We have not tried the apps there on a computer someone works on.
+
+`SHA256SUMS` holds each file's SHA-256. `gh attestation verify <file> --repo fengmk2/toolup` checks that a file was
+built by this repository's Release workflow. `latest.json` and `latest.json.sig` are the signed manifest the desktop
+app updates from. The desktop app 0.3.0 and later offers this version on its own: 0.5.2 and later at the foot of the
+sidebar, 0.5.1 and earlier in an alert.
 
 ## 0.10.1 - 2026-12-27
 
