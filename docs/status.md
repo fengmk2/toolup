@@ -505,6 +505,14 @@ zsh and bash on GitHub's runner (pull request 13), and with zsh 5.9, bash 5.2 an
 button in the pull request's package on a Mac, and it worked. fish on a Mac and other terminals than the one used
 there are unchecked.
 
+The Release run for 0.11.0 passed and drafted the same 19 files as 0.10.1 (commit f642697,
+[run 52118703706](https://github.com/fengmk2/toolup/actions/runs/52118703706)). The draft's sums matched the files,
+`latest.json` named 0.11.0 for the five systems with the sums of their files, and GitHub had an attestation for each of
+the four files looked up. 0.11.0 came out on 2026-12-27: `gh release edit` published the draft. After publishing
+installed it through Homebrew on four runners and through Scoop on Windows, and committed the tap and `bucket/` to
+`main` ([run 52124905213](https://github.com/fengmk2/toolup/actions/runs/52124905213)). The Update rehearsal from 0.10.1
+to 0.11.0 has not run.
+
 Toolup 0.5.0 came out on 2026-12-13. It installs Node.js, pnpm, npm, Yarn and Bun through Vite+, switches the
 language and the appearance in the settings, and adds the terminal app for Windows x86_64,
 `toolup-tui-0.5.0-windows-x86_64.zip`. The Release workflow started each terminal package once, the Windows one in a
