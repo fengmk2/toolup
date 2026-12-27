@@ -473,6 +473,15 @@ gives, on a machine they build. Three tests in `App.test.tsx` press the button o
 with the real `open` on a Mac is on record. The code of 0.9.1 reads the two catalog files with the new field,
 `terminal`, and keeps their recipes.
 
+The Release run for 0.10.0 passed and drafted the same 19 files as 0.9.1 (commit b49f471,
+[run 52078306182](https://github.com/fengmk2/toolup/actions/runs/52078306182)). Its `tasks` job ran the tools' tasks in
+the window and in the terminal on Linux and Windows. The draft's sums matched the files, and GitHub had an attestation
+for each of the four files looked up. The macOS app in the draft carried the new field of the two catalog files. 0.10.0
+came out on 2026-12-27. After publishing installed it through Homebrew on four runners and through Scoop on Windows, and
+committed the tap and `bucket/` to `main`
+([run 52085147223](https://github.com/fengmk2/toolup/actions/runs/52085147223)). The Update rehearsal from 0.9.1 to
+0.10.0 has not run.
+
 Toolup 0.5.0 came out on 2026-12-13. It installs Node.js, pnpm, npm, Yarn and Bun through Vite+, switches the
 language and the appearance in the settings, and adds the terminal app for Windows x86_64,
 `toolup-tui-0.5.0-windows-x86_64.zip`. The Release workflow started each terminal package once, the Windows one in a
