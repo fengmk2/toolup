@@ -86,6 +86,8 @@ export type Instance = {
   held?: boolean;
   /** The user's rule, while it is in force: no update is offered, also when `outdated`. */
   rule?: Rule | null;
+  /** What opening it does: its app, or its command in a new terminal window. `null`: Toolup does not open it. */
+  opens?: { with: "app"; path: string } | { with: "terminal" } | null;
 };
 
 export type ToolReport = {
@@ -285,6 +287,11 @@ export async function start(report: Report, request: Request): Promise<number> {
   const answer = JSON.parse(await Toolup.start(json(report), JSON.stringify(request)));
   if (typeof answer.id !== "number") throw new Error(answer.error ?? `refused: ${answer.refusal?.reason}`);
   return answer.id;
+}
+
+/** Opens the installation at `instance` of a tool, as its `opens` says. Throws what the system said against it. */
+export async function openInstance(report: Report, tool: string, instance: number): Promise<void> {
+  await Toolup.open(json(report), JSON.stringify({ tool, instance }));
 }
 
 /** The task events after the first `cursor` ones. Waits a moment for one when there is none. */

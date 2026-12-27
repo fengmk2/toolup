@@ -35,6 +35,7 @@ zh = "按行搜索的工具，默认遵守 .gitignore"
 | `homepage` | An `https://` address. |
 | `description` | Both `en` and `zh`. |
 | `[version] args` | Optional. The arguments that make the first executable print its version, `["--version"]` by default. |
+| `terminal` | Optional. `true` when the first executable, run without arguments, is a session the user works in, as `claude` is. The macOS app then offers to open it in a terminal window. Leave it out for a command that needs arguments. Toolup 0.9.1 and earlier ignore it. |
 | `[latest]` | Where the tool's maker publishes the latest stable version. See below. |
 
 ## The latest version

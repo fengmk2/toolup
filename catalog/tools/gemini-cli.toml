@@ -4,6 +4,7 @@ name = "Gemini CLI"
 homepage = "https://github.com/google-gemini/gemini-cli"
 category = "ai"
 bins = ["gemini"]
+terminal = true
 
 [description]
 en = "Google's coding agent for the terminal"

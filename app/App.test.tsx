@@ -484,6 +484,8 @@ function launch(
     storage?: Record<string, string>;
     /** The app as it is in a terminal on Linux. Without it, in a window. */
     terminal?: boolean;
+    /** What the system says when the app opens a tool: an error, or nothing. */
+    refusesToOpen?: string;
   } = {},
 ) {
   // The settings, and what the app asked to keep.
@@ -564,6 +566,7 @@ function launch(
   const log: TaskEvent[] = [];
   const started: Request[] = [];
   const cancelled: number[] = [];
+  const openings: { tool: string; instance: number }[] = [];
   const ruled: { tool: string; instance: number; rule: string }[] = [];
   // By the tool's id and the installation's place in the report.
   const rules = new Map<string, Rule>();
@@ -653,6 +656,10 @@ function launch(
         if (log.length > cursor) answer();
         else setTimeout(answer, 20);
       }),
+    "Toolup.open": async (_report: string, request: string) => {
+      openings.push(JSON.parse(request));
+      if (options.refusesToOpen) throw new Error(options.refusesToOpen);
+    },
     "Toolup.cancel": (id: number) => {
       cancelled.push(id);
       log.push({ event: "status", id, status: "cancelled", message: null, at: NOW });
@@ -715,7 +722,7 @@ function launch(
     },
   };
   const app = open("./App.tsx", { locale: options.locale ?? "en-US", width: 1280, height: 720, modules: { "toolup-native": core, ...(options.updater ? { "nsh/updater": options.updater } : {}), ...(options.terminal ? { nsh: { platform: { os: "linux", idiom: "terminal" } } } : {}) }, ...(options.terminal ? { platform: "linux" } : {}), ...(options.clock ? { clock: {} } : {}), storage: options.storage ?? { "group-by": "none" } });
-  return { app, started, cancelled, ruled, kept, pathSet, scans: () => scans, looks, autoSet, address, displayed, list, listLooks, written, settings };
+  return { app, started, cancelled, openings, ruled, kept, pathSet, scans: () => scans, looks, autoSet, address, displayed, list, listLooks, written, settings };
 }
 
 type App = Awaited<ReturnType<typeof launch>["app"]>;
@@ -2912,4 +2919,58 @@ test("in a window the copy keys copy the selected row, and Ctrl+C does not quit"
   await app.keyboard.press("cmd+c");
   expect(app.clipboard()).toContain("ripgrep");
   expect(app.quit()).toBe(false);
+});
+
+/** ripgrep and uv as tools that open: one in a terminal, one as an app. pnpm opens as nothing. */
+const openable: Report = {
+  ...report,
+  tools: report.tools.map((tool) => {
+    const opens = { ripgrep: { with: "terminal" as const }, uv: { with: "app" as const, path: "/Applications/uv.app" } }[tool.id] ?? null;
+    return { ...tool, instances: tool.instances.map((found) => ({ ...found, opens })) };
+  }),
+};
+
+test("a window opens a tool in a terminal or as its app, where the core says it can", async () => {
+  const { app: opening, openings, started } = launch({ scan: JSON.stringify(openable), check: (json: string) => json });
+  const app = await opening;
+  await app.waitUntil(() => app.shows("id:rescan"));
+  await app.press("text:ripgrep");
+  await app.waitUntil(() => app.shows("id:open-0"));
+  expect(app.shows("Open in terminal")).toBe(true);
+  expect(app.accessibility("id:open-0")!.name).toBe("Open ripgrep in a terminal");
+  await app.press("id:open-0");
+  await app.waitUntil(() => openings.length === 1);
+  await app.press("text:uv");
+  await app.waitUntil(() => app.accessibility("id:open-0")?.name === "Open uv");
+  await app.press("id:open-0");
+  await app.waitUntil(() => openings.length === 2);
+  expect(openings).toEqual([
+    { tool: "ripgrep", instance: 0 },
+    { tool: "uv", instance: 0 },
+  ]);
+  // Opening is no task, and says nothing when it worked.
+  expect(started).toEqual([]);
+  expect(app.shows("id:open-failure-0")).toBe(false);
+  await app.press("text:pnpm");
+  await app.waitUntil(() => !app.shows("id:open-0"));
+});
+
+test("a window says why a tool did not open", async () => {
+  const { app: opening } = launch({ scan: JSON.stringify(openable), check: (json: string) => json, refusesToOpen: "no application" });
+  const app = await opening;
+  await app.waitUntil(() => app.shows("id:rescan"));
+  await app.press("text:ripgrep");
+  await app.waitUntil(() => app.shows("id:open-0"));
+  await app.press("id:open-0");
+  await app.waitUntil(() => app.shows("id:open-failure-0"));
+  expect(app.texts().some((line) => line.startsWith("ripgrep did not open: ") && line.includes("no application"))).toBe(true);
+});
+
+test("the terminal app opens no tool", async () => {
+  const { app: opening } = launch({ terminal: true, scan: JSON.stringify(openable), check: (json: string) => json });
+  const app = await opening;
+  await app.waitUntil(() => app.shows("text:ripgrep"));
+  await app.press("text:ripgrep");
+  await app.waitUntil(() => app.shows("id:standing-0"));
+  expect(app.shows("id:open-0")).toBe(false);
 });

@@ -15,7 +15,7 @@ use crate::catalog::{Category, Platform, SourceKind, Text, Tool};
 use crate::machine::Machine;
 use crate::scan::{Instance, MANAGERS, Standing, ToolReport, npm_package, slashes};
 use crate::sources::{self, Layout, Package};
-use crate::{scoop, winget};
+use crate::{open, scoop, winget};
 
 /// How many commands of unknown origin one directory may add. A directory with more, such as
 /// Conda's `bin`, is one entry of its own.
@@ -92,6 +92,7 @@ impl OtherPackage {
             category: Category::Build,
             bins: Vec::new(),
             version_args: Vec::new(),
+            terminal: false,
             latest: None,
             recipes: Vec::new(),
         }
@@ -273,7 +274,7 @@ fn instance(package: &Package, layout: &Layout, machine: &Machine) -> Instance {
     });
     let bin = found.as_ref().map(|(bin, ..)| (*bin).clone());
     let path = found.as_ref().map(|(_, path, ..)| path.clone());
-    Instance {
+    let mut instance = Instance {
         source: package.source,
         manager: None,
         package: Some(package.name.clone()),
@@ -290,7 +291,10 @@ fn instance(package: &Package, layout: &Layout, machine: &Machine) -> Instance {
         held: package.held,
         cask: package.cask,
         rule: None,
-    }
+        opens: None,
+    };
+    instance.opens = open::opening(&package.name, false, &instance, machine.platform);
+    instance
 }
 
 /// The commands in the directories where the user's own programs go that belong to no tool of

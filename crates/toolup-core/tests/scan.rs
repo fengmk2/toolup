@@ -11,6 +11,7 @@ use common::{cask, executable, formula, link, manager_current, vite_plus, vite_p
 
 use toolup_core::diagnose::{Finding, Kind};
 use toolup_core::machine::Arch;
+use toolup_core::open::Opening;
 use toolup_core::outside::Stray;
 use toolup_core::scan::{Instance, Standing};
 use toolup_core::tasks::{self, Action, Request, Step};
@@ -412,6 +413,11 @@ fn a_cask_is_known_by_the_command_it_links() {
         let found = &instances(&report, "codiff")[0];
         assert_eq!(found.path, Some(brew.join("bin/codiff")));
         assert!(found.cask);
+        // Opening Codiff opens its app. Claude Code has none, and opens in a terminal.
+        let app = apps.join("Codiff.app");
+        assert_eq!(found.opens, Some(Opening::App { path: app }));
+        let claude = &instances(&report, "claude-code")[0];
+        assert_eq!(claude.opens, Some(Opening::Terminal));
         assert_eq!(
             summary(&report, "codiff"),
             [(

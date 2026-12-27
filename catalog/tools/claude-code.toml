@@ -4,6 +4,7 @@ name = "Claude Code"
 homepage = "https://github.com/anthropics/claude-code"
 category = "ai"
 bins = ["claude"]
+terminal = true
 
 [description]
 en = "Anthropic's coding agent for the terminal"
