@@ -511,7 +511,7 @@ fn find(
         report.recipe_source = offered.first().and_then(|recipe| recipe.method.kind());
         for instance in &mut report.instances {
             instance.standing = standing(&offered, instance);
-            instance.opens = open::opening(&tool.name, tool.terminal, instance, machine.platform);
+            instance.opens = open::opening(&tool.name, instance, machine.platform);
         }
     }
 

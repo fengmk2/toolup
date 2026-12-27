@@ -20,9 +20,10 @@ The app runs on macOS as a window and in a terminal.
 - It installs, updates and uninstalls through Homebrew, npm, cargo, uv and official install scripts. Before a task
   starts, the app shows every command the task runs and every path it deletes. Tasks of one source run one at a
   time, and a running task can be cancelled.
-- On macOS the desktop app opens a tool from its page: the app its command lies in, or, for a command the catalog marks
-  as a session (`terminal = true`), a new terminal window. The core writes a `.command` file into `open/` of its data
-  directory and hands it to `/usr/bin/open`.
+- On macOS the desktop app opens a tool from its page: the app its command lies in, or its command in a new terminal
+  window. A command the catalog marks as a session (`terminal = true`) runs there. Any other waits at the prompt of
+  zsh, bash or fish 4, not run. The core writes a `.command` file into `open/` of its data directory and hands it to
+  `/usr/bin/open`. A test starts these shells on a pseudo terminal, those of them the machine has.
 - It lists what the catalog does not have: the packages Homebrew, npm, cargo and uv installed, the newest first, with
   the same update check, tasks, rules and history as a catalog tool. A package has no install method and no switch.
   Homebrew's receipts give the install time and what each formula needs; for the others the time is the one of the

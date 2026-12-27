@@ -118,8 +118,8 @@ pub struct Tool {
     pub bins: Vec<String>,
     /// The arguments that make the first executable print its version.
     pub version_args: Vec<String>,
-    /// The first executable, run without arguments, is a session the user works in: the app offers
-    /// to open it in a terminal window.
+    /// The first executable, run without arguments, is a session the user works in: the terminal
+    /// window the app opens runs it. Any other command waits at the prompt there.
     pub terminal: bool,
     /// Where the tool's maker publishes its latest stable version. A package manager knows the
     /// latest version of its own packages. This is for the tools installed by an official script.

@@ -293,7 +293,7 @@ fn instance(package: &Package, layout: &Layout, machine: &Machine) -> Instance {
         rule: None,
         opens: None,
     };
-    instance.opens = open::opening(&package.name, false, &instance, machine.platform);
+    instance.opens = open::opening(&package.name, &instance, machine.platform);
     instance
 }
 

@@ -86,7 +86,7 @@ export type Instance = {
   held?: boolean;
   /** The user's rule, while it is in force: no update is offered, also when `outdated`. */
   rule?: Rule | null;
-  /** What opening it does: its app, or its command in a new terminal window. `null`: Toolup does not open it. */
+  /** What opening it does: its app, or its command in a new terminal window, running or at the prompt. `null`: Toolup does not open it. */
   opens?: { with: "app"; path: string } | { with: "terminal" } | null;
 };
 
