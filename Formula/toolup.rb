@@ -1,31 +1,31 @@
-# .github/scripts/homebrew.sh wrote this file for Toolup 0.10.1. Each release replaces it.
+# .github/scripts/homebrew.sh wrote this file for Toolup 0.11.0. Each release replaces it.
 class Toolup < Formula
   desc "Install, update and remove developer command-line tools"
   homepage "https://github.com/fengmk2/toolup"
-  version "0.10.1"
+  version "0.11.0"
   license "MIT"
 
   on_macos do
     depends_on macos: :sonoma
 
     on_arm do
-      url "https://github.com/fengmk2/toolup/releases/download/v0.10.1/toolup-tui-0.10.1-macos-aarch64.tar.gz"
-      sha256 "e2b90bba6352f1812f79a0847356e236ffdf8f4cc3ce716e9d1918851db1d6dd"
+      url "https://github.com/fengmk2/toolup/releases/download/v0.11.0/toolup-tui-0.11.0-macos-aarch64.tar.gz"
+      sha256 "fd8a91f16233cf5c663ffae8bff739e210cee1424ba7e30dd07965b47ee0797d"
     end
     on_intel do
-      url "https://github.com/fengmk2/toolup/releases/download/v0.10.1/toolup-tui-0.10.1-macos-x86_64.tar.gz"
-      sha256 "10c7221d31fec3cec605aa6be86b4a5628400dee7b3ccc963acbee6d43023bb8"
+      url "https://github.com/fengmk2/toolup/releases/download/v0.11.0/toolup-tui-0.11.0-macos-x86_64.tar.gz"
+      sha256 "45ab83063100ed51975814a1a54c176d7a91d06b31ceb9337db423473e1853fe"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/fengmk2/toolup/releases/download/v0.10.1/toolup-tui-0.10.1-linux-aarch64.tar.gz"
-      sha256 "a557f69821a03ed78a051473eb8518c0b0a3e69786774d40a25a8ab02ea7c6df"
+      url "https://github.com/fengmk2/toolup/releases/download/v0.11.0/toolup-tui-0.11.0-linux-aarch64.tar.gz"
+      sha256 "eed983d1761c19699c2518c003eba9b5b17fdd557928452f46f5fde870ce9bca"
     end
     on_intel do
-      url "https://github.com/fengmk2/toolup/releases/download/v0.10.1/toolup-tui-0.10.1-linux-x86_64.tar.gz"
-      sha256 "49b0e8b5acc47808e4996e8a42b720c594325c40a1d540e2af4c0822aa7e5104"
+      url "https://github.com/fengmk2/toolup/releases/download/v0.11.0/toolup-tui-0.11.0-linux-x86_64.tar.gz"
+      sha256 "64101185a007ef33eb56f17b02b35931de0509850405d7dc6e1da49a4fa83aa6"
     end
   end
 
