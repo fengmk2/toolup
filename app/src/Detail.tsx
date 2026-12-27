@@ -7,7 +7,7 @@ import type { JSX } from "nsh/jsx-runtime";
 import { Link } from "nsh/base";
 import { t } from "nsh/i18n";
 import type { Ask } from "./Confirm";
-import { byHand, catalogFile, offer, plan, updatable } from "./core";
+import { byHand, catalogFile, offer, openInstance, plan, updatable } from "./core";
 import type { Choice, Finding, Instance, Offer, OtherPackage, Planned, Recipe, Refusal, Request, Scan, Source, Tool, ToolReport } from "./core";
 import { AboutPackage } from "./Outside";
 import type { Task } from "./tasks";
@@ -301,6 +301,17 @@ export function Detail(props: {
     const migrate = () => known()?.instances[index]?.migrate;
     const hasMenu = computed(() => ruling(instance()) || uninstalls(index));
     const offered = computed(() => Boolean(update() || migrate()));
+    // A window opens the tool. A terminal app may run on another machine than the user sits at.
+    const opens = computed(() => (terminal ? null : (instance().opens?.with ?? null)));
+    const openFailure = signal("");
+    const open = async () => {
+      openFailure.set("");
+      try {
+        await openInstance(props.scanned.report, id(), index);
+      } catch (error) {
+        openFailure.set(t("detail.open_failed", { tool: name(), error: error instanceof Error ? error.message : String(error) }));
+      }
+    };
     const acts = computed(() => offered() || hasMenu());
     // In a window: the version is the card's title, the ⋯ menu at its end; how the installation
     // stands is a row of round tags under it; at the foot, where it is and, at the end, its update.
@@ -336,8 +347,13 @@ export function Detail(props: {
             >
               {location(instance())}
             </Text>
-            {offered() ? (
+            {offered() || opens() ? (
               <View class="flex-row items-center gap-2">
+                {opens() ? (
+                  <Button variant="outline" size="sm" onPress={() => void open()} disabled={props.busy} accessibilityLabel={t(`detail.open_${opens()!}_label`, { tool: name() })} testID={`open-${index}`}>
+                    {t(`detail.open_${opens()!}`)}
+                  </Button>
+                ) : null}
                 {act("migrate", () => t("detail.migrate"), migrate, `migrate-${index}`)}
                 {act(
                   "update",
@@ -350,6 +366,7 @@ export function Detail(props: {
               </View>
             ) : null}
           </View>
+          {openFailure() ? <Text class={`${small} text-destructive`} testID={`open-failure-${index}`}>{openFailure()}</Text> : null}
         </View>
       );
     return (

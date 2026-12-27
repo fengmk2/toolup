@@ -118,6 +118,9 @@ pub struct Tool {
     pub bins: Vec<String>,
     /// The arguments that make the first executable print its version.
     pub version_args: Vec<String>,
+    /// The first executable, run without arguments, is a session the user works in: the app offers
+    /// to open it in a terminal window.
+    pub terminal: bool,
     /// Where the tool's maker publishes its latest stable version. A package manager knows the
     /// latest version of its own packages. This is for the tools installed by an official script.
     pub latest: Option<Latest>,
@@ -514,6 +517,8 @@ struct RawTool {
     #[serde(default)]
     version: Option<RawVersion>,
     #[serde(default)]
+    terminal: bool,
+    #[serde(default)]
     latest: Option<toml::Table>,
     #[serde(default)]
     recipe: Vec<toml::Table>,
@@ -533,6 +538,7 @@ const TOOL_KEYS: &[&str] = &[
     "category",
     "bins",
     "version",
+    "terminal",
     "latest",
     "recipe",
 ];
@@ -605,6 +611,7 @@ fn parse_tool(file: &str, text: &str, problems: &mut Vec<String>) -> Option<Tool
         version_args: raw
             .version
             .map_or_else(|| vec!["--version".to_string()], |version| version.args),
+        terminal: raw.terminal,
         latest,
         recipes,
     };

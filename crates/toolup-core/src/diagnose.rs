@@ -97,6 +97,7 @@ mod tests {
             held: false,
             cask: false,
             rule: None,
+            opens: None,
         };
         ToolReport {
             id: id.to_string(),

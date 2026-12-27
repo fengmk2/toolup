@@ -12,6 +12,7 @@ use toolup_core::history::History;
 use toolup_core::latest;
 use toolup_core::machine;
 use toolup_core::manifest::{self, Formulae, keep};
+use toolup_core::open;
 use toolup_core::rules;
 use toolup_core::settings::{self, MIRRORS, PROXY_VARS};
 use toolup_core::shell;
@@ -226,6 +227,21 @@ impl Toolup {
             Ok(report) => json!({ "report": report }).to_string(),
             Err(error) => json!({ "error": error }).to_string(),
         }
+    }
+
+    /// Opens an installation, off the interface's thread: its app, or its command in a new
+    /// terminal window, as its `opens` in the report says. Takes the report and `{ "tool": string,
+    /// "instance": number }` as JSON. Resolves once the system took the request.
+    pub async fn open(report: String, request: String) -> Result<(), String> {
+        let report: Report =
+            serde_json::from_str(&report).map_err(|error| format!("the report: {error}"))?;
+        let request: open::Request =
+            serde_json::from_str(&request).map_err(|error| format!("the request: {error}"))?;
+        let catalog = current().catalog;
+        let opened = blocking(move || open::open(&catalog, &Machine::current(), &report, &request));
+        opened
+            .await
+            .map_err(|error| format!("opening the tool stopped: {error}"))?
     }
 
     /// How this program was installed, as JSON: "homebrew", "scoop", "script" or `null`. The

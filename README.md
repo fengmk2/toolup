@@ -197,7 +197,8 @@ nsh run --target tui     # the terminal app
 The app scans the machine at start. Its views:
 
 - **Installed**: the catalog's tools on this machine, with version and source. Select one to see each installation's
-  path and to update, uninstall or move it.
+  path and to update, uninstall or move it. On macOS the desktop app also opens it: Codiff as its app, Claude Code and
+  Gemini CLI in a new terminal window, in your home directory.
 - **Updates**: installations with a newer version. "Update all" leaves out pinned and skipped ones.
 - **Other source**: installations that came from another source than the recommended one.
 - **Diagnostics**: tools installed more than once, and commands on PATH that run an older version.

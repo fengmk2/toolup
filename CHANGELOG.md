@@ -3,6 +3,12 @@
 Toolup's releases, newest first. Versions follow [Semantic Versioning](https://semver.org): before 1.0, a minor
 version may change what the one before it did. The Release workflow takes a version's notes from its section here.
 
+## Unreleased
+
+- On macOS the desktop app opens an installed tool from its page: Codiff as its app, Claude Code and Gemini CLI in a
+  new terminal window, in your home directory. Each installation has its own button, so you pick which one runs. Tools
+  that only do something with arguments, such as jq, have no button.
+
 ## 0.9.1 - 2026-12-24
 
 In the terminal app, Ctrl+C quits after you select a tool.

@@ -546,6 +546,21 @@ detail:
   busy:
     en: A task of this tool is waiting or running. See Tasks.
     zh: 这个工具有任务在排队或进行中，见“任务”。
+  open_app:
+    en: Open
+    zh: 打开
+  open_app_label:
+    en: "Open %{tool}"
+    zh: "打开 %{tool}"
+  open_terminal:
+    en: Open in terminal
+    zh: 在终端打开
+  open_terminal_label:
+    en: "Open %{tool} in a terminal"
+    zh: "在终端打开 %{tool}"
+  open_failed:
+    en: "%{tool} did not open: %{error}"
+    zh: "没能打开 %{tool}：%{error}"
   requires:
     en: "Install first: %{tools}"
     zh: "需要先安装：%{tools}"

@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::catalog::{Catalog, Category, Component, Method, Platform, Recipe, SourceKind, Tool};
 use crate::diagnose::{self, Finding};
 use crate::machine::Machine;
+use crate::open::{self, Opening};
 use crate::outside::{self, OtherPackage, Stray};
 use crate::rules::{self, Rule};
 use crate::sources::{self, Layout, Package};
@@ -110,6 +111,9 @@ pub struct Instance {
     /// no update for it.
     #[serde(default)]
     pub rule: Option<Rule>,
+    /// What opening it does (`open`). `None`: Toolup does not open it.
+    #[serde(default)]
+    pub opens: Option<Opening>,
 }
 
 impl Instance {
@@ -350,6 +354,7 @@ fn find(
                 held: origin.held,
                 cask: origin.cask,
                 rule: None,
+                opens: None,
             });
         }
         found_tools.push((tool, instances));
@@ -476,6 +481,7 @@ fn find(
                     held: package.held,
                     cask: package.cask,
                     rule: None,
+                    opens: None,
                 });
             }
         }
@@ -505,6 +511,7 @@ fn find(
         report.recipe_source = offered.first().and_then(|recipe| recipe.method.kind());
         for instance in &mut report.instances {
             instance.standing = standing(&offered, instance);
+            instance.opens = open::opening(&tool.name, tool.terminal, instance, machine.platform);
         }
     }
 
