@@ -103,6 +103,7 @@ All in `app/src/ui`. Each file links the shadcn component it follows.
 - **TableCard, table classes** (`table-card.tsx`, `table.ts`): a table inside a card with 8 pt around the rows.
   Header 44 tall, rows 48. No lines between rows; one faint line under the titles, from text edge to text
   edge. Each row has a 1 pt card-colored border top and bottom, so two shaded rows stand 2 pt apart.
+  Tables in groups sit whole in a page that scrolls, with `RowsOverTable` over their rows (see "And about NSH 0.11.0").
 - **Badge** (`badge.tsx`): round. Tags in the details pane use `secondary` (grey).
 - **Dialog** (`dialog.tsx`): 420 wide by default (Confirm is 480), padding 20, gap 12, small buttons.
 - **DropdownMenu** (`dropdown-menu.tsx`): card shape, padding 6, 13 pt items with an 8 pt corner, a check on
@@ -217,3 +218,8 @@ And about NSH 0.11.0:
   point, on a screen with one pixel per point.
 - Text fields correct spelling on Windows by default. `app/src/ui/input.tsx` turns that off for every field, since
   they take tool names, paths and addresses.
+- `DataTable` keeps every wheel and trackpad scroll over its rows, also when all its rows show and it has nothing to
+  scroll. A table inside a `Scroll` stops the page from scrolling there. `RowsOverTable` (`table-card.tsx`) covers the
+  rows of the grouped tables, and gives presses and the shade under the pointer back.
+  [longbridge/nsh#7881](https://github.com/longbridge/nsh/pull/7881) fixes it in NSH after 0.11.1. With a version that
+  has it, `RowsOverTable` can go.
