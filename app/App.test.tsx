@@ -2662,6 +2662,12 @@ test("a wheel over a group's rows scrolls the groups, and a press and the arrow 
   expect(selected()).toEqual(["uv"]);
   await app.keyboard.press("up");
   expect(selected()).toEqual(["ripgrep"]);
+  // Escape lets the row go; a press picks the same row again.
+  await app.press("id:tools-0-row-1");
+  await app.keyboard.press("escape");
+  expect(selected()).toEqual([]);
+  await app.press("id:tools-0-row-1");
+  expect(selected()).toEqual(["uv"]);
   await app.press("id:tools-2-row-0");
   expect(selected()).toEqual(["Node.js"]);
 });

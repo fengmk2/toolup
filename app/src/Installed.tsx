@@ -1,6 +1,7 @@
 // The app's one page: what the scan found, what can be updated or installed, what is wrong with
 // the installations, how they stand to the user's list, the tasks, and the settings.
 import { computed, platform, Scroll, signal, Storage, Text, View } from "nsh";
+import type { ScrollRef } from "nsh";
 import { windowState } from "nsh/desktop";
 import { DataTable, ResizablePanel, ResizablePanelGroup, Tab, Tabs, TitleBar } from "nsh/base";
 import type { JSX } from "nsh/jsx-runtime";
@@ -282,6 +283,9 @@ export function Installed() {
   });
   // Each group's table is built once per place, and a scan gives it new rows.
   const groupCount = computed(() => groups()?.length ?? 0);
+  // The page the groups are in, and how far it is scrolled.
+  let groupsPage: ScrollRef | undefined;
+  let groupsAt = 0;
   const groupAt = (index: number) => computed<Group>((before) => groups()?.[index] ?? before!);
   const shownAvailable = computed(() => available().filter((entry) => matches(entry.name, query())));
   const shownFound = computed(() => (view() === "diagnostics" ? found().filter((entry) => matches(entry.tool.name, query())) : []));
@@ -954,7 +958,20 @@ export function Installed() {
                   />
                 </TableCard>
               ) : groupCount() > 0 ? (
-                <Scroll style={{ flex: 1 }} testID="groups">
+                <Scroll
+                  ref={(made: ScrollRef | undefined) => {
+                    groupsPage = made;
+                    groupsAt = 0;
+                  }}
+                  onScroll={(event) => {
+                    groupsAt = event.offset.y;
+                  }}
+                  onScrollEnd={(event) => {
+                    groupsAt = event.offset.y;
+                  }}
+                  style={{ flex: 1 }}
+                  testID="groups"
+                >
                   <View style={{ gap: 20 }}>
                     {Array.from({ length: groupCount() }, (_, index) => groupAt(index)).map((group, index) => {
                       // A group without the selected tool says so, `null`: a table given null keeps its own.
@@ -990,9 +1007,14 @@ export function Installed() {
                               rows={group().tools.length}
                               selected={row()}
                               onPress={(pressed) => {
-                                // As a press on the table does: the arrow keys go on from the row.
+                                // As a press on the table does: it takes the keyboard, the arrow keys go on from
+                                // the row, and a row that Escape let go is selected again.
                                 table?.focus();
+                                table?.select({ row: pressed });
                                 choose(pressed);
+                                // The focus scrolls a table that is partly out of view into it: the row would
+                                // leave the pointer.
+                                groupsPage?.scrollTo({ y: groupsAt, animated: false });
                               }}
                               testID={`tools-${index}-row`}
                             />
