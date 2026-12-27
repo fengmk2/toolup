@@ -484,6 +484,8 @@ function launch(
     storage?: Record<string, string>;
     /** The app as it is in a terminal on Linux. Without it, in a window. */
     terminal?: boolean;
+    /** The window as it is on a Mac: with a mouse, whose wheel a table hears. */
+    mac?: boolean;
     /** What the system says when the app opens a tool: an error, or nothing. */
     refusesToOpen?: string;
   } = {},
@@ -721,7 +723,7 @@ function launch(
       return preferences();
     },
   };
-  const app = open("./App.tsx", { locale: options.locale ?? "en-US", width: 1280, height: 720, modules: { "toolup-native": core, ...(options.updater ? { "nsh/updater": options.updater } : {}), ...(options.terminal ? { nsh: { platform: { os: "linux", idiom: "terminal" } } } : {}) }, ...(options.terminal ? { platform: "linux" } : {}), ...(options.clock ? { clock: {} } : {}), storage: options.storage ?? { "group-by": "none" } });
+  const app = open("./App.tsx", { locale: options.locale ?? "en-US", width: 1280, height: 720, modules: { "toolup-native": core, ...(options.updater ? { "nsh/updater": options.updater } : {}), ...(options.terminal ? { nsh: { platform: { os: "linux", idiom: "terminal" } } } : {}) }, ...(options.terminal ? { platform: "linux" } : options.mac ? { platform: "macos" } : {}), ...(options.clock ? { clock: {} } : {}), storage: options.storage ?? { "group-by": "none" } });
   return { app, started, cancelled, openings, ruled, kept, pathSet, scans: () => scans, looks, autoSet, address, displayed, list, listLooks, written, settings };
 }
 
@@ -2638,6 +2640,36 @@ test("at first Installed groups its tools by source, under the figures of the sc
   // Updates has no description under its title.
   await app.press("id:view-updates");
   expect(app.texts()).not.toContain("Each update runs through the source the installation came from.");
+});
+
+test("a wheel over a group's rows scrolls the groups, and a press and the arrow keys still pick a row", async () => {
+  const app = await launch({ storage: {}, mac: true }).app;
+  await app.waitUntil(() => app.shows("id:groups"));
+  // Too low for the three groups.
+  await app.setViewport(1280, 480);
+  const top = () => app.layout("id:tools-0")!.y;
+  const at = top();
+  await app.wheel("id:tools-0", { y: 40 });
+  await app.waitUntil(() => top() === at - 40);
+  await app.wheel("id:tools-1", { y: -40 });
+  await app.waitUntil(() => top() === at);
+
+  // One row in the list is selected, whichever group it is in.
+  const selected = () =>
+    [0, 1, 2].flatMap((group) => app.accessibility(`id:tools-${group}`)!.children!.filter((row) => row.selected).map((row) => row.name!.split(" ")[0]));
+  expect(selected()).toEqual(["ripgrep"]);
+  await app.press("id:tools-0-row-1");
+  expect(selected()).toEqual(["uv"]);
+  await app.keyboard.press("up");
+  expect(selected()).toEqual(["ripgrep"]);
+  // Escape lets the row go; a press picks the same row again.
+  await app.press("id:tools-0-row-1");
+  await app.keyboard.press("escape");
+  expect(selected()).toEqual([]);
+  await app.press("id:tools-0-row-1");
+  expect(selected()).toEqual(["uv"]);
+  await app.press("id:tools-2-row-0");
+  expect(selected()).toEqual(["Node.js"]);
 });
 
 test("in a window too narrow for the widths the user chose, the details give way, then the sidebar", () => {

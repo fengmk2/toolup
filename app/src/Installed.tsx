@@ -1,10 +1,11 @@
 // The app's one page: what the scan found, what can be updated or installed, what is wrong with
 // the installations, how they stand to the user's list, the tasks, and the settings.
 import { computed, platform, Scroll, signal, Storage, Text, View } from "nsh";
+import type { ScrollRef } from "nsh";
 import { windowState } from "nsh/desktop";
 import { DataTable, ResizablePanel, ResizablePanelGroup, Tab, Tabs, TitleBar } from "nsh/base";
 import type { JSX } from "nsh/jsx-runtime";
-import type { DataTableCell } from "nsh/base";
+import type { DataTableCell, DataTableRef } from "nsh/base";
 import { t } from "nsh/i18n";
 import { Confirm } from "./Confirm";
 import type { Ask } from "./Confirm";
@@ -41,7 +42,7 @@ import groupIcon from "./icons/list-tree.svg";
 import { DropdownMenu, DropdownMenuItem } from "./ui/dropdown-menu";
 import { Sidebar, SIDEBAR_WIDTH, SidebarMenuButton, SidebarSeparator } from "./ui/sidebar";
 import { CELL_TEXT, cellMuted, cellText, fitTable, TABLE_HEADER, TABLE_ROW, tableClasses } from "./ui/table";
-import { Chevron, headerTitle, TableCard } from "./ui/table-card";
+import { Chevron, headerTitle, RowsOverTable, TableCard } from "./ui/table-card";
 import { SectionTitle } from "./ui/section-title";
 import { DetailSkeleton, FiguresSkeleton, TableSkeleton } from "./ui/skeleton";
 import { figures, hold, Lane, target, versionText } from "./Version";
@@ -282,6 +283,9 @@ export function Installed() {
   });
   // Each group's table is built once per place, and a scan gives it new rows.
   const groupCount = computed(() => groups()?.length ?? 0);
+  // The page the groups are in, and how far it is scrolled.
+  let groupsPage: ScrollRef | undefined;
+  let groupsAt = 0;
   const groupAt = (index: number) => computed<Group>((before) => groups()?.[index] ?? before!);
   const shownAvailable = computed(() => available().filter((entry) => matches(entry.name, query())));
   const shownFound = computed(() => (view() === "diagnostics" ? found().filter((entry) => matches(entry.tool.name, query())) : []));
@@ -954,35 +958,70 @@ export function Installed() {
                   />
                 </TableCard>
               ) : groupCount() > 0 ? (
-                <Scroll style={{ flex: 1 }} testID="groups">
+                <Scroll
+                  ref={(made: ScrollRef | undefined) => {
+                    groupsPage = made;
+                    groupsAt = 0;
+                  }}
+                  onScroll={(event) => {
+                    groupsAt = event.offset.y;
+                  }}
+                  onScrollEnd={(event) => {
+                    groupsAt = event.offset.y;
+                  }}
+                  style={{ flex: 1 }}
+                  testID="groups"
+                >
                   <View style={{ gap: 20 }}>
-                    {Array.from({ length: groupCount() }, (_, index) => groupAt(index)).map((group, index) => (
-                      <View style={{ gap: 8 }}>
-                        <SectionTitle>{group().title}</SectionTitle>
-                        <TableCard>
-                          <DataTable
-                            columns={toolColumns()}
-                            data={toolRows(group().tools)}
-                            classes={tableClasses}
-                            renderHeaderCell={headerTitle}
-                            rowHeight={TABLE_ROW}
-                            headerHeight={TABLE_HEADER}
-                            renderCell={toolCell(() => group().tools)}
-                            columnSelectable={false}
-                            // A group without the selected tool says so, `row: null`: a table given null keeps its own.
-                            selection={{ row: detail() && group().tools.includes(detail()!) ? group().tools.indexOf(detail()!) : null }}
-                            onSelectionChange={(event) => {
-                              // Only a row chosen here: the other groups' tables let theirs go.
-                              const row = event.selection?.row;
-                              if (row != null && group().tools[row]) selected.set(group().tools[row].id);
-                            }}
-                            testID={`tools-${index}`}
-                            accessibilityLabel={group().title}
-                            style={fitTable(group().tools.length)}
-                          />
-                        </TableCard>
-                      </View>
-                    ))}
+                    {Array.from({ length: groupCount() }, (_, index) => groupAt(index)).map((group, index) => {
+                      // A group without the selected tool says so, `null`: a table given null keeps its own.
+                      const row = () => (detail() && group().tools.includes(detail()!) ? group().tools.indexOf(detail()!) : null);
+                      // Only a row chosen here: the other groups' tables let theirs go.
+                      const choose = (row: number | null | undefined) => {
+                        if (row != null && group().tools[row]) selected.set(group().tools[row].id);
+                      };
+                      let table: DataTableRef | undefined;
+                      return (
+                        <View style={{ gap: 8 }}>
+                          <SectionTitle>{group().title}</SectionTitle>
+                          <TableCard>
+                            <DataTable
+                              ref={(made: DataTableRef | undefined) => {
+                                table = made;
+                              }}
+                              columns={toolColumns()}
+                              data={toolRows(group().tools)}
+                              classes={tableClasses}
+                              renderHeaderCell={headerTitle}
+                              rowHeight={TABLE_ROW}
+                              headerHeight={TABLE_HEADER}
+                              renderCell={toolCell(() => group().tools)}
+                              columnSelectable={false}
+                              selection={{ row: row() }}
+                              onSelectionChange={(event) => choose(event.selection?.row)}
+                              testID={`tools-${index}`}
+                              accessibilityLabel={group().title}
+                              style={fitTable(group().tools.length)}
+                            />
+                            <RowsOverTable
+                              rows={group().tools.length}
+                              selected={row()}
+                              onPress={(pressed) => {
+                                // As a press on the table does: it takes the keyboard, the arrow keys go on from
+                                // the row, and a row that Escape let go is selected again.
+                                table?.focus();
+                                table?.select({ row: pressed });
+                                choose(pressed);
+                                // The focus scrolls a table that is partly out of view into it: the row would
+                                // leave the pointer.
+                                groupsPage?.scrollTo({ y: groupsAt, animated: false });
+                              }}
+                              testID={`tools-${index}-row`}
+                            />
+                          </TableCard>
+                        </View>
+                      );
+                    })}
                   </View>
                 </Scroll>
               ) : (
