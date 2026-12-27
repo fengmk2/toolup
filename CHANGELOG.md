@@ -3,11 +3,34 @@
 Toolup's releases, newest first. Versions follow [Semantic Versioning](https://semver.org): before 1.0, a minor
 version may change what the one before it did. The Release workflow takes a version's notes from its section here.
 
-## Unreleased
+## 0.10.0 - 2026-12-27
+
+On macOS, open an installed tool from its page.
 
 - On macOS the desktop app opens an installed tool from its page: Codiff as its app, Claude Code and Gemini CLI in a
   new terminal window, in your home directory. Each installation has its own button, so you pick which one runs. Tools
   that only do something with arguments, such as jq, have no button.
+- The terminal is the one macOS opens `.command` files with: Terminal, unless you chose another. An app from a Homebrew
+  cask outside the catalog opens too, when its command lies in the app.
+- The terminal app, and the desktop app on Linux and Windows, have no such button yet.
+
+Packages:
+
+- macOS: one universal desktop app for Apple silicon and Intel, and the terminal app for each of them.
+- Linux: the desktop app and the terminal app for x86_64 and aarch64. The desktop app needs GTK 4.14 or newer:
+  Ubuntu 24.04, Debian 13, Fedora 40 or later. The terminal app comes as a build for glibc 2.17 or newer and as
+  the musl build.
+- Windows: the desktop app for x86_64, as a zip and as an installer that needs no administrator rights, and the
+  terminal app for x86_64, `toolup-tui-<version>-windows-x86_64.zip`.
+- `install.sh` and `install.ps1`, the install scripts.
+
+Linux and Windows are still previews. Before this release a script installed, updated and uninstalled tools in both
+apps on GitHub's runners for them. We have not tried the apps there on a computer someone works on.
+
+`SHA256SUMS` holds each file's SHA-256. `gh attestation verify <file> --repo fengmk2/toolup` checks that a file was
+built by this repository's Release workflow. `latest.json` and `latest.json.sig` are the signed manifest the desktop
+app updates from. The desktop app 0.3.0 and later offers this version on its own: 0.5.2 and later at the foot of the
+sidebar, 0.5.1 and earlier in an alert.
 
 ## 0.9.1 - 2026-12-24
 

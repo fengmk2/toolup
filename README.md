@@ -223,6 +223,7 @@ Toolup keeps its data in `~/.local/share/toolup` (`%LOCALAPPDATA%\toolup` on Win
 | `update-rules.json` | Pins and skips                                                                               |
 | `tools/`            | Official binaries Toolup installed, with a `receipt.json` per tool                           |
 | `catalog/`          | The newest catalog taken from npm, and the record of the last look                           |
+| `open/`             | The scripts that open a tool in a terminal window, on macOS                                  |
 
 `settings.json` keeps the proxy as typed, with its password if it has one. On macOS and Linux only you can read
 the file. Set `catalog.url` in it to take catalog updates from your own npm registry instead of npm's.

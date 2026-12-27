@@ -20,6 +20,9 @@ The app runs on macOS as a window and in a terminal.
 - It installs, updates and uninstalls through Homebrew, npm, cargo, uv and official install scripts. Before a task
   starts, the app shows every command the task runs and every path it deletes. Tasks of one source run one at a
   time, and a running task can be cancelled.
+- On macOS the desktop app opens a tool from its page: the app its command lies in, or, for a command the catalog marks
+  as a session (`terminal = true`), a new terminal window. The core writes a `.command` file into `open/` of its data
+  directory and hands it to `/usr/bin/open`.
 - It lists what the catalog does not have: the packages Homebrew, npm, cargo and uv installed, the newest first, with
   the same update check, tasks, rules and history as a catalog tool. A package has no install method and no switch.
   Homebrew's receipts give the install time and what each formula needs; for the others the time is the one of the
@@ -462,6 +465,13 @@ selected, kept its menu open, and took each press held over the end of a check. 
 publishing installed it through Homebrew on four runners and through Scoop on Windows, and committed the tap and
 `bucket/` to `main` ([run 51586060134](https://github.com/fengmk2/toolup/actions/runs/51586060134)). The Update
 rehearsal from 0.9.0 to 0.9.1 has not run.
+
+0.10.0 (2026-12-27) opens an installed tool from its page in the desktop app on macOS: a tool's app, or its command in a
+new terminal window. Tests of the core cover which tools open and as what, the script it writes and the error macOS
+gives, on a machine they build. Three tests in `App.test.tsx` press the button over a stand-in for the core. All
+100 interface tests passed on GitHub's runners for macOS, Linux and Windows (pull request 7). No check of the button
+with the real `open` on a Mac is on record. The code of 0.9.1 reads the two catalog files with the new field,
+`terminal`, and keeps their recipes.
 
 Toolup 0.5.0 came out on 2026-12-13. It installs Node.js, pnpm, npm, Yarn and Bun through Vite+, switches the
 language and the appearance in the settings, and adds the terminal app for Windows x86_64,
