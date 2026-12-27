@@ -489,6 +489,14 @@ macOS, Linux and Windows (pull request 10). In a window on Linux, on a virtual d
 the page of 0.10.0 where it was and scrolled the new one. Nobody has turned a wheel in the new version on a Mac or on
 Windows yet.
 
+The Release run for 0.10.1 passed and drafted the same 19 files as 0.10.0 (commit 1dee37d,
+[run 52104191074](https://github.com/fengmk2/toolup/actions/runs/52104191074)). The draft's sums matched the files,
+`latest.json` named 0.10.1 for the five systems, and GitHub had an attestation for each of the four files looked up.
+0.10.1 came out on 2026-12-27, a few hours after 0.10.0: `gh release edit` published the draft. After publishing installed
+it through Homebrew on four runners and through Scoop on Windows, and committed the tap and `bucket/` to `main`
+([run 52107142651](https://github.com/fengmk2/toolup/actions/runs/52107142651)). The Update rehearsal from 0.10.0 to
+0.10.1 has not run.
+
 Toolup 0.5.0 came out on 2026-12-13. It installs Node.js, pnpm, npm, Yarn and Bun through Vite+, switches the
 language and the appearance in the settings, and adds the terminal app for Windows x86_64,
 `toolup-tui-0.5.0-windows-x86_64.zip`. The Release workflow started each terminal package once, the Windows one in a
